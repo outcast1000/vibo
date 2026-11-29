@@ -95,7 +95,7 @@ describe("usePlayback → per-entry failure record", () => {
     emit("engine-position", { trackKey: "q:1", positionSecs: 0.5 });
     emit("engine-position", { trackKey: "q:1", positionSecs: 0.75 });
     expect(outcome.started).toHaveBeenCalledTimes(1);
-    expect(outcome.started).toHaveBeenCalledWith("q:1");
+    expect(outcome.started).toHaveBeenCalledWith("q:1", expect.objectContaining({ key: "q:1" }));
   });
 
   it("records a play that throws before the engine opens anything", async () => {

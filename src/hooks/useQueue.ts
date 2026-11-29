@@ -7,6 +7,7 @@ import { trackToQueueEntry, queueEntryToQueueTrack, nextQueueKey, toQueueTracks,
 import { diffThumbs, flushMainPlaylist, type ThumbInfo } from "../mainPlaylist";
 import { stripImageVersion } from "../utils/resolveImageUrl";
 import { track as trackTelemetry } from "../telemetry";
+import { playSourceClass } from "../utils/playSourceClass";
 import { nextIndex, prevIndex, randomizeOrder } from "../queueNav";
 import { sameSong } from "./useLikeActions";
 import { trackLikeId } from "../utils/likeReconcile";
@@ -351,9 +352,10 @@ export function useQueue(
   ): number {
     const incoming = toQueueTracks(tracks);
     // Anonymous: an intentional play + its origin (album/artist/tag/radio/
-    // playlist/plugin/…), distinct from track_played which fires per track start.
-    // context.source is the logical origin surface; "none" = a bare single play.
-    trackTelemetry("play", { source: context?.source ?? "none", count: incoming.length });
+    // playlist/…), distinct from track_played which fires per track start.
+    // Only the app's own sources are named; a plugin's free-text one reads
+    // "other", and "none" is a bare single play.
+    trackTelemetry("play", { source: playSourceClass(context?.source), count: incoming.length });
     // Dedupe keys *within* the incoming batch so two copies of the same library
     // track don't collide as React keys (e.g. a playlist that contains a track
     // twice, or a plugin that re-emits the same item). Without this, React's

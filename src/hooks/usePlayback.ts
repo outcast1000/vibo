@@ -59,7 +59,11 @@ export interface PlaybackFailureInfo {
 
 export interface PlaybackOutcomeHandlers {
   failed: (key: string, info: PlaybackFailureInfo) => void;
-  started: (key: string) => void;
+  /** The engine made real progress on this entry — it is audibly playing.
+   *  Once per entry (again only after it failed, or another entry played in
+   *  between). `track` is the session's own copy: App's `currentTrack` can
+   *  still be the previous song for a render after a gapless handover. */
+  started: (key: string, track: QueueTrack) => void;
 }
 
 /** Engine attempts allowed for one remote track before its failure is shown.
@@ -614,7 +618,8 @@ export function usePlayback(
         // queue row is no longer true. Once per entry until it fails again.
         if (payload.positionSecs > 0 && startedReportedKeyRef.current !== payload.trackKey) {
           startedReportedKeyRef.current = payload.trackKey;
-          playbackOutcomeRef?.current?.started(payload.trackKey);
+          const session = nativeSessionRef.current;
+          if (session) playbackOutcomeRef?.current?.started(payload.trackKey, session.track);
         }
 
         const track = currentTrackRef.current;

@@ -1382,7 +1382,19 @@ function App() {
       }
     },
   });
-  useAssignRef(playbackOutcomeRef, { failed: recordPlaybackFailure, started: clearTrackFailure });
+  // A track has started only once the engine makes progress on it — not when
+  // it becomes the current track. That also happens for the queue restored
+  // paused at launch, a track cued by Stop or by Back/Forward while paused, and
+  // a play that then fails; none of those is a play for plugins or telemetry.
+  const handleTrackStarted = useCallback((key: string, track: QueueTrack) => {
+    clearTrackFailure(key);
+    plugins.dispatchEvent("track:started", track);
+    trackTelemetry("track_played", {
+      media: isVideoTrack(track) ? "video" : "audio",
+      source: sourceClass(track.path),
+    });
+  }, [clearTrackFailure, plugins.dispatchEvent]);
+  useAssignRef(playbackOutcomeRef, { failed: recordPlaybackFailure, started: handleTrackStarted });
 
   // Seek-bar hover previews for video. Complements the waveform, which is audio-only:
   // at most one of the two is non-null for a given track. Declared after `plugins`
@@ -1635,7 +1647,8 @@ function App() {
     [seekMarkerState, currentTrackKey],
   );
 
-  // Plugin event: track started
+  // A new current track: drop the last track's seek-bar ticks. (`track:started`
+  // and `track_played` wait for real playback — `handleTrackStarted`.)
   const prevTrackKeyRef = useRef<string | null>(null);
   useEffect(() => {
     const track = playback.currentTrack;
@@ -1644,13 +1657,8 @@ function App() {
       // The last track's ticks are dropped here rather than only hidden, so
       // going back to it (A → B → A) can't bring them back unasked.
       setSeekMarkerState(null);
-      plugins.dispatchEvent("track:started", track);
-      trackTelemetry("track_played", {
-        media: isVideoTrack(track) ? "video" : "audio",
-        source: sourceClass(track.path),
-      });
     }
-  }, [playback.currentTrack, plugins.dispatchEvent]);
+  }, [playback.currentTrack]);
 
   useEffect(() => {
     const track = playback.currentTrack;
