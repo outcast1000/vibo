@@ -2,7 +2,7 @@ import { Fragment, memo, useState, useEffect, useRef, useMemo, useId } from "rea
 import type { Track, QueueTrack, SortField, TrackColumnId, ColumnConfig } from "../types";
 import { isVideoTrack, formatDuration, formatFileSize } from "../utils";
 import { formatCompactCount } from "../utils/formatCount";
-import { computeSelection as computeSelectionGeneric } from "../utils/rowSelection";
+import { computeSelection as computeSelectionGeneric, listOnlyGrew, nextSelectionAnchor } from "../utils/rowSelection";
 import { isPlayingLibraryRow } from "../queueEntry";
 import { trackLikeId } from "../utils/likeReconcile";
 import { LikeDislikeButtons } from "./LikeDislikeButtons";
@@ -194,7 +194,11 @@ export function TrackList({
   const activeMenuToken = useActiveMenuTarget();
   const menuOpenHere = menuTarget !== null && activeMenuToken === menuTarget.token;
   // Keyboard cursor for the listbox (aria-activedescendant). -1 = none yet.
+  // A click moves it too, so Shift+↑/↓ continues from the row just clicked;
+  // its ring is drawn only once the keyboard has moved it (`cursorShown`), or
+  // every click would put a second ring on the selected row.
   const [activeIndex, setActiveIndex] = useState(-1);
+  const [cursorShown, setCursorShown] = useState(false);
   const listId = useId();
   const optionId = (i: number) => `${listId}opt${i}`;
   const lastClickedIndexRef = useRef<number | null>(null);
@@ -224,18 +228,20 @@ export function TrackList({
   // which happens to keep row 0 (typing the first track's title prefix) would
   // carry hidden rows into a trash delete — with no confirmation at all when
   // `confirmTrashDelete` is off. Only an in-place patch (a like toggled on a
-  // row) keeps the ids identical and the selection with it; any membership or
-  // order change also invalidates `lastClickedIndexRef`, so both reset
-  // together. (An earlier `"<key>:<length>"` string compare was broken the
-  // other way — a key *contains* a colon, so it cleared on every change,
-  // including in-place patches.) `null` is the "no previous list" sentinel;
-  // row ids inside the array can legitimately be null.
+  // row) keeps the ids identical and the selection with it. **So does the next
+  // page loading** (`listOnlyGrew`: every existing row in place, rows added at
+  // the end) — that clear used to wipe the selection, and the Shift anchor, as
+  // the user scrolled down to finish a range. Any other membership or order
+  // change also invalidates `lastClickedIndexRef`, so both reset together. (An
+  // earlier `"<key>:<length>"` string compare was broken the other way — a key
+  // *contains* a colon, so it cleared on every change, including in-place
+  // patches.) `null` is the "no previous list" sentinel; row ids inside the
+  // array can legitimately be null.
   const prevIdsRef = useRef<Array<number | null> | null>(null);
   useEffect(() => {
     const ids = tracks.map(t => t.id);
     const prev = prevIdsRef.current;
-    const sameList = prev !== null && prev.length === ids.length && prev.every((id, i) => id === ids[i]);
-    if (prev !== null && !sameList) {
+    if (prev !== null && !listOnlyGrew(prev, ids)) {
       setSelectedIds(new Set());
       setActiveIndex(-1);
       lastClickedIndexRef.current = null;
@@ -281,6 +287,7 @@ export function TrackList({
     if (tracks.length === 0) return;
     const clamped = Math.max(0, Math.min(next, tracks.length - 1));
     setActiveIndex(clamped);
+    setCursorShown(true);
     if (extend) {
       setSelectedIds(computeSelection(selectedIds, clamped, tracks, lastClickedIndexRef.current, false, true));
     } else {
@@ -289,6 +296,10 @@ export function TrackList({
     }
   }
 
+  // Space and Enter act on the cursor only once the keyboard has shown it
+  // (`cursorShown`). A click moves the cursor too, but must leave Space to the
+  // window's play/pause — handling it here would toggle the clicked row out of
+  // the selection and swallow the pause (widgetHandledKey).
   // Listbox keyboard nav. Only acts when the list container itself holds focus
   // (aria-activedescendant model) — inner buttons keep their own key handling.
   function handleListKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
@@ -299,14 +310,14 @@ export function TrackList({
       case "Home": e.preventDefault(); moveActive(0, e.shiftKey); break;
       case "End": e.preventDefault(); moveActive(tracks.length - 1, e.shiftKey); break;
       case "Enter":
-        if (activeIndex >= 0) {
+        if (cursorShown && activeIndex >= 0) {
           e.preventDefault();
           if (e.shiftKey) { onEnqueue?.(tracks[activeIndex]); }
           else { setSelectedIds(new Set()); onDoubleClick([tracks[activeIndex]], 0); }
         }
         break;
       case " ":
-        if (activeIndex >= 0) {
+        if (cursorShown && activeIndex >= 0) {
           e.preventDefault();
           setSelectedIds(computeSelection(selectedIds, activeIndex, tracks, lastClickedIndexRef.current, true, false));
           lastClickedIndexRef.current = activeIndex;
@@ -319,7 +330,10 @@ export function TrackList({
   // announced. Not a click's focus: see usePointerFocusGuard.
   function handleListFocus(e: React.FocusEvent<HTMLDivElement>) {
     if (focusGuard.isPointerFocus()) return;
-    if (e.target === e.currentTarget && activeIndex < 0 && tracks.length > 0) setActiveIndex(0);
+    if (e.target === e.currentTarget && tracks.length > 0) {
+      if (activeIndex < 0) setActiveIndex(0);
+      setCursorShown(true);
+    }
   }
 
   function handleRowClick(e: React.MouseEvent, index: number) {
@@ -332,7 +346,10 @@ export function TrackList({
       e.metaKey || e.ctrlKey, e.shiftKey,
     );
     setSelectedIds(newSelection);
-    lastClickedIndexRef.current = index;
+    lastClickedIndexRef.current = nextSelectionAnchor(lastClickedIndexRef.current, index, e.shiftKey);
+    // The keyboard continues from the clicked row (Shift+↓ extends from here).
+    setActiveIndex(index);
+    setCursorShown(false);
   }
 
   function handleRowMouseDown(e: React.MouseEvent, index: number) {
@@ -513,6 +530,9 @@ export function TrackList({
         setSelectedIds(new Set([t.id]));
         setMenuTarget({ token, ids: new Set([t.id]) });
         lastClickedIndexRef.current = index;
+        // Like a left click: the keyboard continues from this row.
+        setActiveIndex(index);
+        setCursorShown(false);
         onContextMenu(e, t, [t]);
       } else {
         setMenuTarget({ token, ids: selectedIds.size > 1 ? new Set(selectedIds) : new Set([t.id]) });
@@ -630,7 +650,7 @@ export function TrackList({
             paused={isCurrent && playing === false}
             menuClass={menuClass}
             isHighlighted={highlightedIndex === i}
-            isActive={activeIndex === i}
+            isActive={cursorShown && activeIndex === i}
             isSelected={selectedIds.has(t.id)}
             visibleColumns={visibleColumns}
             presence={presence}

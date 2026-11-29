@@ -9,7 +9,7 @@ import type { CardGridItem, StatItem, TrackRowItem, BarChartDatum, LineSeries, P
 export type { RowMenuAction };
 import { showNativeMenu, type MenuItemSpec } from "../../nativeMenu";
 import { formatDuration } from "../../utils";
-import { computeSelection as computeSelectionGeneric } from "../../utils/rowSelection";
+import { computeSelection as computeSelectionGeneric, listOnlyGrew, nextSelectionAnchor } from "../../utils/rowSelection";
 import { ViewSearchBar } from "../ViewSearchBar";
 import { TrackRow } from "../TrackRow";
 import { resolveImageUrl } from "../../utils/resolveImageUrl";
@@ -839,15 +839,20 @@ function PluginTrackRowsSelectable({
 
   // Reset selection when the item set changes (e.g. a new search) so stale ids
   // never drive a bulk action against rows that are no longer shown.
-  const prevKeyRef = useRef("");
+  // A next page appended at the bottom (`listOnlyGrew`) keeps the selection
+  // and the Shift anchor — clearing on it wiped a range the user was
+  // scrolling down to finish. (The old first-id + length key both cleared on
+  // every page and missed a reorder that kept row 0 and the length.)
+  const prevIdsRef = useRef<string[] | null>(null);
   useEffect(() => {
-    const key = (items[0]?.id ?? "") + ":" + items.length;
-    if (prevKeyRef.current && prevKeyRef.current !== key) {
+    const ids = items.map(it => it.id);
+    const prev = prevIdsRef.current;
+    if (prev !== null && !listOnlyGrew(prev, ids)) {
       setSelected(new Set());
       setActiveIndex(-1);
       lastClickedIndexRef.current = null;
     }
-    prevKeyRef.current = key;
+    prevIdsRef.current = ids;
   }, [items]);
 
   // Cmd/Ctrl+A select-all and Escape clear, mirroring the library list.
@@ -910,7 +915,7 @@ function PluginTrackRowsSelectable({
       return;
     }
     setSelected(selectRow(index, e.metaKey || e.ctrlKey, e.shiftKey));
-    lastClickedIndexRef.current = index;
+    lastClickedIndexRef.current = nextSelectionAnchor(lastClickedIndexRef.current, index, e.shiftKey);
     setActiveIndex(index);
   }
 

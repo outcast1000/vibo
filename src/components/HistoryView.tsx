@@ -28,7 +28,7 @@ import { useLatestRef } from "../hooks/useLatestRef";
 import { store } from "../store";
 import { trackLikeKey } from "../likeKeys";
 import { toggleSortKey, chainDir, type SortKey } from "../sortChain";
-import { computeSelection as computeKeySelection } from "../utils/rowSelection";
+import { computeSelection as computeKeySelection, nextSelectionAnchor } from "../utils/rowSelection";
 import {
   coerceHistorySettings, rangeSinceTs, historyQueueTrack, playsLabel,
   DEFAULT_HISTORY_SETTINGS, HISTORY_RANGES, HISTORY_PAGE_SIZE, HISTORY_TABS,
@@ -325,8 +325,9 @@ export function HistoryView({
   function handleRowClick(e: React.MouseEvent, index: number) {
     if (didDragRef.current) return;
     if ((e.target as HTMLElement).closest(ROW_CONTROL_SELECTOR)) return;
-    setSelected(prev => computeKeySelection(prev, index, orderedKeys, lastClickRef.current, e.metaKey || e.ctrlKey, e.shiftKey));
-    lastClickRef.current = index;
+    const anchor = lastClickRef.current;
+    setSelected(prev => computeKeySelection(prev, index, orderedKeys, anchor, e.metaKey || e.ctrlKey, e.shiftKey));
+    lastClickRef.current = nextSelectionAnchor(anchor, index, e.shiftKey);
     setCursor(index);
   }
 

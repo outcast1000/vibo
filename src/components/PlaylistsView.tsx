@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
-import { computeSelection } from "../utils/rowSelection";
+import { computeSelection, nextSelectionAnchor } from "../utils/rowSelection";
 import { fetchLikeStates, applyLikeState } from "../utils/likeReconcile";
 import { invoke } from "@tauri-apps/api/core";
 import { subscribe, combineUnlisten } from "../utils/tauriEvents";
@@ -507,7 +507,7 @@ export function PlaylistsView({ searchQuery, onSearchChange, onPlayTracks, onEnq
     if ((e.target as HTMLElement).closest(".row-hover-action, .ds-card-play, .album-card-menu-btn")) return;
     const ids = displayTracks.map(t => t.id);
     setSelectedTrackIds(prev => computeSelection(prev, index, ids, lastClickedTrackRef.current, e.metaKey || e.ctrlKey, e.shiftKey));
-    lastClickedTrackRef.current = index;
+    lastClickedTrackRef.current = nextSelectionAnchor(lastClickedTrackRef.current, index, e.shiftKey);
   }, [displayTracks]);
 
   // Apply a reorder drop: permute `tracks` optimistically (positions

@@ -155,7 +155,7 @@ Every mutation that changes the queue array must also recalculate `queueIndex` s
 | **Refresh from library** (`refreshFromLibrary`) | After a file-metadata write **that set a name** (`tagOps.writeFileMetadata` → `filesWritten(renamedTrackIds)`, passed only when title / artist / album / album artist were written — a tag-, year- or number-only write passes none, so it can't overwrite an entry's Edit info names; Edit Properties, a plugin's or the control API's bulk update), App gathers the ids (once per burst: 100ms, at most 1s) and reads those rows and every queue copy takes their title / artist / album / album artist (`queueWithLibraryNames`: matched by `libraryId`, else by file URI), and so does `playback.currentTrack`. Index unchanged; same array when nothing moved. Without it the queue kept the old names until the track was queued again. |
 | **Clear** (`clearQueue`) | **Control API only** — the panel has no Clear (see "Queue History"). Hands the queue to the history first (`beforeReplace`, reason `clear`). Index resets to -1. Playlist context cleared. Ends the play session (`endPlaySession`, shared with `playTracks` and `restoreQueue`): bumps the play generation and drops any loading play, so an in-flight backfill tail can't splice into the emptied queue and a pending switch can't land. Also invokes `main_playlist_clear` on backend. Covered by `useQueueClear.test.tsx`. |
 
-**Selection behavior:** `selectedIndices` in QueuePanel is cleared on every queue state change (the `useEffect` on `[queue]`). This prevents stale index references after mutations.
+**Selection behavior:** `selectedIndices` in QueuePanel is index-based, so the `useEffect` on `[queue]` drops it (and the Shift anchor) when a change moves any selected entry — a remove or insert above it, a reorder. A change that leaves every selected index on the same entry (`rowSelection.ts` → `selectionSurvives`: an append at the end, a remove below) keeps it; auto-continue appending used to wipe a selection mid-gesture.
 
 ## Persistence & Restoration
 
@@ -241,10 +241,10 @@ The visual and interaction layer.
 **Selection model:**
 - Click: select single item, deselect others
 - Cmd/Ctrl+Click: toggle individual item in/out of selection
-- Shift+Click: range select from last clicked index (Cmd+Shift extends, plain Shift replaces)
+- Shift+Click: range select from the anchor (Cmd+Shift extends, plain Shift replaces). The anchor is the last plain or Cmd/Ctrl click; a Shift-click keeps it (`nextSelectionAnchor`, shared by every list), so click 2 → Shift 8 → Shift 5 gives 2–5, as in Finder
 - Cmd/Ctrl+A: select all
 - Escape: clear selection
-- Selection clears on any queue state change (add/remove/reorder)
+- Selection is dropped when a queue change moves a selected entry; an append or a change below the selection keeps it (`selectionSurvives`)
 - Implementation: `computeIndexSelection()` — a pure function. Selection is index-based (`Set<number>`).
 
 **Drag-and-drop (internal reorder):**

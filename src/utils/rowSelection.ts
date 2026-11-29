@@ -38,6 +38,46 @@ export function computeSelection<K>(
   return new Set([keys[clickedIndex]]);
 }
 
+/**
+ * The anchor (the "last clicked" index a Shift range is measured from) after a
+ * click. A Shift-click keeps it, as in Finder / Music / Explorer: click 2,
+ * Shift-click 8 → 2–8, Shift-click 5 → 2–5. Moving the anchor on every
+ * Shift-click turned that second range into 5–8. With no anchor yet, a Shift
+ * range starts at the top (see `computeSelection`), so that is the anchor it
+ * keeps. Plain and Cmd/Ctrl clicks set it to the clicked row.
+ */
+export function nextSelectionAnchor(prev: number | null, clickedIndex: number, shift: boolean): number {
+  if (shift) return prev ?? 0;
+  return clickedIndex;
+}
+
+/**
+ * Did the list only grow at the end (the next page of a paged list loaded),
+ * with every existing row still in the same place? Then a selection — and its
+ * anchor, which is an index — still means what it did and must survive.
+ * Anything else (filter, sort, removal, insert above) is a different list.
+ * An identical list counts as grown (nothing moved).
+ */
+export function listOnlyGrew<K>(prev: readonly K[], next: readonly K[]): boolean {
+  if (next.length < prev.length) return false;
+  for (let i = 0; i < prev.length; i++) {
+    if (prev[i] !== next[i]) return false;
+  }
+  return true;
+}
+
+/**
+ * For an index-keyed selection (the queue): after the list changed from
+ * `prev` to `next`, does every selected index still hold the same entry?
+ * Then the selection still names the same songs and can stay.
+ */
+export function selectionSurvives<K>(prev: readonly K[], next: readonly K[], indices: Iterable<number>): boolean {
+  for (const i of indices) {
+    if (i < 0 || i >= prev.length || i >= next.length || prev[i] !== next[i]) return false;
+  }
+  return true;
+}
+
 /** The index-keyed specialization (the queue's Set<number> of row indices):
  *  the row keys ARE 0..N, so callers don't pass a keys array — it's generated
  *  up to the highest index the click can touch. Behavior matches the generic

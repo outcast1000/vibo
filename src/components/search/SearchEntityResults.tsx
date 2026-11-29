@@ -1,6 +1,6 @@
 // Per-tab entity result renderers for SearchView (albums/artists/tags).
 import type { Artist, Album, Tag, ViewMode } from "../../types";
-import { computeSelection } from "../../utils/rowSelection";
+import { computeSelection, nextSelectionAnchor } from "../../utils/rowSelection";
 import { artistCountLabel } from "../../utils/artistCount";
 import { ArtistCardArt } from "../ArtistCardArt";
 import { AlbumCardArt } from "../AlbumCardArt";
@@ -62,7 +62,7 @@ export function SearchTagResults({
     if ((e.target as HTMLElement).closest('.col-like, .album-card-menu-btn, .ds-card-play, .entity-list-play, .entity-list-enqueue, .entity-table-action, .row-hover-action')) return;
     const sel = computeSelection(selectedIds, index, ids, lastClickedRef.current, e.metaKey || e.ctrlKey, e.shiftKey);
     onSelectionChange(sel);
-    lastClickedRef.current = index;
+    lastClickedRef.current = nextSelectionAnchor(lastClickedRef.current, index, e.shiftKey);
   }
   function handleMouseDown(e: React.MouseEvent, id: number) {
     if (e.button !== 0 || !selectedIds.has(id) || selectedIds.size < 2) return;
@@ -185,7 +185,7 @@ export function SearchAlbumResults({
     if ((e.target as HTMLElement).closest('.track-link, .col-like, .album-card-menu-btn, .ds-card-play, .entity-list-play, .entity-list-enqueue, .entity-table-action, .row-hover-action')) return;
     const sel = computeSelection(selectedIds, index, ids, lastClickedRef.current, e.metaKey || e.ctrlKey, e.shiftKey);
     onSelectionChange(sel);
-    lastClickedRef.current = index;
+    lastClickedRef.current = nextSelectionAnchor(lastClickedRef.current, index, e.shiftKey);
   }
   function handleMouseDown(e: React.MouseEvent, id: number) {
     if (e.button !== 0 || !selectedIds.has(id) || selectedIds.size < 2) return;
@@ -320,7 +320,7 @@ export function SearchArtistResults({
     if ((e.target as HTMLElement).closest('.col-like, .album-card-menu-btn, .ds-card-play, .entity-list-play, .entity-list-enqueue, .entity-table-action, .row-hover-action')) return;
     const sel = computeSelection(selectedIds, index, ids, lastClickedRef.current, e.metaKey || e.ctrlKey, e.shiftKey);
     onSelectionChange(sel);
-    lastClickedRef.current = index;
+    lastClickedRef.current = nextSelectionAnchor(lastClickedRef.current, index, e.shiftKey);
   }
   function handleMouseDown(e: React.MouseEvent, id: number) {
     if (e.button !== 0 || !selectedIds.has(id) || selectedIds.size < 2) return;

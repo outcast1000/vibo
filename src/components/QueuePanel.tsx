@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useCallback, useMemo, memo } from "react";
-import { computeIndexSelection } from "../utils/rowSelection";
+import { computeIndexSelection, nextSelectionAnchor, selectionSurvives } from "../utils/rowSelection";
 import type { QueueTrack, QueueMode } from "../types";
 import type { PlaylistContext } from "../hooks/useQueue";
 import { sourceNoteChipTitle, type EntrySourceNote, type TrackFailure } from "../playback/trackFailures";
@@ -599,8 +599,21 @@ export function QueuePanel({
     return () => document.removeEventListener("mousedown", handle);
   }, [contextInfoAnchor]);
 
-  // Clear selection when queue changes (add/remove/reorder)
-  useEffect(() => { setSelectedIndices(new Set()); }, [queue]);
+  // Selection is index-based, so a queue change that moves a selected entry
+  // (remove or insert above it, reorder) makes it point at other songs — drop
+  // it then, and the Shift anchor with it. A change that leaves every selected
+  // index (and the anchor) on the same entry keeps both (`selectionSurvives`):
+  // auto-continue appending at the end used to wipe a selection mid-gesture.
+  const prevQueueKeysRef = useRef<string[] | null>(null);
+  useEffect(() => {
+    const keys = queue.map(t => t.key);
+    const prev = prevQueueKeysRef.current;
+    prevQueueKeysRef.current = keys;
+    if (prev === null) return;
+    const anchor = lastClickedIndexRef.current;
+    if (anchor !== null && !selectionSurvives(prev, keys, [anchor])) lastClickedIndexRef.current = null;
+    setSelectedIndices(sel => (sel.size === 0 || selectionSurvives(prev, keys, sel) ? sel : new Set()));
+  }, [queue]);
 
   // Image resolution for queue items missing an explicit image_url, priority
   // video frame -> album -> artist. Album/artist go through useImageCache, which
@@ -744,7 +757,7 @@ export function QueuePanel({
       lastClickedIndexRef.current, meta, shift,
     );
     setSelectedIndices(newSelection);
-    lastClickedIndexRef.current = index;
+    lastClickedIndexRef.current = nextSelectionAnchor(lastClickedIndexRef.current, index, shift);
   }, []);
 
   function findQueueIndex(el: Element | null): number | null {

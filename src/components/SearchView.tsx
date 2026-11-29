@@ -7,6 +7,7 @@ import { isLocalTrack, isPlayingLibraryRow } from "../queueEntry";
 import { resolveImageUrl } from "../utils/resolveImageUrl";
 import type { PlaylistContext } from "../hooks/useQueue";
 import { TrackList, computeSelection } from "./TrackList";
+import { listOnlyGrew, nextSelectionAnchor } from "../utils/rowSelection";
 import { TrackRow, type TrackRowThumb } from "./TrackRow";
 import { TrackCard, type TrackCardArt } from "./TrackCard";
 import { ViewModeToggle } from "./ViewModeToggle";
@@ -624,13 +625,33 @@ export function SearchView({
     onToggleTagDislike(id);
   }, [onToggleTagDislike]);
 
+  // A different list (new query, sort, filter, removal) drops the selection
+  // and the Shift anchor. The next page loading (`listOnlyGrew`) and an
+  // in-place patch (a like) keep them — clearing on those wiped a selection
+  // while the user scrolled down to finish a range.
+  const prevListIdsRef = useRef<Record<"tracks" | "artists" | "albums" | "tags", Array<number | null> | null>>({ tracks: null, artists: null, albums: null, tags: null });
+  function listChanged(kind: "tracks" | "artists" | "albums" | "tags", ids: Array<number | null>): boolean {
+    const prev = prevListIdsRef.current[kind];
+    prevListIdsRef.current[kind] = ids;
+    return prev !== null && !listOnlyGrew(prev, ids);
+  }
   useEffect(() => {
+    if (!listChanged("tracks", results.tracks.map(t => t.id))) return;
     setSelectedTrackIds(new Set());
     lastClickedTrackRef.current = null;
   }, [results.tracks]);
-  useEffect(() => { setSelectedArtistIds(new Set()); lastClickedArtistRef.current = null; }, [results.artists]);
-  useEffect(() => { setSelectedAlbumIds(new Set()); lastClickedAlbumRef.current = null; }, [results.albums]);
-  useEffect(() => { setSelectedTagIds(new Set()); lastClickedTagRef.current = null; }, [results.tags]);
+  useEffect(() => {
+    if (!listChanged("artists", results.artists.map(a => a.id))) return;
+    setSelectedArtistIds(new Set()); lastClickedArtistRef.current = null;
+  }, [results.artists]);
+  useEffect(() => {
+    if (!listChanged("albums", results.albums.map(a => a.id))) return;
+    setSelectedAlbumIds(new Set()); lastClickedAlbumRef.current = null;
+  }, [results.albums]);
+  useEffect(() => {
+    if (!listChanged("tags", results.tags.map(t => t.id))) return;
+    setSelectedTagIds(new Set()); lastClickedTagRef.current = null;
+  }, [results.tags]);
 
   function handleTrackItemClick(e: React.MouseEvent, index: number) {
     if (didDragRef.current) return;
@@ -640,7 +661,7 @@ export function SearchView({
       e.metaKey || e.ctrlKey, e.shiftKey,
     );
     setSelectedTrackIds(newSelection);
-    lastClickedTrackRef.current = index;
+    lastClickedTrackRef.current = nextSelectionAnchor(lastClickedTrackRef.current, index, e.shiftKey);
   }
 
   /** The selected tracks, in list order — for the menu, a drag and Play. */
