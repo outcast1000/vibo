@@ -32,6 +32,16 @@
 //!   version, every launch from one IP that month — and every user behind one
 //!   NAT on the same version — became a single session. Token and id live in
 //!   memory only; nothing is persisted, so no launch is linked to another.
+//! - **Pageviews.** Umami's Overview (visitors, visits, views, bounce rate,
+//!   visit duration, Pages) counts pageviews only — a send with a `name` is a
+//!   custom event and shows only under Events / Sessions. So the frontend also
+//!   reports each screen the user opens (`telemetry_pageview`) as a send with
+//!   no `name` and `url` = a coarse screen path (`/home`, `/library`,
+//!   `/artist`, `/plugin/<id>/<view>` — never an entity name or id; built by
+//!   `telemetryPath` in telemetry.ts). Custom events carry the screen they
+//!   happened on as their `url` too, so the two line up. `sanitize_path`
+//!   bounds what a webview caller can put there. A pageview carries no
+//!   `data` (Umami would store the system facts once per screen change).
 //! - `tag` carries the app version (a filter in the dashboard). Every event's
 //!   data also carries `app_version`, `os_version` (the UA's OS version is
 //!   frozen — 10_15_7 on macOS, NT 10.0 for Windows 10 *and* 11), `os_build`
@@ -67,6 +77,8 @@ const WEBSITE_ID: Option<&str> = option_env!("VIBO_UMAMI_WEBSITE_ID");
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 /// Umami caps event names at 50 characters.
 const MAX_EVENT_NAME: usize = 50;
+/// Longest screen path sent. Real ones are short (`/plugin/<id>/<view>`).
+const MAX_PATH: usize = 120;
 const MAX_QUEUED: usize = 200;
 const RETRY_DELAY: Duration = Duration::from_secs(60);
 const EXIT_FLUSH_BUDGET: Duration = Duration::from_secs(2);
@@ -145,17 +157,13 @@ fn build_sender(website: &'static str, version: &str) -> Option<Sender> {
         }
     };
     let (os_version, os_build) = os_version();
+    let engine_version = tauri::webview_version().ok().filter(|v| !v.is_empty());
     Some(Sender {
         website,
         session_id: new_session_id()?,
         client,
-        user_agent: user_agent(version),
-        facts: SystemFacts {
-            version: version.to_string(),
-            os_version,
-            os_build,
-            engine_version: tauri::webview_version().ok().filter(|v| !v.is_empty()),
-        },
+        user_agent: user_agent(UaPlatform::current(), version, engine_version.as_deref()),
+        facts: SystemFacts { version: version.to_string(), os_version, os_build, engine_version },
         delivery: Mutex::new(Delivery { cache: None, queue: VecDeque::new() }),
         retry_scheduled: AtomicBool::new(false),
     })
@@ -173,18 +181,71 @@ fn new_session_id() -> Option<String> {
     Some(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// A browser-shaped UA that Umami's parser maps to the right OS. The platform
-/// strings are the ones browsers send (Safari reports Intel on Apple Silicon
-/// too; Windows 11 still says NT 10.0).
-fn user_agent(version: &str) -> String {
-    let platform = if cfg!(target_os = "macos") {
-        "Macintosh; Intel Mac OS X 10_15_7"
-    } else if cfg!(target_os = "windows") {
-        "Windows NT 10.0; Win64; x64"
-    } else {
-        "X11; Linux x86_64"
-    };
-    format!("Mozilla/5.0 ({platform}) AppleWebKit/605.1.15 (KHTML, like Gecko) Vibo/{version}")
+#[derive(Clone, Copy)]
+enum UaPlatform {
+    MacOs,
+    Windows,
+    Linux,
+}
+
+impl UaPlatform {
+    fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::MacOs
+        } else if cfg!(target_os = "windows") {
+            Self::Windows
+        } else {
+            Self::Linux
+        }
+    }
+}
+
+/// Stand-in Safari version for the WebKit platforms' UA. Umami keeps only the
+/// browser's *name* from the UA, so the number is never shown; the real webview
+/// version rides in every event's `engine_version`.
+const SAFARI_TOKEN_VERSION: &str = "18.0";
+/// Chromium major used when WebView2 didn't report its version.
+const FALLBACK_CHROMIUM_MAJOR: &str = "120";
+
+/// A browser-shaped UA that Umami's parser maps to the right OS **and** to the
+/// webview engine the app really runs on — the tokens a browser on that engine
+/// sends: WKWebView / WebKitGTK → `Version/… Safari/…` (Umami: Safari),
+/// WebView2 → `Chrome/… Edg/…` (Umami: Edge (Chromium)). Without them Umami's
+/// browser column read "Unknown" for every session. The platform strings are
+/// the ones browsers send (Safari reports Intel on Apple Silicon too; Windows
+/// 11 still says NT 10.0). `Vibo/<version>` stays last so the raw UA still
+/// names the app.
+fn user_agent(platform: UaPlatform, version: &str, engine_version: Option<&str>) -> String {
+    match platform {
+        UaPlatform::Windows => {
+            let edge = engine_version.unwrap_or("");
+            let major = edge
+                .split('.')
+                .next()
+                .filter(|m| !m.is_empty() && m.chars().all(|c| c.is_ascii_digit()))
+                .unwrap_or(FALLBACK_CHROMIUM_MAJOR);
+            let edge = if edge.chars().all(|c| c.is_ascii_digit() || c == '.') && !edge.is_empty() {
+                edge.to_string()
+            } else {
+                format!("{major}.0.0.0")
+            };
+            format!(
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) \
+                 Chrome/{major}.0.0.0 Safari/537.36 Edg/{edge} Vibo/{version}"
+            )
+        }
+        UaPlatform::MacOs | UaPlatform::Linux => {
+            let os = if matches!(platform, UaPlatform::MacOs) {
+                "Macintosh; Intel Mac OS X 10_15_7"
+            } else {
+                "X11; Linux x86_64"
+            };
+            format!(
+                "Mozilla/5.0 ({os}) AppleWebKit/605.1.15 (KHTML, like Gecko) \
+                 Version/{SAFARI_TOKEN_VERSION} Safari/605.1.15 Vibo/{version}"
+            )
+        }
+    }
 }
 
 /// `(os_version, os_build)` — the real OS version, which the UA can't carry.
@@ -297,7 +358,10 @@ fn now_unix_secs() -> u64 {
 
 /// One event as the frontend reported it, plus when it happened.
 struct Event<'a> {
-    name: &'a str,
+    /// `None` is a pageview; `Some` a custom event.
+    name: Option<&'a str>,
+    /// The screen it happened on, already through `sanitize_path`.
+    url: &'a str,
     props: Option<Map<String, Value>>,
     screen: Option<&'a str>,
     language: Option<&'a str>,
@@ -306,8 +370,12 @@ struct Event<'a> {
 
 /// The `/api/send` body for one event. Pure, so the shape is unit-tested.
 fn build_body(website: &str, session_id: &str, facts: &SystemFacts, event: Event<'_>) -> Value {
-    let Event { name, props, screen, language, timestamp } = event;
+    let Event { name, url, props, screen, language, timestamp } = event;
     let mut data = props.unwrap_or_default();
+    // A pageview carries no `data`: Umami stores event data for any send that
+    // has it, so the system facts on every screen change would add rows per
+    // screen and skew the event-property counts. Custom events carry them.
+    let with_data = name.is_some();
     let mut put = |key: &str, value: Option<&str>| {
         if let Some(v) = value {
             data.insert(key.into(), Value::String(v.to_string()));
@@ -318,24 +386,45 @@ fn build_body(website: &str, session_id: &str, facts: &SystemFacts, event: Event
     put("os_build", facts.os_build.as_deref());
     put("engine_name", Some(ENGINE_NAME));
     put("engine_version", facts.engine_version.as_deref());
-    let name: String = name.chars().take(MAX_EVENT_NAME).collect();
-    serde_json::json!({
+    let mut body = serde_json::json!({
         "type": "event",
         "payload": {
             "website": website,
             "id": session_id,
             "hostname": HOSTNAME,
-            "url": "/",
+            "url": url,
             "referrer": "",
             "title": format!("Vibo {}", facts.version),
             "tag": facts.version,
             "language": language.unwrap_or(""),
             "screen": screen.unwrap_or(""),
-            "name": name,
-            "data": data,
             "timestamp": timestamp,
         }
-    })
+    });
+    if with_data {
+        body["payload"]["data"] = Value::Object(data);
+    }
+    // Umami tells a pageview from a custom event by the presence of `name`.
+    if let Some(name) = name {
+        let name: String = name.chars().take(MAX_EVENT_NAME).collect();
+        body["payload"]["name"] = Value::String(name);
+    }
+    body
+}
+
+/// A screen path fit to send: starts with `/`, only `[a-z0-9/_.:-]` (anything
+/// else becomes `-`), at most `MAX_PATH` characters. Missing or empty → `/`.
+/// The frontend already sends only coarse paths; this keeps a stray caller
+/// (any webview code can invoke the command) from sending free text.
+fn sanitize_path(path: Option<&str>) -> String {
+    let body = path.map(str::trim).unwrap_or("").trim_start_matches('/');
+    let mut out = String::with_capacity(body.len() + 1);
+    out.push('/');
+    for c in body.chars().take(MAX_PATH - 1) {
+        let c = c.to_ascii_lowercase();
+        out.push(if c.is_ascii_alphanumeric() || matches!(c, '/' | '_' | '.' | ':' | '-') { c } else { '-' });
+    }
+    out
 }
 
 /// Add an event, dropping the oldest when the queue is full.
@@ -434,16 +523,16 @@ fn schedule_retry(sender: &'static Sender) {
     });
 }
 
-/// Queue one anonymous event and send what's queued. A no-op (Ok) when no
-/// website id was baked in. Errors are for real failures only — the frontend
-/// logs the first one.
-#[tauri::command]
-pub async fn telemetry_track(
-    app: tauri::AppHandle,
-    name: String,
+/// Queue one send and deliver what's queued. A no-op (Ok) when telemetry is
+/// off or no website id was baked in. Errors are for real failures only — the
+/// frontend logs the first one.
+async fn queue_and_send(
+    app: &tauri::AppHandle,
+    name: Option<&str>,
+    url: Option<&str>,
     props: Option<Map<String, Value>>,
-    screen: Option<String>,
-    language: Option<String>,
+    screen: Option<&str>,
+    language: Option<&str>,
 ) -> Result<(), String> {
     if !enabled() {
         return Ok(());
@@ -452,20 +541,41 @@ pub async fn telemetry_track(
     let Some(sender) = sender(&version).await else {
         return Ok(());
     };
+    let url = sanitize_path(url);
     let body = build_body(
         sender.website,
         &sender.session_id,
         &sender.facts,
-        Event {
-            name: &name,
-            props,
-            screen: screen.as_deref(),
-            language: language.as_deref(),
-            timestamp: now_unix_secs(),
-        },
+        Event { name, url: &url, props, screen, language, timestamp: now_unix_secs() },
     );
     enqueue(&mut sender.delivery.lock().await.queue, body);
     drain(sender).await
+}
+
+/// Queue one anonymous custom event and send what's queued. `url` is the
+/// screen it happened on.
+#[tauri::command]
+pub async fn telemetry_track(
+    app: tauri::AppHandle,
+    name: String,
+    url: Option<String>,
+    props: Option<Map<String, Value>>,
+    screen: Option<String>,
+    language: Option<String>,
+) -> Result<(), String> {
+    queue_and_send(&app, Some(&name), url.as_deref(), props, screen.as_deref(), language.as_deref()).await
+}
+
+/// Queue one pageview — the user opened a screen — and send what's queued.
+/// This is what fills Umami's Overview; see the module doc.
+#[tauri::command]
+pub async fn telemetry_pageview(
+    app: tauri::AppHandle,
+    url: String,
+    screen: Option<String>,
+    language: Option<String>,
+) -> Result<(), String> {
+    queue_and_send(&app, None, Some(&url), None, screen.as_deref(), language.as_deref()).await
 }
 
 /// The user's telemetry switch, mirrored from the frontend. Turning it off
@@ -523,7 +633,7 @@ mod tests {
     }
 
     fn bare_event(name: &str) -> Event<'_> {
-        Event { name, props: None, screen: None, language: None, timestamp: 0 }
+        Event { name: Some(name), url: "/", props: None, screen: None, language: None, timestamp: 0 }
     }
 
     #[test]
@@ -535,7 +645,8 @@ mod tests {
             "s-1",
             &facts(),
             Event {
-                name: "track_played",
+                name: Some("track_played"),
+                url: "/library",
                 props: Some(props),
                 screen: Some("1920x1080"),
                 language: Some("en-US"),
@@ -548,6 +659,7 @@ mod tests {
             assert!(p.get(field).is_some(), "missing payload.{field}");
         }
         assert_eq!(p["hostname"], HOSTNAME);
+        assert_eq!(p["url"], "/library");
         assert_eq!(p["id"], "s-1");
         assert_eq!(p["tag"], "1.2.3");
         assert_eq!(p["timestamp"], 1_700_000_000u64);
@@ -571,6 +683,32 @@ mod tests {
     }
 
     #[test]
+    fn test_pageview_has_no_name_and_carries_its_screen() {
+        let body = build_body(
+            "w-1",
+            "s-1",
+            &facts(),
+            Event { name: None, url: "/artist", props: None, screen: None, language: None, timestamp: 0 },
+        );
+        let p = &body["payload"];
+        assert_eq!(body["type"], "event");
+        assert!(p.get("name").is_none(), "a name would make Umami file it as a custom event");
+        assert!(p.get("data").is_none(), "Umami would store the facts as event data on every screen change");
+        assert_eq!(p["url"], "/artist");
+        assert_eq!(p["website"], "w-1");
+    }
+
+    #[test]
+    fn test_paths_are_coarse_and_bounded() {
+        assert_eq!(sanitize_path(Some("/home")), "/home");
+        assert_eq!(sanitize_path(Some("plugin/spotify-browse/home")), "/plugin/spotify-browse/home");
+        assert_eq!(sanitize_path(Some("/Artist/Björk G?x=1")), "/artist/bj-rk-g-x-1");
+        assert_eq!(sanitize_path(None), "/");
+        assert_eq!(sanitize_path(Some("  ")), "/");
+        assert_eq!(sanitize_path(Some(&"a".repeat(500))).len(), MAX_PATH);
+    }
+
+    #[test]
     fn test_event_name_is_capped_at_umamis_limit() {
         let long = "x".repeat(80);
         let body = build_body("w-1", "s-1", &facts(), bare_event(&long));
@@ -579,13 +717,33 @@ mod tests {
 
     #[test]
     fn test_user_agent_is_browser_shaped_and_names_the_app() {
-        let ua = user_agent("1.0.125");
-        assert!(ua.starts_with("Mozilla/5.0 ("));
-        assert!(ua.ends_with("Vibo/1.0.125"));
-        // Words that trip Umami's bot filter (isbot).
-        for bad in ["bot", "crawl", "spider", "http", "headless"] {
-            assert!(!ua.to_lowercase().contains(bad), "UA contains {bad}");
+        for platform in [UaPlatform::MacOs, UaPlatform::Windows, UaPlatform::Linux] {
+            for engine in [Some("131.0.2903.70"), Some("621.1.15"), None, Some("garbage")] {
+                let ua = user_agent(platform, "1.0.125", engine);
+                assert!(ua.starts_with("Mozilla/5.0 ("), "{ua}");
+                assert!(ua.ends_with("Vibo/1.0.125"), "{ua}");
+                // Words that trip Umami's bot filter (isbot).
+                for bad in ["bot", "crawl", "spider", "http", "headless"] {
+                    assert!(!ua.to_lowercase().contains(bad), "UA contains {bad}: {ua}");
+                }
+            }
         }
+    }
+
+    #[test]
+    fn test_user_agent_names_the_webview_engine_umami_recognizes() {
+        // Umami's parser (detect-browser): `Version/x … Safari` → safari,
+        // `Edg/x` → edge-chromium.
+        let mac = user_agent(UaPlatform::MacOs, "1.0.125", Some("621.1.15"));
+        assert!(mac.contains("Mac OS X") && mac.contains("Version/") && mac.contains(" Safari/"), "{mac}");
+        assert!(!mac.contains("Chrome") && !mac.contains("Edg/"), "{mac}");
+
+        let win = user_agent(UaPlatform::Windows, "1.0.125", Some("131.0.2903.70"));
+        assert!(win.contains("Windows NT 10.0"), "{win}");
+        assert!(win.contains("Chrome/131.0.0.0") && win.contains("Edg/131.0.2903.70"), "{win}");
+
+        let unknown = user_agent(UaPlatform::Windows, "1.0.125", Some("garbage"));
+        assert!(unknown.contains("Chrome/120.0.0.0") && unknown.contains("Edg/120.0.0.0"), "{unknown}");
     }
 
     #[test]

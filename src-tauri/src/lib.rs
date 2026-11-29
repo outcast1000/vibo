@@ -429,6 +429,7 @@ macro_rules! invoke_handler {
             commands::mcp_client_install,
             commands::mcp_client_remove,
             telemetry::telemetry_track,
+            telemetry::telemetry_pageview,
             telemetry::telemetry_set_enabled,
             $($extra,)*
         ]

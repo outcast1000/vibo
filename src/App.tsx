@@ -26,7 +26,7 @@ import { parseUrlScheme, localTrackSource, trackToQueueTrack, nextQueueKey, isLo
 import { partitionTrackIds, buildDeleteConfirmPayload } from "./utils/deleteTracks";
 import { resolveLibraryIds } from "./utils/resolveLibraryIds";
 import { subscribeTrackEvents } from "./trackEvents";
-import { track as trackTelemetry, setTelemetryEnabled as syncTelemetryEnabled, sourceClass } from "./telemetry";
+import { track as trackTelemetry, setTelemetryEnabled as syncTelemetryEnabled, sourceClass, telemetryPath, trackScreen } from "./telemetry";
 import { contextToExportMetadata, contextFromMixtapeMetadata, playlistContextTitle } from "./mainPlaylist";
 import { collectionAlert } from "./utils/collectionAlert";
 import { type RecentPlaySession } from "./utils/recentPlays";
@@ -4467,6 +4467,31 @@ function App() {
     uiContextRef,
     (ctx) => plugins.dispatchEvent("ui:context-changed", ctx),
   );
+
+  // Anonymous usage telemetry: the screen on display, as a coarse path (no
+  // entity names or ids) — Umami's Overview counts these pageviews. The page
+  // key only tells two pages of the same kind apart (artist A → artist B is a
+  // new view); it stays in memory and is never sent. Sent only once the
+  // telemetry setting is known and the screen has settled (see telemetry.ts).
+  const telemetryScreen = telemetryPath({
+    view: library.view,
+    albumOpen: library.selectedAlbum !== null,
+    trackOpen: library.selectedTrack !== null || library.fallbackTrackName !== null,
+  });
+  const selTrack = library.selectedTrack;
+  const telemetryPageKey = JSON.stringify([
+    telemetryScreen,
+    library.selectedArtist,
+    library.selectedAlbum,
+    library.selectedTag,
+    selTrack ? (selTrack.kind === "library" ? selTrack.libraryId : selTrack.key) : null,
+    library.fallbackTrackName,
+    library.fallbackAlbumName,
+    library.fallbackArtistName,
+  ]);
+  useEffect(() => {
+    trackScreen(telemetryScreen, telemetryPageKey);
+  }, [telemetryScreen, telemetryPageKey]);
 
   const uiState = (): UiStateInput => {
     const modals: string[] = [];
