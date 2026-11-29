@@ -52,6 +52,103 @@ describe("telemetryPath", () => {
     expect(at("plugin:qbt")).toBe("/plugin/qbt");
     expect(at("plugin:qbt:")).toBe("/plugin/qbt");
   });
+
+  it("adds a plugin view's tab when one is given", async () => {
+    const { telemetryPath } = await load();
+    const at = (view: string, pluginTab: string | null) =>
+      telemetryPath({ view, albumOpen: false, trackOpen: false, pluginTab });
+    expect(at("plugin:spotify-browse:main", "playlists")).toBe("/plugin/spotify-browse/main/playlists");
+    expect(at("plugin:spotify-browse:main", null)).toBe("/plugin/spotify-browse/main");
+    // A tab never rides on a non-plugin screen or a view-less plugin path.
+    expect(at("home", "playlists")).toBe("/home");
+    expect(at("plugin:qbt", "search")).toBe("/plugin/qbt");
+  });
+});
+
+describe("pluginTelemetryTab", () => {
+  const tabs = (activeTab: string) => ({
+    type: "tabs" as const,
+    tabs: [{ id: activeTab, label: activeTab }],
+    activeTab,
+    action: "tab",
+  });
+  const layout = (...children: unknown[]) =>
+    ({ type: "layout", direction: "vertical", children }) as never;
+
+  it("names a declared tab of the view's top tab bar", async () => {
+    const { pluginTelemetryTab } = await load();
+    expect(pluginTelemetryTab(layout({ type: "text", content: "x" }, tabs("playlists")), ["playlists", "search"]))
+      .toEqual({ tab: "playlists", hold: false });
+  });
+
+  it("never names a tab the manifest didn't declare", async () => {
+    const { pluginTelemetryTab } = await load();
+    // A tab id can be data — a playlist's name — so undeclared means unsent.
+    expect(pluginTelemetryTab(tabs("My Secret Playlist"), ["playlists"])).toEqual({ tab: null, hold: false });
+  });
+
+  it("leaves a view that declares nothing alone", async () => {
+    const { pluginTelemetryTab } = await load();
+    expect(pluginTelemetryTab(tabs("playlists"), [])).toEqual({ tab: null, hold: false });
+    expect(pluginTelemetryTab(null, [])).toEqual({ tab: null, hold: false });
+    expect(pluginTelemetryTab(layout({ type: "text", content: "x" }), [])).toEqual({ tab: null, hold: false });
+  });
+
+  it("holds while a view that declares tabs shows no tab bar", async () => {
+    const { pluginTelemetryTab } = await load();
+    // Mid-switch loading node, or data not arrived: the bare view must not count.
+    expect(pluginTelemetryTab({ type: "loading" }, ["playlists"])).toEqual({ tab: null, hold: true });
+    expect(pluginTelemetryTab(null, ["playlists"])).toEqual({ tab: null, hold: true });
+  });
+
+  it("takes the shallowest tab bar, not one nested deeper", async () => {
+    const { pluginTelemetryTab } = await load();
+    const data = layout({ type: "section", title: "s", children: [tabs("inner")] }, tabs("outer"));
+    expect(pluginTelemetryTab(data, ["outer", "inner"]).tab).toBe("outer");
+  });
+
+  it("follows only what a settings-row draws: its control, else its child", async () => {
+    const { pluginTelemetryTab } = await load();
+    const row = (control: unknown, child: unknown) =>
+      ({ type: "settings-row", label: "r", control, child }) as never;
+    // The control is shown, so the child's tab bar is off screen.
+    expect(pluginTelemetryTab(row({ type: "text", content: "c" }, tabs("hidden")), ["hidden"]))
+      .toEqual({ tab: null, hold: true });
+    expect(pluginTelemetryTab(row(undefined, tabs("shown")), ["shown"]).tab).toBe("shown");
+  });
+});
+
+describe("declaredTelemetryTabs", () => {
+  const manifest = (sidebarItems: unknown) => ({ contributes: { sidebarItems } });
+
+  it("reads one view's declared tabs", async () => {
+    const { declaredTelemetryTabs } = await load();
+    const m = manifest([{ id: "other", telemetryTabs: ["x"] }, { id: "main", telemetryTabs: ["playlists", "search"] }]);
+    expect(declaredTelemetryTabs(m, "main")).toEqual(["playlists", "search"]);
+    expect(declaredTelemetryTabs(m, "missing")).toEqual([]);
+  });
+
+  it("drops ids that aren't short fixed names", async () => {
+    const { declaredTelemetryTabs } = await load();
+    const m = manifest([{ id: "v", telemetryTabs: ["Road Trip", "a/b", "x".repeat(33), 42, "ok"] }]);
+    expect(declaredTelemetryTabs(m, "v")).toEqual(["ok"]);
+  });
+
+  it("caps after dropping invalid ids, so they can't use up the allowance", async () => {
+    const { declaredTelemetryTabs } = await load();
+    const bad = Array.from({ length: 20 }, (_, i) => `Bad ${i}`);
+    const good = Array.from({ length: 25 }, (_, i) => `t${i}`);
+    const m = manifest([{ id: "v", telemetryTabs: [...bad, ...good] }]);
+    expect(declaredTelemetryTabs(m, "v")).toEqual(good.slice(0, 20));
+  });
+
+  it("survives a malformed manifest", async () => {
+    const { declaredTelemetryTabs } = await load();
+    expect(declaredTelemetryTabs(undefined, "v")).toEqual([]);
+    expect(declaredTelemetryTabs({}, "v")).toEqual([]);
+    expect(declaredTelemetryTabs(manifest("x"), "v")).toEqual([]);
+    expect(declaredTelemetryTabs(manifest([null, 3, { id: "v", telemetryTabs: "playlists" }]), "v")).toEqual([]);
+  });
 });
 
 describe("trackScreen", () => {

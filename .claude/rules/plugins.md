@@ -223,7 +223,8 @@ At install, `install_gallery_plugin_by_update_url` reads the entry's `updateUrl`
       "id": "view-id",
       "label": "Sidebar Label",
       "icon": "icon-name",
-      "header": { "subtitle": "Per-view header override" }
+      "header": { "subtitle": "Per-view header override" },
+      "telemetryTabs": ["playlists", "search"]
     }],
     "eventHooks": ["track:started", "track:scrobbled", "track:added", "track:removed", "queue:changed", "scan:complete"],
     "scrobbler": { "defaultEnabled": false },
@@ -943,6 +944,17 @@ The host draws one strip at the top of **every** plugin view (`components/Plugin
 **Images.** A **manifest** image is only a path inside the plugin's folder (`manifestImage`: no `..`, no absolute path, no scheme — a URL there would make every view load hit the network before the plugin runs). It is resolved by the Rust command **`plugin_asset_path`** (`commands/plugins.rs`), which owns every rule: folder order dev (only when that folder's manifest is this plugin) → user plugins dir → bundled, canonicalised so a symlink can't lead out, image extension (png/jpg/jpeg/webp/gif/svg), and **≤ 512 KB** (`PLUGIN_ASSET_MAX_BYTES`, mirrored as `VIEW_HEADER_LIMITS.imageBytes`). A **runtime** image may additionally be `http(s)`, `data:image/…`, or an absolute path into the plugin's own storage (`runtimeImage`). Any failure — refused, missing, undecodable — logs once and leaves the plain strip; a header image can never break a view. The installer already unpacks every file in a plugin zip, so shipping an image is a packaging change only (each plugin's `scripts/package.sh` must include it).
 
 **The banner is always under the scrim.** `.plugin-view-header--banner` draws the same always-dark `--scrim-rgb` layer + always-light `--hero-text-*` pair the detail heroes use, so no image and no skin can make the header text unreadable. Don't add a "no scrim" option.
+
+## Telemetry tabs
+
+Anonymous usage telemetry reports every plugin view as a pageview, `/plugin/<pluginId>/<viewId>` (`telemetry.ts` → `telemetryPath`), with no plugin cooperation. Moving between a view's own tabs changes nothing on the host's side, so by default every tab reads as that one page. A sidebar item may list **`telemetryTabs`** (`["playlists", "search", "library"]`): when the view's **top tab bar** — the shallowest `tabs` node in its view data — has one of those ids active, the pageview is `/plugin/<pluginId>/<viewId>/<tab>` and moving between them counts as a new view. Rules (`pluginTelemetryTab`, pinned by `__tests__/telemetryPageviews.test.ts`):
+
+- **Only declared ids are ever sent.** A tab id is the plugin's own string and could be data (a playlist or search named as a tab), and telemetry must never carry that; an undeclared active tab reports the bare view. The manifest list is the ceiling, the same rule as permissions.
+- **A declared id must be a short fixed name** — `^[a-z0-9_-]{1,32}$`, at most 20 per view; anything else is ignored. Declare the tabs every user has, never ones built from their data.
+- Nested tab bars (a tab inside a section inside a pane) are not reported; the top bar is the view's page. The search follows what the renderer draws (a settings-row's `control`, else its `child`).
+- **A view that declares tabs but shows no tab bar reports nothing** (a loading node mid-switch, view data not arrived yet) — otherwise the bare view would count as a page between two tabbed ones. A view that never draws a tab bar should therefore not declare any. Views without `telemetryTabs` report the bare view as before.
+- The manifest is read defensively (`declaredTelemetryTabs`: a non-array `sidebarItems` or a non-object item is no declaration), invalid ids are dropped before the cap of 20.
+- Older hosts ignore the field, so adding it needs no `minAppVersion`.
 
 ## View design guidelines
 

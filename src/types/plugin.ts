@@ -34,6 +34,13 @@ export interface PluginManifestSidebarItem {
   icon: string;
   /** This view's header, overriding the manifest-level `viewHeader`. */
   header?: PluginManifestViewHeader;
+  /**
+   * Tab ids of this view's top-level `tabs` node that anonymous usage
+   * telemetry may name, as `/plugin/<id>/<view>/<tab>`. Only ids listed here
+   * (fixed names like "playlists", never data) are reported; any other active
+   * tab reports the view alone. See plugins.md "Telemetry tabs".
+   */
+  telemetryTabs?: string[];
 }
 
 /**

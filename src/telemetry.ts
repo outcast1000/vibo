@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { PluginViewData } from "./types/plugin";
 
 /**
  * Anonymous usage telemetry.
@@ -129,6 +130,75 @@ export interface TelemetryScreen {
   view: string;
   albumOpen: boolean;
   trackOpen: boolean;
+  /** On a plugin view: the active tab, already checked by `pluginTelemetryTab`. */
+  pluginTab?: string | null;
+}
+
+/** A reportable tab id: a short fixed name, never something that carries data. */
+const TELEMETRY_TAB_ID = /^[a-z0-9_-]{1,32}$/;
+const MAX_TELEMETRY_TABS = 20;
+
+/**
+ * The shallowest `tabs` node — the view's main tab bar — as its active tab id
+ * (`null` when it names none), or `undefined` when the view has no tab bar.
+ * Walks only what `PluginViewRenderer` draws: a settings-row shows its
+ * `control`, else its `child`, never both.
+ */
+function activeTopTab(data: PluginViewData): string | null | undefined {
+  let level: PluginViewData[] = [data];
+  for (let depth = 0; level.length > 0 && depth < 8; depth++) {
+    const next: PluginViewData[] = [];
+    for (const node of level) {
+      if (!node || typeof node !== "object") continue;
+      if (node.type === "tabs") return typeof node.activeTab === "string" ? node.activeTab : null;
+      const n = node as { children?: unknown; control?: unknown; child?: unknown };
+      if (Array.isArray(n.children)) next.push(...(n.children as PluginViewData[]));
+      const shown = n.control || n.child;
+      if (shown) next.push(shown as PluginViewData);
+    }
+    level = next;
+  }
+  return undefined;
+}
+
+/**
+ * The `telemetryTabs` a plugin's manifest declares for one sidebar view, read
+ * defensively — a manifest comes off disk, from any author, and a malformed
+ * one must not break App's render. Invalid ids (anything but a short fixed
+ * name) are dropped before the cap, so they can't use up the allowance.
+ */
+export function declaredTelemetryTabs(manifest: unknown, viewId: string): string[] {
+  const items = (manifest as { contributes?: { sidebarItems?: unknown } } | null | undefined)
+    ?.contributes?.sidebarItems;
+  if (!Array.isArray(items)) return [];
+  const item = items.find(
+    (s): s is { id: unknown; telemetryTabs?: unknown } =>
+      typeof s === "object" && s !== null && (s as { id?: unknown }).id === viewId,
+  );
+  const declared = item?.telemetryTabs;
+  if (!Array.isArray(declared)) return [];
+  return declared
+    .filter((t): t is string => typeof t === "string" && TELEMETRY_TAB_ID.test(t))
+    .slice(0, MAX_TELEMETRY_TABS);
+}
+
+/**
+ * What telemetry may say about a plugin view's tab. `tab` is the active tab of
+ * its main tab bar when `declared` (from `declaredTelemetryTabs`) lists it, else
+ * `null` — a tab id is the plugin's own string and could name a playlist or a
+ * search, so an undeclared one is never sent and the view is reported alone.
+ * `hold` is true when the view declares tabs but has no tab bar right now (a
+ * loading node mid-switch, data not arrived): report nothing then, or the bare
+ * view would count as a page between two tabbed ones.
+ */
+export function pluginTelemetryTab(
+  data: PluginViewData | null | undefined,
+  declared: readonly string[],
+): { tab: string | null; hold: boolean } {
+  if (declared.length === 0) return { tab: null, hold: false };
+  const tab = data ? activeTopTab(data) : undefined;
+  if (tab === undefined) return { tab: null, hold: true };
+  return { tab: tab !== null && declared.includes(tab) ? tab : null, hold: false };
 }
 
 const VIEW_PATHS: Record<string, string> = {
@@ -149,9 +219,10 @@ const VIEW_PATHS: Record<string, string> = {
 /**
  * The coarse screen path a view is reported under. Detail pages are `/artist`,
  * `/album`, `/tag`, `/track` — never the entity's name or id. A plugin view is
- * `/plugin/<pluginId>/<viewId>`, the same ids `nav_click` already sends.
+ * `/plugin/<pluginId>/<viewId>`, the same ids `nav_click` already sends, plus
+ * `/<tab>` when `pluginTab` (a manifest-declared tab id) is given.
  */
-export function telemetryPath({ view, albumOpen, trackOpen }: TelemetryScreen): string {
+export function telemetryPath({ view, albumOpen, trackOpen, pluginTab }: TelemetryScreen): string {
   if (trackOpen) return "/track";
   if (view.startsWith("plugin:")) {
     // `plugin:<pluginId>:<viewId>` — the view id may itself contain colons.
@@ -159,7 +230,9 @@ export function telemetryPath({ view, albumOpen, trackOpen }: TelemetryScreen): 
     const colon = rest.indexOf(":");
     if (colon < 0) return `/plugin/${rest}`;
     const viewId = rest.slice(colon + 1);
-    return viewId ? `/plugin/${rest.slice(0, colon)}/${viewId}` : `/plugin/${rest.slice(0, colon)}`;
+    if (!viewId) return `/plugin/${rest.slice(0, colon)}`;
+    const base = `/plugin/${rest.slice(0, colon)}/${viewId}`;
+    return pluginTab ? `${base}/${pluginTab}` : base;
   }
   // The album page opened from an artist page keeps the `artists` view.
   if (view === "artists" && albumOpen) return "/album";

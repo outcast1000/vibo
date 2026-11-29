@@ -26,7 +26,7 @@ import { parseUrlScheme, localTrackSource, trackToQueueTrack, nextQueueKey, isLo
 import { partitionTrackIds, buildDeleteConfirmPayload } from "./utils/deleteTracks";
 import { resolveLibraryIds } from "./utils/resolveLibraryIds";
 import { subscribeTrackEvents } from "./trackEvents";
-import { track as trackTelemetry, setTelemetryEnabled as syncTelemetryEnabled, sourceClass, telemetryPath, trackScreen } from "./telemetry";
+import { track as trackTelemetry, setTelemetryEnabled as syncTelemetryEnabled, sourceClass, telemetryPath, trackScreen, pluginTelemetryTab, declaredTelemetryTabs } from "./telemetry";
 import { contextToExportMetadata, contextFromMixtapeMetadata, playlistContextTitle } from "./mainPlaylist";
 import { collectionAlert } from "./utils/collectionAlert";
 import { type RecentPlaySession } from "./utils/recentPlays";
@@ -4473,11 +4473,25 @@ function App() {
   // key only tells two pages of the same kind apart (artist A → artist B is a
   // new view); it stays in memory and is never sent. Sent only once the
   // telemetry setting is known and the screen has settled (see telemetry.ts).
+  // On a plugin view, the tab its manifest lets telemetry name (else none), and
+  // whether to hold the report while a view that declares tabs shows none.
+  const [telemetryPluginId, ...telemetryViewParts] = library.view.startsWith("plugin:")
+    ? library.view.slice("plugin:".length).split(":")
+    : [null];
+  const telemetryViewId = telemetryViewParts.join(":");
+  const telemetryPluginData = telemetryPluginId ? plugins.getViewData(telemetryPluginId, telemetryViewId) : null;
+  const telemetryPluginTabs = useMemo(() => {
+    if (!telemetryPluginId) return { tab: null, hold: false };
+    const manifest = plugins.pluginStates.find((p) => p.id === telemetryPluginId)?.manifest;
+    return pluginTelemetryTab(telemetryPluginData, declaredTelemetryTabs(manifest, telemetryViewId));
+  }, [telemetryPluginId, telemetryViewId, plugins.pluginStates, telemetryPluginData]);
   const telemetryScreen = telemetryPath({
     view: library.view,
     albumOpen: library.selectedAlbum !== null,
     trackOpen: library.selectedTrack !== null || library.fallbackTrackName !== null,
+    pluginTab: telemetryPluginTabs.tab,
   });
+  const telemetryHold = telemetryPluginTabs.hold;
   const selTrack = library.selectedTrack;
   const telemetryPageKey = JSON.stringify([
     telemetryScreen,
@@ -4490,8 +4504,11 @@ function App() {
     library.fallbackArtistName,
   ]);
   useEffect(() => {
+    // A plugin view between tab bars (loading mid-switch) reports nothing; the
+    // tabbed path that follows is the next page.
+    if (telemetryHold) return;
     trackScreen(telemetryScreen, telemetryPageKey);
-  }, [telemetryScreen, telemetryPageKey]);
+  }, [telemetryScreen, telemetryPageKey, telemetryHold]);
 
   const uiState = (): UiStateInput => {
     const modals: string[] = [];
