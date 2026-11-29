@@ -52,10 +52,20 @@ jobs:
           echo "Volumes:$volumes"
           for c in $containers; do docker rm -f "$c" >/dev/null 2>&1 && echo "removed container $c" || echo "no container $c"; done
           if [ "$DELETE_DATA" = "true" ]; then
-            for v in $volumes; do docker volume rm "$v" && echo "removed volume $v"; done
-            docker network ls --format '{{.Name}}' | grep -E 'aptabase.*_internal$' | xargs -r docker network rm
-            # The compose folder brought up by hand (README said ~/aptabase).
-            [ -d "$HOME/aptabase" ] && rm -rf "$HOME/aptabase" && echo "removed ~/aptabase"
+            # The containers may already be gone (a first run without
+            # delete_data), so find the rest by compose project label instead.
+            project=analyticsviboplrcom
+            for v in $(docker volume ls -q --filter "label=com.docker.compose.project=$project"); do
+              docker volume rm "$v" >/dev/null && echo "removed volume $v"
+            done
+            for n in $(docker network ls --format '{{.Name}}' --filter "label=com.docker.compose.project=$project"); do
+              docker network rm "$n" >/dev/null && echo "removed network $n"
+            done
+            # The folder the stack was brought up from by hand.
+            for f in $(grep -l 'aptabase/aptabase' "$HOME"/*/docker-compose.yml 2>/dev/null); do
+              d=$(dirname "$f"); rm -rf "$d" && echo "removed folder $d"
+            done
+            echo "Left:"; docker volume ls -q | grep -i -E 'aptabase|analytics' || echo "  (no volumes)"
           else
             echo "Data volumes kept (rerun with delete_data to remove them)."
           fi
