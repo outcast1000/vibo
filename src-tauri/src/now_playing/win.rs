@@ -179,8 +179,8 @@ fn thumbnail_from_bytes(bytes: &[u8]) -> windows::core::Result<RandomAccessStrea
     let stream = InMemoryRandomAccessStream::new()?;
     let writer = DataWriter::CreateDataWriter(&stream)?;
     writer.WriteBytes(bytes)?;
-    writer.StoreAsync()?.get()?;
-    writer.FlushAsync()?.get()?;
+    writer.StoreAsync()?.join()?;
+    writer.FlushAsync()?.join()?;
     // Keep the stream open when the writer goes away.
     writer.DetachStream()?;
     stream.Seek(0)?;
