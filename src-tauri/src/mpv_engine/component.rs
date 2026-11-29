@@ -174,7 +174,7 @@ pub fn install(mut progress: impl FnMut(u64, Option<u64>)) -> Result<ComponentSt
             (p.components().count() == 1).then(|| p.file_name().map(|n| n.to_owned()))?
         }) {
             Some(name) => name,
-            None => return Err(format!("unexpected path in component archive: {}", file.name())),
+            None => return Err(format!("unexpected path in component archive: {}", file.name().unwrap_or("<non-UTF-8 name>".into()))),
         };
         let mut contents = Vec::with_capacity(file.size() as usize);
         file.read_to_end(&mut contents)

@@ -46,7 +46,7 @@ tauri-plugin-global-shortcut = "2"
 base64 = "0.22"
 sha2 = "0.10"
 # Plugin signatures (plugin_signing.rs). Already in the graph via tauri-plugin-updater.
-minisign-verify = "0.2"
+minisign-verify = "0.3"
 # `ServiceExt::oneshot` for control_api::call_router (in-process control-API
 # calls from plugins). A normal dependency, not a dev one: it is used outside
 # tests. Already in the graph through axum.
@@ -55,7 +55,7 @@ urlencoding = "2"
 encoding_rs = "0.8"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 arboard = "3"
-zip = { version = "8", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 # Unpacking managed dependencies shipped as .tar.gz (the Roadie CLI on macOS).
 # Both were already in the tree (tauri-plugin-updater, zip), so no new crates.
 flate2 = "1"

@@ -492,7 +492,8 @@ pub fn extract_entry(uri: &str, dir: &Path, stem: &str) -> Result<String, String
     for i in 0..archive.len() {
         let entry = archive.by_index_raw(i).map_err(|e| e.to_string())?;
         if entry.data_start() == Some(offset) {
-            ext = Path::new(entry.name())
+            let name = entry.name().map_err(|e| e.to_string())?;
+            ext = Path::new(name.as_ref())
                 .extension()
                 .and_then(|e| e.to_str())
                 .map(str::to_string);
@@ -889,7 +890,7 @@ mod tests {
         let file = File::open(&dest).unwrap();
         let mut archive = zip::ZipArchive::new(file).unwrap();
         let names: Vec<String> = (0..archive.len())
-            .map(|i| archive.by_index(i).unwrap().name().to_string())
+            .map(|i| archive.by_index(i).unwrap().name().unwrap().into_owned())
             .collect();
         assert!(names.contains(&"manifest.json".to_string()));
         assert!(names.contains(&"cover.jpg".to_string()));

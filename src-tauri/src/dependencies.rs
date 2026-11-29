@@ -1349,7 +1349,8 @@ fn extract_member(archive: &[u8], kind: ArchiveKind, member: &str) -> Result<Vec
                 .map_err(|e| format!("Archive read error: {}", e))?;
             for i in 0..zip.len() {
                 let mut file = zip.by_index(i).map_err(|e| format!("Archive read error: {}", e))?;
-                if file.is_file() && named(Path::new(file.name())) {
+                let name = file.name().map_err(|e| format!("Archive read error: {}", e))?.into_owned();
+                if file.is_file() && named(Path::new(&name)) {
                     file.read_to_end(&mut out).map_err(|e| format!("Archive read error: {}", e))?;
                     return Ok(out);
                 }

@@ -222,7 +222,7 @@ pub fn install_plugin_from_zip(
     for i in 0..archive.len() {
         let mut file = archive.by_index(i)
             .map_err(|e| format!("Zip read error: {}", e))?;
-        let name = file.name().to_string();
+        let name = file.name().map_err(|e| format!("Zip read error: {}", e))?.into_owned();
 
         if name.contains("..") || name.starts_with('/') {
             let _ = std::fs::remove_dir_all(&tmp_dir);
@@ -356,7 +356,7 @@ pub fn install_plugin_from_url(app_dir: &Path, url: &str) -> Result<String, Stri
     for i in 0..archive.len() {
         let mut file = archive.by_index(i)
             .map_err(|e| format!("Zip read error: {}", e))?;
-        let full_name = file.name().to_string();
+        let full_name = file.name().map_err(|e| format!("Zip read error: {}", e))?.into_owned();
 
         let name = if !prefix.is_empty() {
             match full_name.strip_prefix(&prefix) {
@@ -406,7 +406,7 @@ pub fn install_plugin_from_url(app_dir: &Path, url: &str) -> Result<String, Stri
 fn find_plugin_id_in_zip<R: Read + std::io::Seek>(archive: &mut zip::ZipArchive<R>) -> Result<(String, String), String> {
     for i in 0..archive.len() {
         let file = archive.by_index(i).map_err(|e| format!("Zip read error: {}", e))?;
-        let name = file.name().to_string();
+        let name = file.name().map_err(|e| format!("Zip read error: {}", e))?.into_owned();
         if name == "manifest.json" || name.ends_with("/manifest.json") {
             drop(file);
             let mut file = archive.by_index(i).map_err(|e| format!("Zip read error: {}", e))?;
