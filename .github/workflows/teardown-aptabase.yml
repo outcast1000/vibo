@@ -1,0 +1,67 @@
+name: Tear down Aptabase (retired)
+
+# One-off: stops and removes the retired Aptabase stack (aptabase, aptabase-db,
+# aptabase-events containers) on the VPS. App telemetry moved to Umami
+# (deploy/umami/). With delete_data, the Postgres + ClickHouse volumes go too —
+# the event history is gone for good. Delete this workflow once it has run.
+on:
+  workflow_dispatch:
+    inputs:
+      delete_data:
+        description: "Also delete the data volumes (event history) — irreversible"
+        type: boolean
+        default: false
+
+jobs:
+  teardown:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Configure SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -p "${VPS_PORT:-22}" -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Remove the Aptabase containers
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+          DELETE_DATA: ${{ inputs.delete_data }}
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/deploy_key -p "${VPS_PORT:-22}" -o StrictHostKeyChecking=yes \
+            "$VPS_USER@$VPS_HOST" "DELETE_DATA=$DELETE_DATA bash -s" <<'REMOTE'
+          set -euo pipefail
+          containers="aptabase aptabase-db aptabase-events"
+          # Read the volume names before the containers go (the compose project
+          # name, and so the volume prefix, depends on where it was brought up).
+          volumes=""
+          for c in $containers; do
+            if docker inspect "$c" >/dev/null 2>&1; then
+              volumes="$volumes $(docker inspect "$c" --format '{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}} {{end}}{{end}}')"
+            fi
+          done
+          echo "Containers:"; docker ps -a --filter name=aptabase --format '  {{.Names}}  {{.Status}}'
+          echo "Volumes:$volumes"
+          for c in $containers; do docker rm -f "$c" >/dev/null 2>&1 && echo "removed container $c" || echo "no container $c"; done
+          if [ "$DELETE_DATA" = "true" ]; then
+            for v in $volumes; do docker volume rm "$v" && echo "removed volume $v"; done
+            docker network ls --format '{{.Name}}' | grep -E 'aptabase.*_internal$' | xargs -r docker network rm
+            # The compose folder brought up by hand (README said ~/aptabase).
+            [ -d "$HOME/aptabase" ] && rm -rf "$HOME/aptabase" && echo "removed ~/aptabase"
+          else
+            echo "Data volumes kept (rerun with delete_data to remove them)."
+          fi
+          docker image rm ghcr.io/aptabase/aptabase:main clickhouse/clickhouse-server:23.8.4.69 2>/dev/null || true
+          REMOTE
+
+      - name: Cleanup SSH key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key

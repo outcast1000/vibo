@@ -1044,9 +1044,8 @@ pub fn run() {
     // Enter the shared async runtime on the main thread for the app's whole
     // lifetime — equivalent to a `#[tokio::main]` entry. Tauri does NOT do this
     // for setup/run, so any `tokio::spawn` reached from setup or a run-event
-    // handler would panic with "there is no reactor running". (Added for the
-    // retired Aptabase plugin; kept because later code may rely on it, and it
-    // is purely additive — nothing here block_on's on the main thread.) Both bindings must
+    // handler would panic with "there is no reactor running". It is purely
+    // additive — nothing here block_on's on the main thread. Both bindings must
     // outlive build() + run(); the handle is declared first so it outlives the
     // guard that borrows it.
     let tokio_rt_handle = tauri::async_runtime::handle();

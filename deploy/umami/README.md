@@ -10,13 +10,12 @@ Umami stores no IP address and sets no cookie. The tracker is loaded with
 `data-do-not-track`, so a browser sending DNT isn't counted. The site says so in
 `docs/help.html#website-analytics` — keep that text in step with what's tracked.
 
-**App telemetry** (replaced Aptabase): the app POSTs to `/api/send` from Rust
+**App telemetry**: the app POSTs to `/api/send` from Rust
 (`src-tauri/src/telemetry.rs`) — a browser-shaped User-Agent so Umami derives the
 OS and its bot filter keeps the event, the `x-umami-cache` token passed back so a
 launch is one session, the app version as `tag`, and OS / webview versions in each event's data. Events are queued and retried while the server is unreachable, so a deploy's downtime loses nothing from running apps (up to 200 queued per app). Release builds bake in the
 website id from `VIBO_UMAMI_WEBSITE_ID` in `release.yml`; it must equal the
-`app.viboplr.com` id in `setup.sh`. Dev builds send nothing. Builds released
-before the switch still send to Aptabase (`deploy/aptabase/`).
+`app.viboplr.com` id in `setup.sh`. Dev builds send nothing.
 
 ## How it's deployed
 
@@ -43,7 +42,7 @@ Re-running the workflow is safe: it updates the image and changes nothing else.
    `UMAMI_ADMIN_PASSWORD` (12+ characters). This becomes the dashboard login
    for user `admin`; keep a copy in your password manager.
 2. **DNS** (Cloudflare): `A` record `stats.viboplr.com` → the VPS IP, **DNS only**
-   (grey cloud), like `analytics.viboplr.com`. Proxied would hide the visitor's
+   (grey cloud). Proxied would hide the visitor's
    IP behind Cloudflare's, and every visit would be geolocated to a Cloudflare
    data centre.
 3. **Run the workflow** (Actions → Deploy Umami). The log ends with

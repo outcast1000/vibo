@@ -1,9 +1,8 @@
 //! Anonymous usage telemetry, sent to the self-hosted Umami at
 //! `stats.viboplr.com` (the same instance that counts the website — see
-//! `deploy/umami/`). Replaced the Aptabase plugin: one analytics stack on the
-//! VPS instead of two, and no plugin crate. What each event carries matches
-//! what the plugin sent (app/OS/webview versions, locale, a per-run session),
-//! and so does delivery (queued, retried, flushed at exit).
+//! `deploy/umami/`): one analytics stack on the VPS, and no plugin crate. Each
+//! event carries app/OS/webview versions, locale and a per-run session;
+//! delivery is queued, retried and flushed at exit.
 //!
 //! **Build-time gate.** The Umami website id is baked in from the
 //! `VIBO_UMAMI_WEBSITE_ID` env var (`option_env!`, re-exported by build.rs so a
@@ -48,8 +47,7 @@
 //!   (Windows) and `engine_name` / `engine_version` (WebKit / WebView2).
 //!
 //! **Delivery.** An event is queued, then the queue is sent in order. A network
-//! error, a 429 or a 5xx stops the drain and keeps the rest (the same events the
-//! Aptabase plugin re-queued); one retry is scheduled `RETRY_DELAY` later, and
+//! error, a 429 or a 5xx stops the drain and keeps the rest; one retry is scheduled `RETRY_DELAY` later, and
 //! the next event retries too. Any other answer — sent, a 4xx, an event dropped
 //! as a bot — removes the event: sending it again would get the same answer.
 //! The queue holds at most `MAX_QUEUED` (oldest dropped), in memory only, and
