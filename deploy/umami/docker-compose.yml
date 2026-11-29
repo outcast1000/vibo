@@ -15,6 +15,11 @@ services:
     environment:
       DATABASE_URL: postgresql://umami:${POSTGRES_PASSWORD}@db:5432/umami
       APP_SECRET: ${APP_SECRET}
+      # The MCP endpoint (https://stats.viboplr.com/mcp, Umami ≥ 3.4), so an
+      # AI assistant can read the analytics. Every call needs an API key made
+      # in Settings → API keys (`umami_…`, sent as a bearer token); without
+      # one the endpoint answers nothing.
+      MCP_ENABLED: "1"
     depends_on:
       db:
         condition: service_healthy

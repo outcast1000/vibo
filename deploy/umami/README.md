@@ -71,6 +71,23 @@ Page views come from the tracker itself. Events, from `docs/js/analytics.js`:
 The funnel worth watching: **landing page → `download-choice` → `download-start`**,
 filtered by referrer or persona page.
 
+## MCP (AI access to the analytics)
+
+`MCP_ENABLED=1` in `docker-compose.yml` serves Umami's MCP endpoint at
+**https://stats.viboplr.com/mcp** (needs Umami ≥ 3.4; the compose file follows
+`latest`). Every call needs an API key: create one in the dashboard under
+**Settings → API keys** (it starts `umami_` and is shown once), then add the
+server to the client with the key as a bearer token, e.g. for Claude Code:
+
+```bash
+claude mcp add --scope user --transport http umami https://stats.viboplr.com/mcp \
+  --header "Authorization: Bearer umami_…"
+```
+
+The key reads every website on the instance, so keep it out of git and out of
+chat transcripts; revoke it in the same Settings page. An unauthenticated
+request answers 401 — a 404 means MCP is off or the image predates 3.4.
+
 ## Maintenance
 
 - Update: re-run the workflow (or on the VPS: `cd ~/umami && docker compose pull && docker compose up -d`).
