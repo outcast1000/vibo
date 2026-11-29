@@ -2,14 +2,21 @@
 
 Cookieless, anonymous analytics for **viboplr.com** — which pages are read,
 where visitors come from (referrer, UTM campaign, country, device), and which
-pages lead to a download. Runs on the same VPS as the site and Aptabase, behind
+pages lead to a download — and for **community.viboplr.com** and the **desktop
+app** (website `app.viboplr.com`). Runs on the same VPS as the site, behind
 Nginx Proxy Manager at **https://stats.viboplr.com**.
 
 Umami stores no IP address and sets no cookie. The tracker is loaded with
 `data-do-not-track`, so a browser sending DNT isn't counted. The site says so in
 `docs/help.html#website-analytics` — keep that text in step with what's tracked.
 
-(App usage telemetry is a different thing — that's Aptabase, `deploy/aptabase/`.)
+**App telemetry** (replaced Aptabase): the app POSTs to `/api/send` from Rust
+(`src-tauri/src/telemetry.rs`) — a browser-shaped User-Agent so Umami derives the
+OS and its bot filter keeps the event, the `x-umami-cache` token passed back so a
+launch is one session, the app version as `tag`, and OS / webview versions in each event's data. Events are queued and retried while the server is unreachable, so a deploy's downtime loses nothing from running apps (up to 200 queued per app). Release builds bake in the
+website id from `VIBO_UMAMI_WEBSITE_ID` in `release.yml`; it must equal the
+`app.viboplr.com` id in `setup.sh`. Dev builds send nothing. Builds released
+before the switch still send to Aptabase (`deploy/aptabase/`).
 
 ## How it's deployed
 

@@ -39,8 +39,12 @@ export UMAMI_ADMIN_PASSWORD
 # creates each under the same id:
 #   viboplr.com            → docs/js/analytics.js
 #   community.viboplr.com  → src/analytics.js in outcast1000/viboplr-community
+#   app.viboplr.com        → the desktop app's telemetry: VIBO_UMAMI_WEBSITE_ID
+#                            in .github/workflows/release.yml (HOSTNAME in
+#                            src-tauri/src/telemetry.rs)
 WEBSITES="550ff719-a783-4049-b3f9-2d30c76fea8b viboplr.com
-042509a9-88c1-4011-a88f-0f8a0eac0ecb community.viboplr.com"
+042509a9-88c1-4011-a88f-0f8a0eac0ecb community.viboplr.com
+a06ebc98-c8a8-4262-aea5-a7733ee14b1b app.viboplr.com"
 echo "$WEBSITES" | while read -r WEBSITE_ID WEBSITE_DOMAIN; do
   export WEBSITE_ID WEBSITE_DOMAIN
   # Passed by name (-e VAR), so the password is in neither argv nor the log.

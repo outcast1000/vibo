@@ -66,7 +66,6 @@ axum = "0.8"
 getrandom = "0.3"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 trash = "5"
-tauri-plugin-aptabase = "1.0.0"
 
 # Process-group kill for timed-out dependency version probes (dependencies.rs).
 [target.'cfg(unix)'.dependencies]
@@ -122,6 +121,9 @@ windows = { version = "0.61", features = [
     "Media",
     "Storage_Streams",
     "Win32_System_WinRT",
+    # Telemetry's Windows version (telemetry.rs): CurrentBuild / UBR /
+    # DisplayVersion from the CurrentVersion registry key.
+    "Win32_System_Registry",
 ] }
 
 [dev-dependencies]

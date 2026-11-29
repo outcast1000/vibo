@@ -3,15 +3,13 @@ import { invoke } from "@tauri-apps/api/core";
 /**
  * Anonymous usage telemetry.
  *
- * Events are sent by the self-hosted Aptabase instance via the
- * `tauri-plugin-aptabase` Rust command (`plugin:aptabase|track_event`). We call
- * that command directly with the app's own Tauri v2 `invoke` rather than the
- * `@aptabase/tauri` npm package — that package is Tauri v1 (it imports `invoke`
- * from the old top-level `@tauri-apps/api` and its v1 IPC transport cannot reach
- * a v2 backend). System props (OS name/version, app version, locale, ephemeral
- * session id) are attached in Rust; the payload here is just an event name plus
- * optional string/number props. Never pass PII (titles, paths, ids that map to
- * a person, free text) — enum-like values and counts only.
+ * Events go to the self-hosted Umami at stats.viboplr.com through the Rust
+ * command `telemetry_track` (src-tauri/src/telemetry.rs), which adds the app
+ * version, macOS version, a browser-shaped User-Agent (Umami derives the OS
+ * from it) and the per-launch session token. This side adds only what the
+ * webview knows: screen size and language. Builds without a baked-in website id
+ * (dev, forks) answer Ok and send nothing. Never pass PII (titles, paths, ids
+ * that map to a person, free text) — enum-like values and counts only.
  *
  * Consent: telemetry defaults on (opt-out) and is gated by the user's
  * `telemetryEnabled` setting. App.tsx mirrors that setting into this module via
@@ -26,19 +24,24 @@ let enabled = true;
 
 export function setTelemetryEnabled(value: boolean): void {
   enabled = value;
+  // Rust holds the queue: off must also drop events waiting there for a retry,
+  // and refuse any later send, whoever invokes it.
+  invoke("telemetry_set_enabled", { enabled: value }).catch((e) => {
+    console.error("Failed to mirror the telemetry setting:", e);
+  });
 }
 
 let warnedOnce = false;
 
 export function track(event: string, props?: TelemetryProps): void {
   if (!enabled) return;
-  // Fire-and-forget: telemetry failures — opt-out mid-flight, no APTABASE_APP_KEY
-  // baked in (command unregistered), a missing capability grant, offline, or the
-  // self-hosted instance being down — must never surface to the user or break a
+  // Fire-and-forget: telemetry failures — offline, the instance being down, an
+  // event Umami dropped as a bot — must never surface to the user or break a
   // flow. But log the FIRST failure once (never per-event): a fully silent catch
-  // here previously masked a denied `aptabase:allow-track-event` capability for
-  // a long time.
-  invoke("plugin:aptabase|track_event", { name: event, props: props ?? null }).catch((e) => {
+  // here once masked a denied capability for a long time.
+  const screen = typeof window !== "undefined" ? `${window.screen.width}x${window.screen.height}` : null;
+  const language = typeof navigator !== "undefined" ? navigator.language : null;
+  invoke("telemetry_track", { name: event, props: props ?? null, screen, language }).catch((e) => {
     if (!warnedOnce) {
       warnedOnce = true;
       console.error("Telemetry send failed (further errors suppressed):", e);
@@ -48,8 +51,8 @@ export function track(event: string, props?: TelemetryProps): void {
 
 /**
  * Bucket a count into a coarse, low-cardinality label. Keeps telemetry
- * anonymous (exact library sizes could be near-identifying) and keeps the
- * ClickHouse column low-cardinality. Used for library size, scan deltas, etc.
+ * anonymous (exact library sizes could be near-identifying) and keeps Umami's
+ * event-data breakdowns readable. Used for library size, scan deltas, etc.
  */
 export function bucketCount(n: number): string {
   if (n <= 0) return "0";

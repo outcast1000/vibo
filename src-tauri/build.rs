@@ -1,13 +1,14 @@
 fn main() {
-    // The Aptabase telemetry key is baked in from APTABASE_APP_KEY at compile
-    // time via `option_env!` (see src/telemetry.rs). cargo does NOT fingerprint
-    // env vars read by env!/option_env! in source, so changing the key would not
-    // trigger a rebuild. Re-export it through `rustc-env` (which IS fingerprinted)
-    // and mark the ambient var as a rerun trigger, so any change — set, unset, or
-    // edited — forces a recompile and re-bakes the correct value.
-    println!("cargo:rerun-if-env-changed=APTABASE_APP_KEY");
-    if let Ok(key) = std::env::var("APTABASE_APP_KEY") {
-        println!("cargo:rustc-env=APTABASE_APP_KEY={key}");
+    // The Umami website id for anonymous telemetry is baked in from
+    // VIBO_UMAMI_WEBSITE_ID at compile time via `option_env!` (see
+    // src/telemetry.rs). cargo does NOT fingerprint env vars read by
+    // env!/option_env! in source, so changing it would not trigger a rebuild.
+    // Re-export it through `rustc-env` (which IS fingerprinted) and mark the
+    // ambient var as a rerun trigger, so any change — set, unset, or edited —
+    // forces a recompile and re-bakes the correct value.
+    println!("cargo:rerun-if-env-changed=VIBO_UMAMI_WEBSITE_ID");
+    if let Ok(id) = std::env::var("VIBO_UMAMI_WEBSITE_ID") {
+        println!("cargo:rustc-env=VIBO_UMAMI_WEBSITE_ID={id}");
     }
 
     // The ids of the plugins this build bundles (src-tauri/plugins/<id>/), baked

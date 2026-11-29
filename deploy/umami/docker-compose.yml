@@ -47,6 +47,6 @@ volumes:
 networks:
   # Private network for app <-> database.
   internal:
-  # Existing Nginx Proxy Manager network (shared with the site and Aptabase).
+  # Existing Nginx Proxy Manager network (shared with the site).
   nginx-proxy-manager:
     external: true

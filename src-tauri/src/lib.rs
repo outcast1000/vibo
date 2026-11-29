@@ -428,6 +428,8 @@ macro_rules! invoke_handler {
             commands::mcp_clients_status,
             commands::mcp_client_install,
             commands::mcp_client_remove,
+            telemetry::telemetry_track,
+            telemetry::telemetry_set_enabled,
             $($extra,)*
         ]
     };
@@ -1028,9 +1030,6 @@ pub fn run() {
     let builder = timer.time("plugin: updater", || builder.plugin(tauri_plugin_updater::Builder::new().build()));
     let builder = timer.time("plugin: process", || builder.plugin(tauri_plugin_process::init()));
     let builder = timer.time("plugin: global_shortcut", || builder.plugin(tauri_plugin_global_shortcut::Builder::new().build()));
-    // Anonymous usage telemetry (self-hosted Aptabase). No-op unless an
-    // APTABASE_APP_KEY was baked in at build time — see telemetry.rs.
-    let builder = timer.time("plugin: aptabase", || telemetry::register(builder));
 
     // Evaluate the invoke handler + Tauri context up front so we can bracket the
     // otherwise-invisible gap between context generation and our setup body. That
@@ -1041,13 +1040,12 @@ pub fn run() {
     let context = timer.time("generate_context", || tauri::generate_context!());
     let build_start = std::time::Instant::now();
 
-    // tauri-plugin-aptabase spawns its flush loop via `tokio::spawn` during
-    // plugin setup and drives a final reqwest flush on `RunEvent::Exit` — both
-    // need a Tokio reactor entered on the main thread, which Tauri does NOT do
-    // for setup/run (hence the "there is no reactor running" panic). Enter the
-    // shared async runtime here for the app's whole lifetime — equivalent to a
-    // `#[tokio::main]` entry, and purely additive (nothing here block_on's on the
-    // main thread). Harmless when telemetry is disabled. Both bindings must
+    // Enter the shared async runtime on the main thread for the app's whole
+    // lifetime — equivalent to a `#[tokio::main]` entry. Tauri does NOT do this
+    // for setup/run, so any `tokio::spawn` reached from setup or a run-event
+    // handler would panic with "there is no reactor running". (Added for the
+    // retired Aptabase plugin; kept because later code may rely on it, and it
+    // is purely additive — nothing here block_on's on the main thread.) Both bindings must
     // outlive build() + run(); the handle is declared first so it outlives the
     // guard that borrows it.
     let tokio_rt_handle = tauri::async_runtime::handle();
@@ -1843,6 +1841,8 @@ pub fn run() {
                         // (`outliveApp: false`); the rest keep running.
                         plugin_programs::stop_tied_to_app(&state.app_dir);
                     }
+                    // Telemetry still queued (offline, server down): ≤ 2s.
+                    telemetry::flush_on_exit();
                     std::process::exit(0);
                 }
                 #[cfg(target_os = "macos")]

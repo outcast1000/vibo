@@ -186,10 +186,11 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
-          # Baked into the binary at compile time via option_env! (see
-          # src-tauri/src/telemetry.rs). Requires the APTABASE_APP_KEY repo secret;
-          # without it CI builds bake no key and telemetry is a silent no-op.
-          APTABASE_APP_KEY: ${{ secrets.APTABASE_APP_KEY }}
+          # The Umami website id for anonymous telemetry, baked in at compile
+          # time via option_env! (src-tauri/src/telemetry.rs). Public, not a
+          # secret — it must match the app.viboplr.com entry in
+          # deploy/umami/setup.sh. Builds without it send nothing.
+          VIBO_UMAMI_WEBSITE_ID: a06ebc98-c8a8-4262-aea5-a7733ee14b1b
         with:
           tagName: ${{ needs.prepare.outputs.tag }}
           releaseName: 'Vibo ${{ needs.prepare.outputs.tag }}'

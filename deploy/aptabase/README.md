@@ -1,4 +1,11 @@
-# Self-hosted Aptabase (usage analytics)
+# Self-hosted Aptabase (usage analytics) — RETIRED
+
+> **Retired:** app telemetry moved to the Umami instance (`deploy/umami/`,
+> website `app.viboplr.com`). Builds released before the switch still send
+> here, so keep this stack running until they have faded out of use, then
+> `docker compose down` it and delete the `analytics.viboplr.com` proxy host and
+> DNS record. Nothing in the app reads `APTABASE_APP_KEY` any more; the repo
+> secret can be deleted.
 
 Anonymous usage analytics for the Vibo desktop app, self-hosted next to the
 marketing site on the VPS. Aptabase is privacy-first by design: no cookies, no
