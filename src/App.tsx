@@ -3984,14 +3984,9 @@ function App() {
   // only one that reaches us unprompted — as a bucketed kind, never the text.
   useEffect(() => {
     // A render loop that throws fires window.onerror hundreds of times a
-    // second. The local buffer self-bounds (ring), but telemetry would flood
-    // the backend and skew every error rate, so cap it per session — the 20th
-    // copy of a repeating error tells us nothing the 1st didn't.
-    let errorEventsSent = 0;
-    const APP_ERROR_EVENT_CAP = 20;
+    // second. The local buffer self-bounds (ring); telemetry caps `app_error`
+    // per session itself (telemetry.ts → CAPPED_EVENTS).
     const reportError = (scope: string, cause: unknown) => {
-      if (errorEventsSent >= APP_ERROR_EVENT_CAP) return;
-      errorEventsSent++;
       trackTelemetry("app_error", { scope, error_kind: classifyErrorKind(cause) });
     };
     const onError = (e: ErrorEvent) => {

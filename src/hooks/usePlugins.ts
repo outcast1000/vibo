@@ -3768,7 +3768,7 @@ export function usePlugins(
           updateUrl: entry.updateUrl,
         });
         await loadPlugins();
-        trackTelemetry("plugin_installed", { id: entry.id });
+        trackTelemetry("plugin_installed", { via: "gallery", id: entry.id });
         return { ok: true };
       } catch (e) {
         return { ok: false, error: String(e) };

@@ -224,3 +224,40 @@ describe("track", () => {
     expect(events()).toEqual(["play@/artist"]);
   });
 });
+
+describe("capped failure events", () => {
+  it("sends each failure event at most CAPPED_EVENT_LIMIT times a session", async () => {
+    const t = await load();
+    t.setTelemetryEnabled(true);
+    for (let i = 0; i < t.CAPPED_EVENT_LIMIT + 5; i++) {
+      t.track("playback_error");
+      t.track("stream_resolve_failed");
+    }
+    const names = sent("telemetry_track").map((p) => p.name);
+    expect(names.filter((n) => n === "playback_error")).toHaveLength(t.CAPPED_EVENT_LIMIT);
+    expect(names.filter((n) => n === "stream_resolve_failed")).toHaveLength(t.CAPPED_EVENT_LIMIT);
+  });
+
+  it("caps every failure event it lists", async () => {
+    const t = await load();
+    expect([...t.CAPPED_EVENTS].sort()).toEqual(
+      ["app_error", "engine_retry", "playback_error", "stream_resolve_failed"],
+    );
+  });
+
+  it("never caps an ordinary event", async () => {
+    const t = await load();
+    t.setTelemetryEnabled(true);
+    for (let i = 0; i < t.CAPPED_EVENT_LIMIT + 5; i++) t.track("track_played");
+    expect(sent("telemetry_track")).toHaveLength(t.CAPPED_EVENT_LIMIT + 5);
+  });
+
+  it("counts nothing while telemetry is off", async () => {
+    const t = await load();
+    t.setTelemetryEnabled(false);
+    for (let i = 0; i < t.CAPPED_EVENT_LIMIT; i++) t.track("app_error");
+    t.setTelemetryEnabled(true);
+    t.track("app_error");
+    expect(sent("telemetry_track").map((p) => p.name)).toEqual(["app_error"]);
+  });
+});

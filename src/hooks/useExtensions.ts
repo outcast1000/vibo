@@ -4,6 +4,7 @@ import { subscribe, combineUnlisten } from "../utils/tauriEvents";
 import { resolveInstalledStability } from "../utils/pluginStability";
 import { errorText as errText } from "../utils/errorKind";
 import { permissionReasons } from "../pluginWorker/permissions";
+import { track as trackTelemetry } from "../telemetry";
 import type {
   ExtensionUpdate,
   ExtensionItem,
@@ -256,6 +257,12 @@ export function useExtensions(props: UseExtensionsProps) {
             await onReloadPlugin(id);
             askAboutNewPermissions([id], "update");
           }
+          // Anonymous: an update landed. The id only for a curated gallery
+          // plugin — any other id is whatever its author chose.
+          trackTelemetry(
+            "plugin_updated",
+            galleryPlugins.some((g) => g.id === id) ? { id } : undefined,
+          );
         } else {
           await invoke("download_and_install_skin_update", {
             skinId: id,
@@ -277,7 +284,7 @@ export function useExtensions(props: UseExtensionsProps) {
         });
       }
     },
-    [updates, onReloadPlugin, clearProgress, askAboutNewPermissions],
+    [updates, onReloadPlugin, clearProgress, askAboutNewPermissions, galleryPlugins],
   );
 
   const updateExtension = useCallback(
@@ -431,6 +438,8 @@ export function useExtensions(props: UseExtensionsProps) {
       setBusyMessage("Installing plugin…");
       try {
         const pluginId = await invoke<string>("install_plugin_from_url", { url });
+        // Anonymous, and no id: a plugin installed from a URL names itself.
+        trackTelemetry("plugin_installed", { via: "url" });
         await onReloadAllPlugins();
         onNotify?.("Plugin installed");
         // No install dialog on this path, so a plugin that asks for

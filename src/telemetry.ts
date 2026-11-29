@@ -89,8 +89,25 @@ function sendEvent(name: string, url: string, props: TelemetryProps | null): voi
   invoke("telemetry_track", { name, url, props, ...clientFacts() }).catch(warnOnce);
 }
 
+/**
+ * Failure events that can repeat once per track or per error for a whole
+ * session (a broken resolver fails every song): at most this many of each
+ * per launch. The 20th copy tells us nothing the first didn't, and an
+ * uncapped burst skews every error rate toward one unlucky session.
+ */
+export const CAPPED_EVENTS: ReadonlySet<string> = new Set([
+  "app_error", "playback_error", "engine_retry", "stream_resolve_failed",
+]);
+export const CAPPED_EVENT_LIMIT = 20;
+const cappedCounts = new Map<string, number>();
+
 export function track(event: string, props?: TelemetryProps): void {
   if (!enabled) return;
+  if (CAPPED_EVENTS.has(event)) {
+    const sent = cappedCounts.get(event) ?? 0;
+    if (sent >= CAPPED_EVENT_LIMIT) return;
+    cappedCounts.set(event, sent + 1);
+  }
   // `url` files the event under the screen it happened on.
   const url = currentPath ?? "/";
   if (!settingKnown) {
