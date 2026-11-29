@@ -811,6 +811,42 @@ pub fn start_window_drag(window: tauri::WebviewWindow) -> Result<(), String> {
     }
 }
 
+/// What a double click on the macOS caption bar should do, and how far apart
+/// two clicks may be to count as one — both the user's system settings
+/// ("Double-click a window's title bar to", the double-click speed). The
+/// frontend counts the clicks itself (after a single-click drag AppKit's drag
+/// loop keeps the mouse-up from the webview, so the second click's `detail`
+/// can't be trusted — Tauri's handler relied on it and never zoomed) and
+/// carries the action out itself, so Minimize honours "minimize to mini
+/// player" like the traffic light does. Read again at each double click: the
+/// settings can change while the app runs. Other platforms: zoom at 500ms.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptionDoubleClick {
+    action: &'static str,
+    interval_ms: u32,
+}
+
+#[tauri::command]
+pub fn caption_double_click_settings() -> CaptionDoubleClick {
+    #[cfg(target_os = "macos")]
+    {
+        use crate::window_drag::{double_click_action, double_click_interval_ms, DoubleClickAction};
+        CaptionDoubleClick {
+            action: match double_click_action() {
+                DoubleClickAction::Zoom => "zoom",
+                DoubleClickAction::Minimize => "minimize",
+                DoubleClickAction::Nothing => "none",
+            },
+            interval_ms: double_click_interval_ms(),
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        CaptionDoubleClick { action: "zoom", interval_ms: 500 }
+    }
+}
+
 /// Mirror the frontend's mini-mode + "minimize to mini player" state into the
 /// native layer. Windows decides the taskbar-button gesture inside the window
 /// proc, synchronously, so it cannot ask the webview at the time of the click —

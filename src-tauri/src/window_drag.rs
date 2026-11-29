@@ -62,3 +62,74 @@ pub fn start(ns_window: &NSWindow, mtm: MainThreadMarker) -> Result<(), String> 
     ns_window.performWindowDragWithEvent(&event);
     Ok(())
 }
+
+/// What a double click on the caption bar does: the user's choice in System
+/// Settings → Desktop & Dock → "Double-click a window's title bar to".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DoubleClickAction {
+    Zoom,
+    Minimize,
+    Nothing,
+}
+
+/// `AppleActionOnDoubleClick` is "Maximize" (Zoom), "Fill", "Minimize" or
+/// "None". Unset, the older `AppleMiniaturizeOnDoubleClick` bool decides, and
+/// with neither macOS zooms.
+fn action_from_defaults(action: Option<&str>, miniaturize: bool) -> DoubleClickAction {
+    match action {
+        Some("Minimize") => DoubleClickAction::Minimize,
+        Some("None") => DoubleClickAction::Nothing,
+        Some(_) => DoubleClickAction::Zoom,
+        None if miniaturize => DoubleClickAction::Minimize,
+        None => DoubleClickAction::Zoom,
+    }
+}
+
+pub fn double_click_action() -> DoubleClickAction {
+    use objc2_foundation::{NSString, NSUserDefaults};
+    let defaults = NSUserDefaults::standardUserDefaults();
+    let action = defaults
+        .stringForKey(&NSString::from_str("AppleActionOnDoubleClick"))
+        .map(|s| s.to_string());
+    let miniaturize = defaults.boolForKey(&NSString::from_str("AppleMiniaturizeOnDoubleClick"));
+    action_from_defaults(action.as_deref(), miniaturize)
+}
+
+/// The user's double-click speed (System Settings → Accessibility), in ms.
+pub fn double_click_interval_ms() -> u32 {
+    interval_ms_from_secs(NSEvent::doubleClickInterval())
+}
+
+/// Seconds → ms, held to a sane range; anything unreadable is AppKit's default.
+fn interval_ms_from_secs(secs: f64) -> u32 {
+    if secs.is_finite() && secs > 0.0 {
+        (secs * 1000.0).round().clamp(150.0, 5000.0) as u32
+    } else {
+        500
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn double_click_follows_the_system_setting() {
+        assert_eq!(action_from_defaults(Some("Maximize"), false), DoubleClickAction::Zoom);
+        assert_eq!(action_from_defaults(Some("Fill"), false), DoubleClickAction::Zoom);
+        assert_eq!(action_from_defaults(Some("Minimize"), false), DoubleClickAction::Minimize);
+        assert_eq!(action_from_defaults(Some("None"), true), DoubleClickAction::Nothing);
+        assert_eq!(action_from_defaults(None, true), DoubleClickAction::Minimize);
+        assert_eq!(action_from_defaults(None, false), DoubleClickAction::Zoom);
+    }
+
+    #[test]
+    fn double_click_interval_is_in_ms_and_bounded() {
+        assert_eq!(interval_ms_from_secs(0.5), 500);
+        assert_eq!(interval_ms_from_secs(0.8), 800);
+        assert_eq!(interval_ms_from_secs(0.01), 150);
+        assert_eq!(interval_ms_from_secs(60.0), 5000);
+        assert_eq!(interval_ms_from_secs(f64::NAN), 500);
+        assert_eq!(interval_ms_from_secs(0.0), 500);
+    }
+}

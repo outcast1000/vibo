@@ -78,7 +78,7 @@ libc = "0.2"
 # (browse_window.rs). Already in the build through tao/wry — declared, not
 # added. Replaced cocoa + objc 0.2, whose whole API was deprecated.
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry", "NSDate", "NSProcessInfo", "objc2-core-foundation", "NSData", "NSDictionary", "NSObject", "NSString", "NSValue"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry", "NSDate", "NSProcessInfo", "objc2-core-foundation", "NSData", "NSDictionary", "NSObject", "NSString", "NSUserDefaults", "NSValue"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSResponder", "NSView", "NSWindow", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSApplication", "NSOpenGL", "NSOpenGLView", "NSImage"] }
 # The system Now Playing entry (Control Center, the menu-bar widget, the lock
 # screen) and the media keys / AirPods buttons that go with it — now_playing/

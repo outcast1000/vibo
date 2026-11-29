@@ -432,6 +432,8 @@ window.__TAURI_INTERNALS__.invoke = async function (cmd, args) {
       return [];
     case 'set_cursor_tracker':
       return null;
+    case 'caption_double_click_settings':
+      return { action: 'zoom', intervalMs: 500 };
     case 'get_cached_waveform':
       return null;
     case 'analyze_waveform_ffmpeg':

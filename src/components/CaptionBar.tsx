@@ -1,4 +1,14 @@
+import { useCallback, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useLatestRef } from "../hooks/useLatestRef";
+import {
+  DEFAULT_DOUBLE_CLICK_MS,
+  isSecondClick,
+  movedPastSlop,
+  type CaptionDoubleClickSettings,
+  type CaptionPress,
+} from "../utils/captionClicks";
 import { WindowControls } from "./WindowControls";
 import { AppLogoMark } from "./AppLogoMark";
 import { CentralSearchDropdown } from "./CentralSearchDropdown";
@@ -32,23 +42,123 @@ function SyncProgressBar({ fraction }: { fraction: number | null }) {
 
 const isMac = navigator.platform.includes("Mac");
 
+/** A press on a caption drag-region element itself — the rule Tauri applies to a bare attribute. */
+function isCaptionRegionTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const attr = target.getAttribute("data-tauri-drag-region");
+  return attr !== null && attr !== "false" && target.closest(".search-bar") !== null;
+}
+
+function startWindowDrag(): Promise<void> {
+  return invoke<void>("start_window_drag").catch((err) => console.error("Failed to start the window drag:", err));
+}
+
 /**
- * macOS: start a caption-bar drag through our own `start_window_drag` instead
- * of Tauri's built-in `data-tauri-drag-region` handler. That one ends in tao's
- * `drag_window`, which hands AppKit whatever event is current when the IPC
- * call lands; after a click on an unfocused window that is often not the
- * mouse-down, and the window jumped (backend window_drag.rs). Only single
- * clicks on a region element itself — the rule Tauri applies to a bare
- * attribute. Stopping propagation keeps the event from reaching Tauri's
- * document listener; a double click is left to it (zoom on mouse-up).
+ * macOS: the caption bar's drag and double click both bypass Tauri's built-in
+ * `data-tauri-drag-region` handler (stopping propagation keeps the press from
+ * its document listener).
+ *
+ * Drag: our own `start_window_drag`. Tauri's ends in tao's `drag_window`,
+ * which hands AppKit whatever event is current when the IPC call lands; after
+ * a click on an unfocused window that is often not the mouse-down, and the
+ * window jumped (backend window_drag.rs).
+ *
+ * Double click: counted here (`utils/captionClicks.ts`), with the user's own
+ * double-click speed. The first click's drag runs AppKit's drag loop, which
+ * keeps that click's mouse-up from the webview, so the second click's `detail`
+ * isn't reliably 2 — Tauri's handler relied on it, and double-click zoom
+ * stopped working. Like AppKit, the second press acts on its mouse-up and only
+ * if the pointer stayed put; moving it drags the window instead. The action is
+ * the system's title-bar setting (`caption_double_click_settings`), carried
+ * out here so Minimize honours "minimize to mini player" like the traffic
+ * light. Ignored in fullscreen, as AppKit does.
  */
-function handleMacCaptionDrag(e: React.MouseEvent) {
-  if (e.button !== 0 || e.detail !== 1) return;
-  const attr = (e.target as HTMLElement).getAttribute("data-tauri-drag-region");
-  if (attr === null || attr === "false") return;
-  e.preventDefault();
-  e.stopPropagation();
-  invoke("start_window_drag").catch((err) => console.error("Failed to start the window drag:", err));
+function useMacCaptionClicks(minimizeToMiniPlayer: boolean, onMinimizeToMini: () => void) {
+  const minimizeRef = useLatestRef({ minimizeToMiniPlayer, onMinimizeToMini });
+  const intervalRef = useRef(DEFAULT_DOUBLE_CLICK_MS);
+  /** The last single click, if it may still be the first half of a double. */
+  const lastRef = useRef<CaptionPress | null>(null);
+  /** Tears down a second press still waiting for its mouse-up. */
+  const pendingRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    if (!isMac) return;
+    invoke<CaptionDoubleClickSettings>("caption_double_click_settings")
+      .then((s) => { intervalRef.current = s.intervalMs; })
+      .catch((err) => console.error("Failed to read the double-click settings:", err));
+    // Any other press, or leaving the window, ends a half-made double click.
+    const onAnyDown = (e: MouseEvent) => {
+      if (!isCaptionRegionTarget(e.target)) lastRef.current = null;
+    };
+    const onBlur = () => {
+      lastRef.current = null;
+      pendingRef.current?.();
+    };
+    document.addEventListener("mousedown", onAnyDown, true);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      document.removeEventListener("mousedown", onAnyDown, true);
+      window.removeEventListener("blur", onBlur);
+      pendingRef.current?.();
+    };
+  }, []);
+
+  const runDoubleClick = useCallback(async () => {
+    try {
+      const settings = await invoke<CaptionDoubleClickSettings>("caption_double_click_settings");
+      intervalRef.current = settings.intervalMs;
+      const win = getCurrentWindow();
+      if (settings.action === "none" || (await win.isFullscreen())) return;
+      if (settings.action === "minimize") {
+        const { minimizeToMiniPlayer: toMini, onMinimizeToMini: goMini } = minimizeRef.current;
+        if (toMini) goMini();
+        else await win.minimize();
+      } else {
+        await win.toggleMaximize();
+      }
+    } catch (err) {
+      console.error("Failed to handle the caption double click:", err);
+    }
+  }, [minimizeRef]);
+
+  const onMouseDown = useCallback((e: React.MouseEvent) => {
+    if (e.button !== 0 || !isCaptionRegionTarget(e.target)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    pendingRef.current?.();
+    const press: CaptionPress = { time: performance.now(), x: e.screenX, y: e.screenY };
+
+    if (!isSecondClick(lastRef.current, press, intervalRef.current)) {
+      lastRef.current = press;
+      // The drag returns when it ends; from then on, measure from there.
+      void startWindowDrag().then(() => {
+        if (lastRef.current === press) lastRef.current = { ...press, time: performance.now() };
+      });
+      return;
+    }
+
+    lastRef.current = null;
+    const onMove = (ev: MouseEvent) => {
+      if (!movedPastSlop(press, { x: ev.screenX, y: ev.screenY })) return;
+      cleanup();
+      void startWindowDrag();
+    };
+    const onUp = (ev: MouseEvent) => {
+      if (ev.button !== 0) return;
+      cleanup();
+      void runDoubleClick();
+    };
+    const cleanup = () => {
+      window.removeEventListener("mousemove", onMove, true);
+      window.removeEventListener("mouseup", onUp, true);
+      pendingRef.current = null;
+    };
+    window.addEventListener("mousemove", onMove, true);
+    window.addEventListener("mouseup", onUp, true);
+    pendingRef.current = cleanup;
+  }, [runDoubleClick]);
+
+  return isMac ? onMouseDown : undefined;
 }
 
 interface CaptionBarProps {
@@ -94,8 +204,9 @@ export function CaptionBar({
   onNavigateToCollections,
   notificationBell,
 }: CaptionBarProps) {
+  const onCaptionMouseDown = useMacCaptionClicks(minimizeToMiniPlayer, onToggleMiniMode);
   return (
-    <div className="search-bar" data-tauri-drag-region onMouseDown={isMac ? handleMacCaptionDrag : undefined}>
+    <div className="search-bar" data-tauri-drag-region onMouseDown={onCaptionMouseDown}>
       <WindowControls position="left" minimizeToMiniPlayer={minimizeToMiniPlayer} onMinimizeToMini={onToggleMiniMode} />
         <div className="caption-brand" data-tauri-drag-region>
           <AppLogoMark className="caption-brand-mark" />

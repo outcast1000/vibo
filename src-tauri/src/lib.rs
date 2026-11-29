@@ -371,6 +371,7 @@ macro_rules! invoke_handler {
             commands::install_plugin_from_url,
             commands::set_cursor_tracker,
             commands::start_window_drag,
+            commands::caption_double_click_settings,
             commands::set_window_behavior,
             now_playing::set_now_playing,
             now_playing::now_playing_available,
