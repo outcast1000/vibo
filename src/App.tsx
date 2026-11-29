@@ -6301,6 +6301,7 @@ function App() {
                 query={viewSearch.getQuery("history")}
                 onQueryChange={(q) => viewSearch.setQuery("history", q)}
                 currentTrack={playback.currentTrack}
+                playing={playback.playing}
                 onPlayTracks={queueHook.playTracks}
                 onPlayAll={playList}
                 onEnqueueTracks={queueHook.enqueueTracks}

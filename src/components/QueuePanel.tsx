@@ -14,7 +14,8 @@ import { resolveTrackImage } from "../utils/trackImage";
 import { useImageCache } from "../hooks/useImageCache";
 import { useFlipList } from "../hooks/useFlipList";
 import { useQueueVideoFrames, shelfVideoKey } from "../hooks/useShelfVideoFrames";
-import { SpinningDisc } from "./SpinningDisc";
+import { NowPlayingBadge } from "./NowPlayingBadge";
+import { armMenuTarget, menuTargetClass, useActiveMenuTarget } from "../utils/menuTarget";
 import { TrackArtFallback } from "./TrackArtFallback";
 import { LikeDislikeButtons } from "./LikeDislikeButtons";
 import { showNativeMenu } from "../nativeMenu";
@@ -60,6 +61,8 @@ interface QueueRowProps {
   isCurrent: boolean;
   isPlaying: boolean;
   isSelected: boolean;
+  /** Menu-target outline classes (utils/menuTarget.ts), "" when not a target. */
+  menuClass: string;
   dropAbove: boolean;
   dropBelow: boolean;
   isDraggedRow: boolean;
@@ -99,7 +102,7 @@ interface QueueRowProps {
 // only re-render the rows whose props actually changed — a large queue must not
 // pay a full-list re-render per mousemove.
 const QueueRow = memo(function QueueRow({
-  track: t, index: i, isCurrent, isPlaying, isSelected, dropAbove, dropBelow, isDraggedRow,
+  track: t, index: i, isCurrent, isPlaying, isSelected, menuClass, dropAbove, dropBelow, isDraggedRow,
   localThumb, resolving, failure, onShowFailure, sourceNote, onShowSource, showRadio, showLocate, showLikes, showDislike,
   getTrackImage, getEntityImage, observeVisible,
   onRowMouseDown, onRowClick, onRowContextMenu, onRowInfoEnter, onRowInfoLeave,
@@ -125,7 +128,7 @@ const QueueRow = memo(function QueueRow({
       data-queue-index={i}
       data-flip-key={t.key}
       className={
-        `queue-item${isCurrent ? ` queue-current${isPlaying ? "" : " paused"}` : ""}${isSelected ? " selected" : ""}`
+        `queue-item${isCurrent ? ` queue-current${isPlaying ? "" : " paused"}` : ""}${isSelected ? " selected" : ""}${menuClass}`
         + `${dropAbove ? " drop-above" : ""}`
         + `${dropBelow ? " drop-below" : ""}`
         + `${isDraggedRow ? " dragging" : ""}`
@@ -166,10 +169,9 @@ const QueueRow = memo(function QueueRow({
                 className="queue-item-resolving-icon ds-motion-essential"
                 title={resolving.error ? `${resolving.error} · Trying ${resolving.trying}…` : `Trying ${resolving.trying}…`}
               />
-            ) : isCurrent ? (
-              <SpinningDisc size={13} playing={isPlaying} />
             ) : null}
             <span className="queue-item-title">{t.title}</span>
+            {isCurrent && <NowPlayingBadge paused={!isPlaying} />}
             <span className="queue-item-duration">{formatDuration(t.duration_secs)}</span>
           </div>
           <div className="queue-item-line2">
@@ -504,6 +506,12 @@ export function QueuePanel({
   const switching = loadingPlay?.mode === "switch" ? loadingPlay : null;
   const extending = loadingPlay?.mode === "extend" ? loadingPlay : null;
   const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set());
+  // The rows the open native menu acts on, outlined while it is open
+  // (utils/menuTarget.ts).
+  const [menuTarget, setMenuTarget] = useState<{ token: number; indices: Set<number> } | null>(null);
+  const activeMenuToken = useActiveMenuTarget();
+  const isMenuTarget = (i: number) =>
+    menuTarget !== null && activeMenuToken === menuTarget.token && menuTarget.indices.has(i);
   const [dropTarget, setDropTarget] = useState<number | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [tooltip, setTooltip] = useState<{ track: QueueTrack; anchorX: number; anchorY: number } | null>(null);
@@ -840,9 +848,12 @@ export function QueuePanel({
   const handleRowContextMenu = useCallback((e: React.MouseEvent, index: number) => {
     e.preventDefault();
     const selected = latestRef.current.selectedIndices;
+    const token = armMenuTarget();
     if (selected.size > 1 && selected.has(index)) {
+      setMenuTarget({ token, indices: new Set(selected) });
       latestRef.current.onContextMenu(e, [...selected].sort((a, b) => a - b));
     } else {
+      setMenuTarget({ token, indices: new Set([index]) });
       setSelectedIndices(new Set([index]));
       lastClickedIndexRef.current = index;
       latestRef.current.onContextMenu(e, [index]);
@@ -1063,6 +1074,7 @@ export function QueuePanel({
             isCurrent={i === queueIndex}
             isPlaying={i === queueIndex ? !!isPlaying : false}
             isSelected={selectedIndices.has(i)}
+            menuClass={menuTargetClass(isMenuTarget(i), isMenuTarget(i - 1), isMenuTarget(i + 1))}
             dropAbove={dropTarget === i || externalDropTarget === i}
             dropBelow={i === queue.length - 1 && (dropTarget === i + 1 || externalDropTarget === i + 1)}
             isDraggedRow={isDragging && (dragIndicesRef.current?.includes(i) ?? false)}

@@ -387,14 +387,20 @@
   background: var(--bg-hover);
 }
 
+/* The playing row is marked by its "Playing" / "Paused" badge and a bold
+   title — no fill: the row background belongs to the selection, and two tints
+   of one accent were what made the two hard to tell apart. */
 .queue-item.queue-current {
-  background: rgba(var(--accent-rgb), 0.1);
-  /* The playing row is always rendered: under content-visibility: auto its
-     spinning disc could stop being repainted. One row, so large queues stay cheap. */
+  /* Always rendered: under content-visibility: auto its badge could miss a
+     play/pause repaint. One row, so large queues stay cheap. */
   content-visibility: visible;
 }
 
-.queue-item.queue-current /* The resolve status and the failure note take the same trailing slot as
+.queue-item.queue-current .queue-item-title {
+  font-weight: 600;
+}
+
+/* The resolve status and the failure note take the same trailing slot as
    "via X" (never a line of their own — a row must not change height). The
    full text is in the tooltip; the failure chip opens the details dialog. */
 .queue-item-chip--trying {
@@ -415,23 +421,50 @@
   border-color: var(--error);
 }
 
-.queue-item-title {
-  color: var(--accent);
-  font-weight: 600;
+/* Selection is a solid accent block (owner pick, 2026-11-29): it can't be
+   mistaken for the playing row, which has no fill at all. Everything on the
+   row switches to the skin's on-accent colour. */
+.queue-item.selected {
+  background: var(--accent);
+  color: var(--accent-text);
 }
 
-.queue-item.queue-current .queue-item-artist,
-.queue-item.queue-current .queue-item-album {
-  color: var(--text-primary);
+.queue-item.selected:hover {
+  background: color-mix(in srgb, var(--accent) 88%, var(--text-primary));
+}
+
+.queue-item.selected .queue-item-artist-album,
+.queue-item.selected .queue-item-artist,
+.queue-item.selected .queue-item-album,
+.queue-item.selected .queue-item-sep,
+.queue-item.selected .queue-item-duration,
+.queue-item.selected .queue-item-size {
+  color: color-mix(in srgb, var(--accent-text) 80%, transparent);
+}
+
+/* The like icon keeps its shape (filled / outline / ban) but not its hue,
+   which wouldn't read on the accent. */
+.queue-item.selected .ds-like-control .ds-like-status {
+  color: var(--accent-text);
 }
 
 .queue-item.queue-current.selected {
   animation: none;
-  background: rgba(var(--accent-rgb), 0.2);
 }
 
-.queue-item.selected {
-  background: rgba(var(--accent-rgb), 0.12);
+/* The rows the open right-click menu acts on (utils/menuTarget.ts): one
+   outline around each contiguous block, gone when the menu closes. */
+.queue-item.menu-target {
+  box-shadow: inset 0 0 0 2px var(--menu-target-ring);
+}
+.queue-item.menu-target.menu-target--join-up {
+  box-shadow: inset 2px 0 0 var(--menu-target-ring), inset -2px 0 0 var(--menu-target-ring), inset 0 -2px 0 var(--menu-target-ring);
+}
+.queue-item.menu-target.menu-target--join-down {
+  box-shadow: inset 2px 0 0 var(--menu-target-ring), inset -2px 0 0 var(--menu-target-ring), inset 0 2px 0 var(--menu-target-ring);
+}
+.queue-item.menu-target.menu-target--join-up.menu-target--join-down {
+  box-shadow: inset 2px 0 0 var(--menu-target-ring), inset -2px 0 0 var(--menu-target-ring);
 }
 
 /* New queue entries fade + rise in (enqueue, play-next, restore). Stable React
@@ -790,11 +823,13 @@
   border-color: var(--warning);
 }
 
+/* Shrinks to its text so the playing row's badge sits right after the title;
+   the duration (margin-left: auto) takes the slack instead. */
 .queue-item-title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
 }
 
@@ -837,6 +872,7 @@
   font-size: var(--fs-xs);
   color: var(--text-secondary);
   flex-shrink: 0;
+  margin-left: auto;
   text-align: right;
   display: none;
 }

@@ -10,6 +10,7 @@
 // every surface's reveal rule (`.<row>:hover .row-hover-actions`) is a
 // descendant selector and still matches.
 import type { ReactNode } from "react";
+import { NowPlayingBadge } from "./NowPlayingBadge";
 import { useEffect, useState } from "react";
 import { VideoRowThumb } from "./VideoRowThumb";
 import { RowHoverActions, type RowHoverActionsProps } from "./RowHoverActions";
@@ -41,7 +42,8 @@ export interface TrackRowProps {
   // --- visual state (owned by the parent) ---
   selected?: boolean;
   active?: boolean;             // keyboard cursor → .highlighted
-  playing?: boolean;            // currently playing → .playing
+  playing?: boolean;            // currently playing → .playing + the Playing badge
+  paused?: boolean;             // with `playing`: the badge reads "Paused"
 
   // --- interaction (owned by the parent) ---
   onClick?: (e: React.MouseEvent) => void;
@@ -92,7 +94,7 @@ function ImageThumb({ url, alt, className, fallback }: { url: string; alt?: stri
 
 export function TrackRow({
   leading, thumb, thumbClassName = "entity-list-img", title, subtitle, column, meta, belowSubtitle, actions,
-  selected, active, playing,
+  selected, active, playing, paused,
   onClick, onMouseDown, onDoubleClick, onContextMenu,
   id, role, ariaSelected, className, dataAttrs,
 }: TrackRowProps) {
@@ -116,7 +118,14 @@ export function TrackRow({
           {/* `title` doubles as the native tooltip: the name is clipped with an
               ellipsis on every surface, and without this there was no way at all
               to read the rest of a long one. Costs nothing when it fits. */}
-          <span className="entity-list-name" title={title}>{title}</span>
+          {playing ? (
+            <span className="entity-list-name-row">
+              <span className="entity-list-name" title={title}>{title}</span>
+              <NowPlayingBadge paused={paused} />
+            </span>
+          ) : (
+            <span className="entity-list-name" title={title}>{title}</span>
+          )}
           {subtitle != null && <span className="entity-list-secondary">{subtitle}</span>}
           {belowSubtitle}
         </div>

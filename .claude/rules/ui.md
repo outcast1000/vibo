@@ -25,6 +25,14 @@ The app has 5 core entity types that appear across many surfaces. Every entity t
 
 Track paths use URL schemes: `file://` (local), `subsonic://`, and plugin-registered schemes.
 
+### Row States (playing, selected, menu target)
+
+One visual channel per state, on every track surface — table (`.track-row`, `.entity-table-row`), list (`.entity-list-item`), the queue (`.queue-item`) and plugin row lists (`.ptr-row`). Owner pick, 2026-11-29 (option E of the row-state mockups), replacing three strengths of one accent tint that couldn't be told apart:
+
+- **Selected = a solid accent block** with everything on it in `--accent-text` (secondary columns at 80%; the like icon keeps its shape, loses its hue). The keyboard cursor's ring turns `--accent-text` on it.
+- **Playing = a "PLAYING" badge** after the title (`NowPlayingBadge`, solid accent pill) **plus a bold title** — no row fill, no accent text, no icon in the # column. Paused, it reads **"PAUSED"** as an outline. On a selected row the badge inverts. Static: never an animated icon (owner decision) — and no disc in the queue or track lists any more.
+- **Menu target = an outline** (`--menu-target-ring`, text colour) around the rows an open right-click menu acts on, one outline per contiguous block, gone when the menu closes. A list arms a token on right-click (`utils/menuTarget.ts` → `armMenuTarget`), `showNativeMenu` claims it on open and releases it on close; an arm no menu claims expires after 3s. Wired in `TrackList` (incl. "Not in library" rows) and `QueuePanel`; a new list with a native row menu arms it the same way. No check boxes for selection (owner decision).
+
 ### Three Rendering Modes
 
 Every entity list supports three view modes using shared CSS classes. The styling must be consistent across all surfaces — a track in the Library must look identical to a track in a playlist or a plugin view.

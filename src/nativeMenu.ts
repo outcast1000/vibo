@@ -1,5 +1,6 @@
 import { Menu, MenuItem, CheckMenuItem, PredefinedMenuItem, Submenu } from "@tauri-apps/api/menu";
 import { invoke } from "@tauri-apps/api/core";
+import { claimMenuTarget, releaseMenuTarget } from "./utils/menuTarget";
 
 export type MenuItemSpec =
   | { kind: "item"; text: string; enabled?: boolean; action: () => void }
@@ -58,14 +59,26 @@ async function closeItems(items: BuiltItem[]): Promise<void> {
 }
 
 export async function showNativeMenu(x: number, y: number, specs: MenuItemSpec[]): Promise<void> {
-  const items = await buildItems(specs);
-  const menu = await Menu.new({ items });
+  // The rows a list armed on right-click are outlined while the menu is open
+  // (utils/menuTarget.ts). Claimed before the async build so the outline is up
+  // when the menu appears; released however the menu ends.
+  const claim = claimMenuTarget();
+  let items: BuiltItem[];
+  let menu: Menu;
+  try {
+    items = await buildItems(specs);
+    menu = await Menu.new({ items });
+  } catch (e) {
+    releaseMenuTarget(claim);
+    throw e;
+  }
   try {
     // Not `menu.popup()`: Tauri's popup command holds the resources lock while
     // the menu is open, and on Windows any menu IPC landing meanwhile
     // deadlocks the app (see `popup_native_menu` in commands/app.rs).
     await invoke("popup_native_menu", { rid: menu.rid, x, y });
   } finally {
+    releaseMenuTarget(claim);
     await closeItems(items);
     await menu.close().catch((e) => console.error("Failed to close menu:", e));
   }

@@ -42,6 +42,7 @@ import { EntityArtFallback } from "./EntityArtFallback";
 import { ViewModeToggle } from "./ViewModeToggle";
 import { SortButton, LoadMoreSentinel, PlayAllButton } from "./search/searchShared";
 import "./TrackList.css";
+import { NowPlayingBadge } from "./NowPlayingBadge";
 import "./HistoryView.css";
 
 interface HistoryViewProps {
@@ -49,6 +50,8 @@ interface HistoryViewProps {
   query: string;
   onQueryChange: (q: string) => void;
   currentTrack: QueueTrack | null;
+  /** Whether the current track is playing (false = paused): the playing row's badge. */
+  playing: boolean;
   onPlayTracks: (tracks: QueueTrack[], index: number) => void;
   /** The Plays / Tracks tabs' Play button: the whole list. */
   onPlayAll: (tracks: QueueTrack[], context: PlaylistContext | null) => void;
@@ -118,7 +121,7 @@ function rowKey(tab: HistoryTab, r: AnyRow): string {
 }
 
 export function HistoryView({
-  query, onQueryChange, currentTrack,
+  query, onQueryChange, currentTrack, playing,
   onPlayTracks, onPlayAll, onEnqueueTracks, onLocateTrackId, onLocateTrackByName,
   onArtistClick, onAlbumClick, onPlayArtist, onEnqueueArtist, onStartRadio,
   onShowContextMenu, onToggleLike, onToggleDislike, onTrackDragStart, onNotify,
@@ -612,6 +615,7 @@ export function HistoryView({
               <span className="col-title">
                 <span className="col-title-main">
                   <span className="col-title-text" title={t.display_title}>{t.display_title}</span>
+                  {isPlayingRow(t) && <NowPlayingBadge paused={!playing} />}
                   {ghost && <span className="track-missing-badge">Not in library</span>}
                 </span>
                 <RowHoverActions onPlay={() => playOne(t)} onEnqueue={() => enqueueOne(t)} onStartRadio={radioFor(t)} onDetails={() => openTrackPage(t)} />
@@ -683,6 +687,7 @@ export function HistoryView({
               key={key}
               {...rowState(i, key)}
               playing={isPlayingRow(t)}
+              paused={!playing}
               dataAttrs={{ "data-history-index": i }}
               leading={likeFor(t)}
               thumb={img ? { kind: "image", url: img, track: artTrack } : { kind: "disc", track: artTrack }}

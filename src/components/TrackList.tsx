@@ -7,7 +7,8 @@ import { isPlayingLibraryRow } from "../queueEntry";
 import { trackLikeId } from "../utils/likeReconcile";
 import { LikeDislikeButtons } from "./LikeDislikeButtons";
 import { RowHoverActions } from "./RowHoverActions";
-import { SpinningDisc } from "./SpinningDisc";
+import { NowPlayingBadge } from "./NowPlayingBadge";
+import { armMenuTarget, menuTargetClass, useActiveMenuTarget } from "../utils/menuTarget";
 import { showNativeMenu, type MenuItemSpec } from "../nativeMenu";
 import { useAssignRef } from "../hooks/useLatestRef";
 import { usePointerFocusGuard } from "../hooks/usePointerFocusGuard";
@@ -186,6 +187,12 @@ export function TrackList({
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const didDragRowRef = useRef(false);
   const [selectedIds, setSelectedIds] = useState<Set<number | null>>(new Set());
+  // The rows the open native menu acts on (outlined while it is open — see
+  // utils/menuTarget.ts). `ids` are library rows; `missingKey` a "Not in
+  // library" row, which is outside the selection.
+  const [menuTarget, setMenuTarget] = useState<{ token: number; ids: Set<number | null>; missingKey?: string } | null>(null);
+  const activeMenuToken = useActiveMenuTarget();
+  const menuOpenHere = menuTarget !== null && activeMenuToken === menuTarget.token;
   // Keyboard cursor for the listbox (aria-activedescendant). -1 = none yet.
   const [activeIndex, setActiveIndex] = useState(-1);
   const listId = useId();
@@ -501,11 +508,14 @@ export function TrackList({
     click: handleRowClick,
     doubleClick: (index: number) => { setSelectedIds(new Set()); onDoubleClick([tracks[index]], 0); },
     contextMenu: (e: React.MouseEvent, t: Track, index: number) => {
+      const token = armMenuTarget();
       if (!selectedIds.has(t.id)) {
         setSelectedIds(new Set([t.id]));
+        setMenuTarget({ token, ids: new Set([t.id]) });
         lastClickedIndexRef.current = index;
         onContextMenu(e, t, [t]);
       } else {
+        setMenuTarget({ token, ids: selectedIds.size > 1 ? new Set(selectedIds) : new Set([t.id]) });
         onContextMenu(e, t, selectedIds.size > 1 ? tracks.filter(x => selectedIds.has(x.id)) : [t]);
       }
     },
@@ -521,7 +531,12 @@ export function TrackList({
     enqueueMissing: onEnqueueMissing,
     startRadioMissing: onStartRadioMissing,
     locateMissing: onLocateMissing,
-    missingContextMenu: onMissingContextMenu,
+    missingContextMenu: onMissingContextMenu
+      ? (e: React.MouseEvent, track: QueueTrack) => {
+          setMenuTarget({ token: armMenuTarget(), ids: new Set(), missingKey: track.key });
+          onMissingContextMenu(e, track);
+        }
+      : undefined,
     rateMissing: onRateMissing,
   });
 
@@ -572,17 +587,24 @@ export function TrackList({
         {visibleColumns.map(col => renderHeaderCell(col))}
       </div>
       {[...tracks, null].map((t, i) => {
-        const missingHere = missingBefore.get(i)?.map(m => (
-          <MissingRow
-            key={`m:${m.track.key}`}
-            row={m}
-            isCurrent={playingId !== null && playingId === trackLikeId(m.track.title, m.track.artist_name)}
-            visibleColumns={visibleColumns}
-            presence={presence}
-            maxPopularity={maxPopularity}
-            handlers={rowHandlersRef}
-          />
-        ));
+        const missingHere = missingBefore.get(i)?.map(m => {
+          const missingIsCurrent = playingId !== null && playingId === trackLikeId(m.track.title, m.track.artist_name);
+          return (
+            <MissingRow
+              key={`m:${m.track.key}`}
+              row={m}
+              isCurrent={missingIsCurrent}
+              // Only the playing row's prop moves on play/pause, so a toggle
+              // re-renders one row, not every "Not in library" row.
+              paused={missingIsCurrent && playing === false}
+              menuClass={menuTargetClass(menuOpenHere && menuTarget.missingKey === m.track.key, false, false)}
+              visibleColumns={visibleColumns}
+              presence={presence}
+              maxPopularity={maxPopularity}
+              handlers={rowHandlersRef}
+            />
+          );
+        });
         // Each slot is a keyed Fragment, not a bare `[...missing, row]` array:
         // React matches unkeyed nested arrays by position, so deleting a row above
         // a "Not in library" group used to remount the whole group (losing its
@@ -590,6 +612,14 @@ export function TrackList({
         // replaying its entrance fade).
         if (t === null) return missingHere ? <Fragment key="trailing">{missingHere}</Fragment> : null;
         const isCurrent = isPlayingLibraryRow(t, currentTrack);
+        // The outline joins only rows that touch: a "Not in library" row drawn
+        // between two targets breaks the block.
+        const isTarget = (j: number) => menuOpenHere && j >= 0 && j < tracks.length && menuTarget.ids.has(tracks[j].id);
+        const menuClass = menuTargetClass(
+          isTarget(i),
+          !missingBefore.get(i)?.length && isTarget(i - 1),
+          !missingBefore.get(i + 1)?.length && isTarget(i + 1),
+        );
         const row = (
           <TrackRow
             key={t.id}
@@ -597,7 +627,8 @@ export function TrackList({
             index={i}
             optId={optionId(i)}
             isCurrent={isCurrent}
-            spinning={isCurrent && playing != null ? playing : null}
+            paused={isCurrent && playing === false}
+            menuClass={menuClass}
             isHighlighted={highlightedIndex === i}
             isActive={activeIndex === i}
             isSelected={selectedIds.has(t.id)}
@@ -664,10 +695,11 @@ interface TrackRowProps {
   index: number;
   optId: string;
   isCurrent: boolean;
-  /** Non-null only for the current row when a `playing` prop was supplied —
-   *  renders the spinning disc in the # cell. Scoped this way so a play/pause
-   *  toggle re-renders one row, not the list. */
-  spinning: boolean | null;
+  /** The current row while playback is paused — its badge reads "Paused".
+   *  Scoped to the current row so a play/pause toggle re-renders one row. */
+  paused: boolean;
+  /** Menu-target outline classes (utils/menuTarget.ts), "" when not a target. */
+  menuClass: string;
   isHighlighted: boolean;
   isActive: boolean;
   isSelected: boolean;
@@ -684,7 +716,7 @@ interface TrackRowProps {
 // whose flags actually changed re-render. `content-visibility: auto` above
 // 100 rows still skips layout/paint, but only this skips reconciliation.
 const TrackRow = memo(function TrackRow({
-  track: t, index, optId, isCurrent, spinning, isHighlighted, isActive, isSelected,
+  track: t, index, optId, isCurrent, paused, menuClass, isHighlighted, isActive, isSelected,
   visibleColumns, presence, popularity, maxPopularity, handlers,
 }: TrackRowProps) {
   const showRowActions = presence.play || presence.enqueue;
@@ -705,13 +737,6 @@ const TrackRow = memo(function TrackRow({
           </span>
         );
       case "num": {
-        if (spinning != null) {
-          return (
-            <span key="num" className="col-num">
-              <SpinningDisc size={14} playing={spinning} />
-            </span>
-          );
-        }
         return (
           <span key="num" className="col-num">
             {isVideoTrack(t) ? "🎬" : (t.track_number || index + 1)}
@@ -723,6 +748,7 @@ const TrackRow = memo(function TrackRow({
           <span key="title" className="col-title">
             <span className="col-title-main">
               <span className="col-title-text">{t.title}</span>
+              {isCurrent && <NowPlayingBadge paused={paused} />}
             </span>
             {showRowActions && (
               <RowHoverActions
@@ -788,7 +814,7 @@ const TrackRow = memo(function TrackRow({
       id={optId}
       data-track-id={t.id}
       aria-selected={isSelected}
-      className={`track-row ${isCurrent ? "playing" : ""} ${isHighlighted ? "highlighted" : ""} ${isActive ? "active" : ""} ${isSelected ? "selected" : ""}`}
+      className={`track-row ${isCurrent ? "playing" : ""} ${isHighlighted ? "highlighted" : ""} ${isActive ? "active" : ""} ${isSelected ? "selected" : ""}${menuClass}`}
       onMouseDown={(e) => handlers.current.mouseDown(e, index)}
       onClick={(e) => handlers.current.click(e, index)}
       onDoubleClick={() => handlers.current.doubleClick(index)}
@@ -802,6 +828,8 @@ const TrackRow = memo(function TrackRow({
 interface MissingRowProps {
   row: MissingTrackRow;
   isCurrent: boolean;
+  paused: boolean;
+  menuClass: string;
   visibleColumns: ColumnConfig[];
   presence: TrackRowActionPresence;
   maxPopularity: number;
@@ -812,7 +840,7 @@ interface MissingRowProps {
  *  lines up: the heart (by the song's names), but no file facts and no
  *  selection — a `role="option"` that is `aria-disabled`, outside the
  *  keyboard cursor. */
-const MissingRow = memo(function MissingRow({ row, isCurrent, visibleColumns, presence, maxPopularity, handlers }: MissingRowProps) {
+const MissingRow = memo(function MissingRow({ row, isCurrent, paused, menuClass, visibleColumns, presence, maxPopularity, handlers }: MissingRowProps) {
   const t = row.track;
   function renderCell(col: ColumnConfig) {
     switch (col.id) {
@@ -837,6 +865,7 @@ const MissingRow = memo(function MissingRow({ row, isCurrent, visibleColumns, pr
           <span key="title" className="col-title">
             <span className="col-title-main">
               <span className="col-title-text">{t.title}</span>
+              {isCurrent && <NowPlayingBadge paused={paused} />}
               <span className="track-missing-badge">Not in library</span>
             </span>
             <RowHoverActions
@@ -875,7 +904,7 @@ const MissingRow = memo(function MissingRow({ row, isCurrent, visibleColumns, pr
       role="option"
       aria-disabled="true"
       aria-selected={false}
-      className={`track-row track-row--missing${isCurrent ? " playing" : ""}`}
+      className={`track-row track-row--missing${isCurrent ? " playing" : ""}${menuClass}`}
       title="Not in your library — plays from your other sources"
       onDoubleClick={() => handlers.current.playMissing?.(t)}
       onContextMenu={(e) => { e.preventDefault(); handlers.current.missingContextMenu?.(e, t); }}

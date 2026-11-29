@@ -1046,6 +1046,7 @@ export function SearchView({
                     thumb={thumb}
                     title={t.title}
                     playing={isPlayingLibraryRow(t, currentTrack)}
+                    paused={!playing}
                     selected={selectedTrackIds.has(t.id)}
                     onClick={(e) => handleTrackItemClick(e, i)}
                     onDoubleClick={() => { setSelectedTrackIds(new Set()); onPlayTracks([t], 0); }}
