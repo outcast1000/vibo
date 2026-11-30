@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { ResolvedShelf } from "./useHome";
 import type { PluginTrack } from "../types/plugin";
 import { isVideoTrack } from "../utils";
-import { isLocalTrack } from "../queueEntry";
+import { hasVideoArtSource } from "../queueEntry";
 import { useVideoFrameQueue } from "./useVideoFrameQueueContext";
 import type { VideoFrameQueue } from "../videoFrameQueue";
 
@@ -24,10 +24,11 @@ export function playlistLead(it: { tracks?: PluginTrack[]; __session?: { track?:
   return it.tracks?.[0] ?? it.__session?.track ?? undefined;
 }
 
-/** A row the backend can pull a frame from: a video file on this disk. Remote
- *  videos are excluded — frame extraction rejects them. */
-export function isLocalVideo(t: { path?: string | null; format?: string | null }): t is { path: string; format?: string | null } {
-  return !!t.path && isVideoTrack({ format: t.format ?? null, path: t.path }) && isLocalTrack({ path: t.path });
+/** A row the backend can supply a frame for: a video file on this disk, or a
+ *  Jellyfin video (its artwork). Other remote videos are excluded — nothing
+ *  can produce a frame for them (`hasVideoArtSource`). */
+export function isFramedVideo(t: { path?: string | null; format?: string | null }): t is { path: string; format?: string | null } {
+  return !!t.path && isVideoTrack({ format: t.format ?? null, path: t.path }) && hasVideoArtSource({ path: t.path });
 }
 
 // Read the queue's stable ready-frame snapshot and project it onto a
@@ -108,7 +109,7 @@ export function useShelfVideoFrames(shelf: ResolvedShelf): Record<string, string
       const out: VideoFrameCandidate[] = [];
       for (const item of shelf.items) {
         const lead = playlistLead(item as { tracks?: PluginTrack[]; __session?: { track?: PluginTrack | null } });
-        if (!lead || !isLocalVideo(lead)) continue;
+        if (!lead || !isFramedVideo(lead)) continue;
         const path = lead.path;
         out.push({
           key: shelfVideoKey(path),
@@ -131,7 +132,7 @@ export function useShelfVideoFrames(shelf: ResolvedShelf): Record<string, string
       // audio play never borrows one. Remote videos are skipped — the backend
       // can't extract frames from them. Mirrors useQueueVideoFrames.
       const path = track.path;
-      if (track.image_url || !path || !isVideoTrack({ format: track.format ?? null, path }) || !isLocalTrack({ path })) continue;
+      if (track.image_url || !path || !isVideoTrack({ format: track.format ?? null, path }) || !hasVideoArtSource({ path })) continue;
       out.push({
         key: shelfVideoKey(path),
         resolveId: () => invoke<number | null>("find_track_id_by_path", { path }),
@@ -157,9 +158,9 @@ export function useQueueVideoFrames(queue: readonly VideoFrameRow[]): Record<str
   const candidates = useMemo<VideoFrameCandidate[]>(() => {
     const out: VideoFrameCandidate[] = [];
     for (const t of queue) {
-      // Local video only — the backend rejects frame extraction for remote
+      // Local or Jellyfin video only — nothing supplies a frame for other remote
       // tracks (subsonic, prefer-video streams), so those fall back to entity art.
-      if (t.image_url || !t.path || !isVideoTrack({ format: t.format ?? null, path: t.path }) || !isLocalTrack(t)) continue;
+      if (t.image_url || !t.path || !isVideoTrack({ format: t.format ?? null, path: t.path }) || !hasVideoArtSource(t)) continue;
       const path = t.path;
       out.push({
         key: shelfVideoKey(path),

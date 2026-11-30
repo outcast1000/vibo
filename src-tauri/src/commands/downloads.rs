@@ -60,7 +60,10 @@ pub(crate) fn resolve_server_download_target(
             // static stream returns the source file byte for byte and, unlike
             // `/Items/{id}/Download`, needs no download permission on the user.
             DownloadFormat::Flac => ServerDownloadTarget {
-                url: client.stream_url(&remote_track_id),
+                url: client.stream_url_for(
+                    &remote_track_id,
+                    crate::jellyfin::is_video_format(source_suffix.as_deref()),
+                ),
                 ext: source_suffix.unwrap_or_else(|| "auto".to_string()),
             },
             // A mixtape export's MP3 / AAC: the server transcodes. AAC as ADTS

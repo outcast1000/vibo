@@ -43,6 +43,10 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const PAGE_SIZE: u32 = 500;
 /// Fields beyond the defaults that the sync reads.
 const ITEM_FIELDS: &str = "Genres,DateCreated,MediaSources,ParentId";
+/// What the sync mirrors: songs, and the video Jellyfin holds — music videos,
+/// movies and home videos (`Video`). TV episodes are left out: a series
+/// library would bury the music in hundreds of episodes.
+const ITEM_TYPES: &str = "Audio,MusicVideo,Movie,Video";
 
 /// One blocking client for every Jellyfin call (see `subsonic::http` for why it
 /// is built lazily and never dropped).
@@ -135,6 +139,10 @@ pub struct JellyfinClient {
 #[derive(Debug, Clone, PartialEq)]
 pub struct JellyfinTrack {
     pub id: String,
+    /// A video item (movie, music video, home video) rather than a song.
+    /// Decides the stored container — the app tells video from audio by
+    /// `tracks.format` — and so the stream endpoint (`/Videos/` vs `/Audio/`).
+    pub is_video: bool,
     pub title: String,
     pub artists: Vec<String>,
     pub album: Option<String>,
@@ -180,6 +188,34 @@ pub(crate) fn audio_container(raw: &str) -> Option<String> {
     entries.into_iter().next()
 }
 
+/// The container to store as a video item's `tracks.format`: one the app
+/// knows as video (`scanner::VIDEO_EXTENSIONS`). ffprobe's names are mapped
+/// (`matroska` → `mkv`); a video whose container names nothing the app knows
+/// is stored as `mp4` so it still plays as video — what decides how it plays
+/// is mpv, which reads the stream itself.
+pub(crate) fn video_container(raw: Option<&str>) -> String {
+    let entries: Vec<String> = raw
+        .unwrap_or("")
+        .split(',')
+        .map(|e| e.trim().trim_start_matches('.').to_ascii_lowercase())
+        .map(|e| if e == "matroska" { "mkv".to_string() } else { e })
+        .filter(|e| !e.is_empty())
+        .collect();
+    // In ffprobe's MP4 list ("mov,mp4,m4a,…") `mp4` is the truer name.
+    if entries.iter().any(|e| e == "mp4") {
+        return "mp4".to_string();
+    }
+    entries
+        .into_iter()
+        .find(|e| crate::scanner::VIDEO_EXTENSIONS.contains(&e.as_str()))
+        .unwrap_or_else(|| "mp4".to_string())
+}
+
+/// Whether a stored `tracks.format` is a video container.
+pub(crate) fn is_video_format(format: Option<&str>) -> bool {
+    format.is_some_and(|f| crate::scanner::VIDEO_EXTENSIONS.contains(&f.to_ascii_lowercase().as_str()))
+}
+
 /// At most `max` bytes of `body`, cut on a character boundary — for quoting a
 /// server's answer in an error (a byte slice panics inside a multi-byte char).
 fn body_excerpt(body: &str, max: usize) -> &str {
@@ -195,10 +231,16 @@ fn body_excerpt(body: &str, max: usize) -> &str {
 pub(crate) fn parse_track(v: &Value) -> Option<JellyfinTrack> {
     let id = str_field(v, "Id")?;
     let media = &v["MediaSources"][0];
-    let container = str_field(v, "Container")
-        .or_else(|| str_field(media, "Container"))
-        .and_then(|c| audio_container(&c));
+    let raw_container = str_field(v, "Container").or_else(|| str_field(media, "Container"));
+    let is_video = str_field(v, "Type").is_some_and(|t| t != "Audio")
+        || str_field(v, "MediaType").as_deref() == Some("Video");
+    let container = if is_video {
+        Some(video_container(raw_container.as_deref()))
+    } else {
+        raw_container.as_deref().and_then(audio_container)
+    };
     Some(JellyfinTrack {
+        is_video,
         title: str_field(v, "Name").unwrap_or_else(|| "Unknown".to_string()),
         artists: v["Artists"]
             .as_array()
@@ -240,6 +282,84 @@ pub(crate) fn cover_item(v: &Value) -> Option<(String, String)> {
     let id = str_field(v, "Id")?;
     let tag = str_field(&v["ImageTags"], "Primary")?;
     Some((id, tag))
+}
+
+/// A video's trickplay set (Jellyfin 10.9+): seek thumbnails the server cut,
+/// packed `cols` × `rows` per sheet, one every `interval_ms`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Trickplay {
+    pub media_source_id: String,
+    /// The width key Jellyfin serves the set under (`/Trickplay/{width}/…`).
+    pub width: u32,
+    pub thumb_w: u32,
+    pub thumb_h: u32,
+    pub cols: u32,
+    pub rows: u32,
+    pub count: u32,
+    pub interval_ms: u64,
+}
+
+/// The widest trickplay set no wider than `TRICKPLAY_MAX_WIDTH` (the bubble
+/// shows a 240px tile; the filmstrip much less), else the narrowest. `item` is
+/// an `/Items` entry fetched with `Fields=Trickplay`, whose shape is
+/// `{ "<mediaSourceId>": { "<width>": { Width, Height, TileWidth, TileHeight,
+/// ThumbnailCount, Interval } } }`. `None` when the server made none.
+pub(crate) fn pick_trickplay(item: &Value) -> Option<Trickplay> {
+    let sources = item["Trickplay"].as_object()?;
+    let item_id = str_field(item, "Id");
+    // The item's own media source first (a movie with versions has several).
+    let (msid, widths) = sources
+        .iter()
+        .find(|(k, _)| Some(k.as_str()) == item_id.as_deref())
+        .or_else(|| sources.iter().next())?;
+    let mut sets: Vec<Trickplay> = widths
+        .as_object()?
+        .iter()
+        .filter_map(|(w, info)| {
+            let num = |k: &str| info[k].as_u64().filter(|n| *n > 0);
+            Some(Trickplay {
+                media_source_id: msid.clone(),
+                width: w.parse().ok()?,
+                thumb_w: num("Width")? as u32,
+                thumb_h: num("Height")? as u32,
+                cols: num("TileWidth")? as u32,
+                rows: num("TileHeight")? as u32,
+                count: num("ThumbnailCount")? as u32,
+                interval_ms: num("Interval")?,
+            })
+        })
+        .collect();
+    sets.sort_by_key(|t| t.width);
+    sets.iter().rev().find(|t| t.width <= TRICKPLAY_MAX_WIDTH).or(sets.first()).cloned()
+}
+
+const TRICKPLAY_MAX_WIDTH: u32 = 480;
+
+impl Trickplay {
+    /// Where the thumbnail nearest `secs` sits: (sheet index, x, y) in pixels.
+    pub fn locate(&self, secs: f64) -> (u32, u32, u32) {
+        let idx = ((secs.max(0.0) * 1000.0) / self.interval_ms as f64).round() as u64;
+        let idx = idx.min(self.count.saturating_sub(1) as u64) as u32;
+        let per_sheet = (self.cols * self.rows).max(1);
+        let within = idx % per_sheet;
+        (idx / per_sheet, (within % self.cols) * self.thumb_w, (within / self.cols) * self.thumb_h)
+    }
+}
+
+/// Which image stands in for a video's thumbnail, as (type, index): a
+/// backdrop — a still from the film, no text — else the 16:9 thumb, else the
+/// poster. `None` when the item has none of them.
+pub(crate) fn artwork_choice(item: &Value) -> Option<(&'static str, u32)> {
+    if item["BackdropImageTags"].as_array().is_some_and(|a| !a.is_empty()) {
+        return Some(("Backdrop", 0));
+    }
+    if str_field(&item["ImageTags"], "Thumb").is_some() {
+        return Some(("Thumb", 0));
+    }
+    if str_field(&item["ImageTags"], "Primary").is_some() {
+        return Some(("Primary", 0));
+    }
+    None
 }
 
 impl JellyfinClient {
@@ -341,15 +461,16 @@ impl JellyfinClient {
         Ok(())
     }
 
-    /// One page of the user's audio items: the parsed tracks, how many items
+    /// One page of the user's songs and videos: the parsed tracks, how many items
     /// the page held (before id-less ones were dropped — what paging must
     /// count), and the server's total. A page without an `Items` array is an
     /// error, never an empty page: an empty page ends the sync and prunes.
     pub fn get_tracks_page(&self, start: u32, limit: u32) -> Result<TracksPage, JellyfinError> {
         let query = format!(
-            "userId={}&IncludeItemTypes=Audio&Recursive=true&Fields={}&SortBy=SortName&SortOrder=Ascending\
+            "userId={}&IncludeItemTypes={}&Recursive=true&Fields={}&SortBy=SortName&SortOrder=Ascending\
              &EnableImages=false&EnableUserData=false&StartIndex={}&Limit={}",
             urlencoding::encode(&self.user_id),
+            ITEM_TYPES,
             ITEM_FIELDS,
             start,
             limit
@@ -387,6 +508,96 @@ impl JellyfinClient {
                 urlencoding::encode(&self.token)
             )
         }))
+    }
+
+    /// One item by id, with extra `fields`, or `None` when the user can't see it.
+    fn item(&self, item_id: &str, fields: &str, timeout: Duration) -> Result<Option<Value>, JellyfinError> {
+        let query = format!(
+            "userId={}&ids={}&Fields={}&EnableImages=true",
+            urlencoding::encode(&self.user_id),
+            urlencoding::encode(item_id),
+            fields
+        );
+        let json = self.get_json_within("/Items", &query, Some(timeout))?;
+        Ok(json["Items"].as_array().and_then(|a| a.first()).cloned())
+    }
+
+    /// GET an image (`path` + `query`, `ApiKey` added) and return its bytes;
+    /// anything but an image answer is an error. The URL carries the token, so
+    /// nothing here logs it.
+    fn get_image(&self, path: &str, query: &str, timeout: Duration) -> Result<Vec<u8>, JellyfinError> {
+        let url = format!(
+            "{}{}?{}{}ApiKey={}",
+            self.base_url,
+            path,
+            query,
+            if query.is_empty() { "" } else { "&" },
+            urlencoding::encode(&self.token)
+        );
+        let start = std::time::Instant::now();
+        let resp = http()?
+            .get(&url)
+            .timeout(timeout)
+            .send()
+            .map_err(|e| JellyfinError(format!("HTTP error: {}", crate::error_chain::err_chain(&e.without_url()))))?;
+        let status = resp.status();
+        let content_type = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        log::info!("HTTP GET jellyfin{} (image) -> {} ({:.0}ms)", path, status, start.elapsed().as_secs_f64() * 1000.0);
+        if !status.is_success() {
+            return Err(status_error(status, ""));
+        }
+        if !content_type.starts_with("image/") {
+            return Err(JellyfinError(format!("the server sent {} instead of an image", content_type)));
+        }
+        let bytes = resp.bytes().map_err(|e| JellyfinError(format!("Failed to read image: {}", e.without_url())))?;
+        if bytes.is_empty() {
+            return Err(JellyfinError("the server sent an empty image".into()));
+        }
+        Ok(bytes.to_vec())
+    }
+
+    /// A JPEG to stand in for a video's thumbnail (`artwork_choice`), resized by
+    /// the server to `max_width`. `Ok(None)` when the item has no artwork.
+    pub fn video_artwork(&self, item_id: &str, max_width: u32, timeout: Duration) -> Result<Option<Vec<u8>>, JellyfinError> {
+        let Some(item) = self.item(item_id, "ParentId", timeout)? else { return Ok(None) };
+        let Some((kind, index)) = artwork_choice(&item) else { return Ok(None) };
+        let path = format!("/Items/{}/Images/{}/{}", urlencoding::encode(item_id), kind, index);
+        let query = format!("maxWidth={}&quality=90&format=Jpg", max_width);
+        self.get_image(&path, &query, timeout).map(Some)
+    }
+
+    /// The thumbnails nearest `times` (seconds) from the item's trickplay
+    /// sheets, cropped out of each sheet — every sheet fetched once.
+    /// `Ok(None)` when the server made no trickplay set for this video.
+    pub fn trickplay_tiles(&self, item_id: &str, times: &[f64], timeout: Duration) -> Result<Option<Vec<image::RgbImage>>, JellyfinError> {
+        let Some(item) = self.item(item_id, "Trickplay", timeout)? else { return Ok(None) };
+        let Some(set) = pick_trickplay(&item) else { return Ok(None) };
+        let mut sheets: HashMap<u32, image::RgbImage> = HashMap::new();
+        let mut tiles = Vec::with_capacity(times.len());
+        for &t in times {
+            let (sheet, x, y) = set.locate(t);
+            if !sheets.contains_key(&sheet) {
+                let path = format!("/Videos/{}/Trickplay/{}/{}.jpg", urlencoding::encode(item_id), set.width, sheet);
+                let query = format!("mediaSourceId={}", urlencoding::encode(&set.media_source_id));
+                let bytes = self.get_image(&path, &query, timeout)?;
+                let img = image::load_from_memory(&bytes)
+                    .map_err(|e| JellyfinError(format!("unreadable trickplay sheet: {}", e)))?
+                    .to_rgb8();
+                sheets.insert(sheet, img);
+            }
+            let img = &sheets[&sheet];
+            let (w, h) = (set.thumb_w.min(img.width().saturating_sub(x)), set.thumb_h.min(img.height().saturating_sub(y)));
+            if w == 0 || h == 0 {
+                return Err(JellyfinError("a trickplay sheet is smaller than its description".into()));
+            }
+            tiles.push(image::imageops::crop_imm(img, x, y, w, h).to_image());
+        }
+        Ok(Some(tiles))
     }
 
     /// A server-side transcode to `container` with `codec` at `bitrate` bps —
@@ -427,6 +638,21 @@ impl JellyfinClient {
     /// no download permission on the server, unlike `/Items/{id}/Download`.
     /// **Carries the credential.**
     pub fn stream_url(&self, item_id: &str) -> String {
+        self.stream_url_for(item_id, false)
+    }
+
+    /// The untouched original of a song (`/Audio/`) or a video (`/Videos/`).
+    /// Jellyfin serves each kind only from its own endpoint. **Carries the
+    /// credential.**
+    pub fn stream_url_for(&self, item_id: &str, video: bool) -> String {
+        if video {
+            return format!(
+                "{}/Videos/{}/stream?static=true&ApiKey={}",
+                self.base_url,
+                urlencoding::encode(item_id),
+                urlencoding::encode(&self.token)
+            );
+        }
         format!(
             "{}/Audio/{}/stream?static=true&ApiKey={}",
             self.base_url,
@@ -587,6 +813,56 @@ mod tests {
         assert_eq!(t.container.as_deref(), Some("m4a"), "an M4A must not be stored as a video container");
         assert_eq!(t.title, "Unknown");
         assert!(parse_track(&json!({ "Name": "no id" })).is_none());
+    }
+
+    #[test]
+    fn test_pick_trickplay_prefers_the_widest_set_that_fits_and_locates_tiles() {
+        let item = json!({ "Id": "m1", "Trickplay": { "m1": {
+            "320": { "Width": 320, "Height": 180, "TileWidth": 10, "TileHeight": 10, "ThumbnailCount": 250, "Interval": 10000 },
+            "1280": { "Width": 1280, "Height": 720, "TileWidth": 2, "TileHeight": 2, "ThumbnailCount": 250, "Interval": 10000 }
+        } } });
+        let t = pick_trickplay(&item).unwrap();
+        assert_eq!((t.width, t.thumb_w, t.cols, t.media_source_id.as_str()), (320, 320, 10, "m1"));
+        assert_eq!(t.locate(0.0), (0, 0, 0));
+        // 125s → thumbnail 13 (rounded): row 1, column 3 of sheet 0.
+        assert_eq!(t.locate(125.0), (0, 3 * 320, 180));
+        // 1005s → thumbnail 101: sheet 1, first row, second column.
+        assert_eq!(t.locate(1005.0), (1, 320, 0));
+        // Past the end clamps to the last thumbnail (249: sheet 2, row 4, col 9).
+        assert_eq!(t.locate(99_999.0), (2, 9 * 320, 4 * 180));
+        assert_eq!(pick_trickplay(&json!({ "Id": "m1" })), None);
+        assert_eq!(pick_trickplay(&json!({ "Id": "m1", "Trickplay": {} })), None);
+    }
+
+    #[test]
+    fn test_artwork_prefers_a_backdrop_then_thumb_then_poster() {
+        assert_eq!(artwork_choice(&json!({ "BackdropImageTags": ["b"], "ImageTags": { "Thumb": "t", "Primary": "p" } })), Some(("Backdrop", 0)));
+        assert_eq!(artwork_choice(&json!({ "BackdropImageTags": [], "ImageTags": { "Thumb": "t", "Primary": "p" } })), Some(("Thumb", 0)));
+        assert_eq!(artwork_choice(&json!({ "ImageTags": { "Primary": "p" } })), Some(("Primary", 0)));
+        assert_eq!(artwork_choice(&json!({ "ImageTags": {} })), None);
+    }
+
+    #[test]
+    fn test_video_items_are_stored_with_a_video_container() {
+        let movie = parse_track(&json!({ "Id": "m", "Name": "Heat", "Type": "Movie", "Container": "mkv", "ProductionYear": 1995 })).unwrap();
+        assert!(movie.is_video);
+        assert_eq!(movie.container.as_deref(), Some("mkv"));
+        assert!(movie.artists.is_empty());
+        let mv = parse_track(&json!({ "Id": "v", "Type": "MusicVideo", "Container": "mov,mp4,m4a,3gp,3g2,mj2" })).unwrap();
+        assert_eq!(mv.container.as_deref(), Some("mp4"), "an MP4 video stays video, never m4a");
+        let song = parse_track(&json!({ "Id": "s", "Type": "Audio", "Container": "mov,mp4,m4a" })).unwrap();
+        assert!(!song.is_video);
+        assert_eq!(song.container.as_deref(), Some("m4a"));
+        assert_eq!(video_container(Some("matroska,webm")), "mkv");
+        assert_eq!(video_container(None), "mp4");
+        assert!(is_video_format(Some("MKV")) && !is_video_format(Some("flac")) && !is_video_format(None));
+    }
+
+    #[test]
+    fn test_video_streams_from_the_videos_endpoint() {
+        let c = JellyfinClient::from_stored("http://jf:8096", "tok", "u1");
+        assert_eq!(c.stream_url_for("m1", true), "http://jf:8096/Videos/m1/stream?static=true&ApiKey=tok");
+        assert_eq!(c.stream_url_for("s1", false), "http://jf:8096/Audio/s1/stream?static=true&ApiKey=tok");
     }
 
     #[test]

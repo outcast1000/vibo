@@ -15,7 +15,7 @@ import { isLocalTrack, type PlaylistTrackRow } from "../queueEntry";
 import { isAuto, firstArtist, featuredArtistsFromMetadata, featuredArtistsLabel } from "../utils/autoPlaylist";
 
 import { useAssignRef } from "./useLatestRef";
-import { isLocalVideo } from "./useShelfVideoFrames";
+import { isFramedVideo } from "./useShelfVideoFrames";
 import { coerceSeedCooldown, rememberShownSeeds } from "../utils/radioSeedCooldown";
 const STALE_MS = 24 * 60 * 60 * 1000;
 const PLUGIN_TIMEOUT_MS = 5_000;
@@ -603,7 +603,7 @@ export async function resolveSessionCover(
     const c = await mixtapeCover(s.mixtapePath);
     if (c) return c;
   }
-  if ((s.source === "radio" || s.source === "track") && s.track && isLocalVideo(s.track)) return null;
+  if ((s.source === "radio" || s.source === "track") && s.track && isFramedVideo(s.track)) return null;
   if (s.imagePath) return s.imagePath;
   if (s.source === "album") {
     const c = await resolve(s.name, s.artistName);
@@ -891,7 +891,7 @@ export function useHome(opts: UseHomeOptions) {
       // A local video seed shows its own frame (useShelfVideoFrames) — an
       // album/artist cover here would sit ahead of it in the card's chain.
       const covers = await Promise.all(seeds.map((seed) =>
-        isLocalVideo(seed) ? null : resolveCover(seed.album_title, seed.album_artist_name ?? seed.artist_name)));
+        isFramedVideo(seed) ? null : resolveCover(seed.album_title, seed.album_artist_name ?? seed.artist_name)));
       return seeds.map((seed, i) => ({ seed, coverUrl: covers[i] }));
     } catch (e) {
       console.error("Failed to pick radio stations:", e);

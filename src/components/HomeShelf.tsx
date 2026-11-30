@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import type { ResolvedShelf } from "../hooks/useHome";
 import { shelfDescriptionFor } from "../hooks/useHome";
 import type { HomeShelfItem, PluginTrack } from "../types/plugin";
-import { useShelfVideoFrames, shelfVideoKey, playlistLead, isLocalVideo } from "../hooks/useShelfVideoFrames";
+import { useShelfVideoFrames, shelfVideoKey, playlistLead, isFramedVideo } from "../hooks/useShelfVideoFrames";
 import { resolveShelfPlayAction } from "../utils/homeShelfPlay";
 import { resolveImageSrc, resolveImageUrl } from "../utils/resolveImageUrl";
 import { resolveTrackImage } from "../utils/trackImage";
@@ -48,7 +48,7 @@ export function playlistCardCandidates(
   const leadTracks = lead ? [lead] : undefined;
   return [
     resolveImageUrl(it.coverUrl),
-    lead && isLocalVideo(lead) ? videoFrames[shelfVideoKey(lead.path)] ?? null : null,
+    lead && isFramedVideo(lead) ? videoFrames[shelfVideoKey(lead.path)] ?? null : null,
     () => resolveImageSrc(lead?.image_url),
     () => resolveImageUrl(playlistFallbackImage(leadTracks, albumImageFor, artistImageFor)),
   ];

@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Track, Artist, Album, Tag, ViewMode, SortField, QueueTrack } from "../types";
 import { formatDuration, isVideoTrack } from "../utils";
 import { store } from "../store";
-import { isLocalTrack, isPlayingLibraryRow } from "../queueEntry";
+import { hasVideoArtSource, isPlayingLibraryRow } from "../queueEntry";
 import { resolveImageUrl } from "../utils/resolveImageUrl";
 import type { PlaylistContext } from "../hooks/useQueue";
 import { TrackList, computeSelection } from "./TrackList";
@@ -20,10 +20,11 @@ import { subscribeTrackEvents } from "../trackEvents";
 import { applyLikedCopies } from "../utils/trackLikeStore";
 
 import { useAssignRef } from "../hooks/useLatestRef";
-function isLocalVideo(t: Track): boolean {
+/** A library video the backend can supply a frame for (local, or Jellyfin). */
+function isFramedVideo(t: Track): boolean {
   if (!isVideoTrack(t)) return false;
   if (t.id == null) return false;
-  return isLocalTrack(t);
+  return hasVideoArtSource(t);
 }
 
 interface SearchSettings {
@@ -1061,7 +1062,7 @@ export function SearchView({
                 // Thumbnail priority: local video frame → album image → artist
                 // image → the track's placeholder. No first-letter fallback.
                 let thumb: TrackRowThumb;
-                if (isLocalVideo(t)) {
+                if (isFramedVideo(t)) {
                   thumb = { kind: "video", trackId: t.id!, trackPath: t.path, alt: t.title, artistName: t.artist_name };
                 } else {
                   const img = (t.album_title ? getAlbumImage(t.album_title, t.album_artist_name ?? t.artist_name) : null)
@@ -1122,7 +1123,7 @@ export function SearchView({
             <div className="tiles-scroll">
               <div className="entity-grid">
                 {results.tracks.map((t, i) => {
-                  const art: TrackCardArt = isLocalVideo(t)
+                  const art: TrackCardArt = isFramedVideo(t)
                     ? { kind: "video", trackId: t.id!, trackPath: t.path, alt: t.title, artistName: t.artist_name }
                     : t.album_title
                     ? { kind: "album", album: { id: t.album_id ?? 0, title: t.album_title, artist_name: t.album_artist_name ?? t.artist_name } as Album, imagePath: getAlbumImage(t.album_title, t.album_artist_name ?? t.artist_name) }

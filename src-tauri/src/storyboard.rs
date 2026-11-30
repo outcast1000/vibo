@@ -187,6 +187,64 @@ fn meta_path(app_dir: &Path, k: &str) -> PathBuf {
     dir(app_dir).join(format!("{}.json", k))
 }
 
+/// Cache a storyboard made from frames the **source** already published — a
+/// Jellyfin server's trickplay sheets — instead of a local ffmpeg pass. `tiles[i]`
+/// must depict `tile_time(&geometry(duration), duration, i)`, one per tile of
+/// `geometry(duration)`. Composed into one sheet and stored under the same key,
+/// sheet and descriptor as a local pass's, so the cache read, `gc`, the filmstrip
+/// and the hover bubble all treat it the same. Tiles keep the source's own size
+/// (every tile is resized to the first one's, should a source mix sizes).
+pub fn store_source_tiles(
+    app_dir: &Path,
+    track_path: &str,
+    duration_secs: f64,
+    tiles: &[image::RgbImage],
+) -> Result<Storyboard, String> {
+    let g = geometry(duration_secs);
+    if tiles.len() != g.count {
+        return Err(format!("expected {} storyboard tiles, got {}", g.count, tiles.len()));
+    }
+    let (tile_w, tile_h) = (tiles[0].width(), tiles[0].height());
+    if tile_w == 0 || tile_h == 0 {
+        return Err("storyboard tiles are empty".to_string());
+    }
+    let mut canvas: image::RgbImage =
+        image::ImageBuffer::from_pixel(tile_w * g.cols as u32, tile_h * g.rows as u32, image::Rgb([0, 0, 0]));
+    for (i, tile) in tiles.iter().enumerate() {
+        let resized;
+        let tile = if tile.width() == tile_w && tile.height() == tile_h {
+            tile
+        } else {
+            resized = image::imageops::resize(tile, tile_w, tile_h, image::imageops::FilterType::Triangle);
+            &resized
+        };
+        let x = (i % g.cols) as i64 * tile_w as i64;
+        let y = (i / g.cols) as i64 * tile_h as i64;
+        image::imageops::replace(&mut canvas, tile, x, y);
+    }
+    let d = dir(app_dir);
+    std::fs::create_dir_all(&d).map_err(|e| format!("Failed to create storyboard dir: {}", e))?;
+    let k = key(track_path);
+    let out = sheet_path(app_dir, &k);
+    let file = std::fs::File::create(&out).map_err(|e| format!("Failed to create sheet: {}", e))?;
+    image::codecs::jpeg::JpegEncoder::new_with_quality(std::io::BufWriter::new(file), COMPOSE_QUALITY)
+        .encode_image(&canvas)
+        .map_err(|e| format!("Failed to encode sheet: {}", e))?;
+    let board = Storyboard {
+        sheets: vec![out.to_string_lossy().to_string()],
+        cols: g.cols,
+        rows: g.rows,
+        count: g.count,
+        tile_w,
+        tile_h,
+        start_secs: 0.0,
+        interval_secs: g.interval_secs,
+    };
+    let json = serde_json::to_string(&board).map_err(|e| e.to_string())?;
+    std::fs::write(meta_path(app_dir, &k), json).map_err(|e| format!("Failed to write storyboard meta: {}", e))?;
+    Ok(board)
+}
+
 /// Cache-only read; never generates. Returns None unless both the descriptor and its
 /// sheet are on disk.
 pub fn get_cached(app_dir: &Path, track_path: &str) -> Option<Storyboard> {
@@ -1500,6 +1558,23 @@ pub fn enforce_cap(app_dir: &Path, max_bytes: u64) -> Result<u64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_source_tiles_are_cached_like_a_local_sheet() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = "jellyfin://jf.local/m1";
+        let g = geometry(3600.0);
+        let tiles: Vec<image::RgbImage> =
+            (0..g.count).map(|i| image::ImageBuffer::from_pixel(320, 180, image::Rgb([i as u8, 0, 0]))).collect();
+        let board = store_source_tiles(dir.path(), path, 3600.0, &tiles).unwrap();
+        assert_eq!((board.count, board.cols, board.rows, board.tile_w, board.tile_h), (g.count, g.cols, g.rows, 320, 180));
+        assert_eq!(image::image_dimensions(&board.sheets[0]).unwrap(), (320 * g.cols as u32, 180 * g.rows as u32));
+        // The ordinary cache read finds it, and gc keeps it while the track lives.
+        assert_eq!(get_cached(dir.path(), path).unwrap().count, g.count);
+        assert_eq!(gc(dir.path(), &[path.to_string()]).unwrap(), 0);
+        // The wrong number of tiles is refused rather than mislaid in time.
+        assert!(store_source_tiles(dir.path(), path, 3600.0, &tiles[..3]).is_err());
+    }
 
     #[test]
     fn test_geometry_short_video_hits_min_interval() {

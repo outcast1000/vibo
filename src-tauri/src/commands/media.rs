@@ -892,6 +892,13 @@ pub fn get_video_frames(
     })
 }
 
+/// Width a Jellyfin video's stand-in thumbnail is fetched at — the ~720px
+/// short edge a cut frame gets, for a 16:9 picture.
+const JELLYFIN_ARTWORK_WIDTH: u32 = 1280;
+/// A Jellyfin image fetch's budget: the frame queue is serial, so a dead
+/// server must not hold every thumbnail behind it.
+const JELLYFIN_ART_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
 #[tauri::command]
 pub async fn extract_video_frames(
     state: State<'_, AppState>,
@@ -899,10 +906,6 @@ pub async fn extract_video_frames(
 ) -> Result<VideoFrameResult, String> {
     let app_dir = state.app_dir.clone();
     with_db(&state, move |db| -> Result<_, String> {
-        if !crate::video_frames::is_ffmpeg_available() {
-            return Ok(VideoFrameResult { status: "unavailable".to_string(), paths: None, timestamps: None });
-        }
-
         if let Some(cached) = crate::video_frames::get_cached_frames(&app_dir, track_id) {
             return Ok(VideoFrameResult {
                 status: "ok".to_string(),
@@ -913,6 +916,31 @@ pub async fn extract_video_frames(
 
         let track = db.get_track_by_id(track_id)
             .map_err(|e| format!("DB error: {}", e))?;
+
+        // A Jellyfin video: the server's own artwork stands in for a cut frame —
+        // nothing is decoded, and no ffmpeg is needed.
+        if track.path.starts_with("jellyfin://") {
+            if !crate::jellyfin::is_video_format(track.format.as_deref()) {
+                return Err("Track is not a video".to_string());
+            }
+            let loc = resolve_server_location_parts(db, &track.path)?;
+            let client = jellyfin_client_for(db, loc.collection_id)?;
+            return match client
+                .video_artwork(&loc.remote_id, JELLYFIN_ARTWORK_WIDTH, JELLYFIN_ART_TIMEOUT)
+                .map_err(|e| e.to_string())?
+            {
+                Some(jpeg) => Ok(VideoFrameResult {
+                    status: "ok".to_string(),
+                    paths: Some(vec![crate::video_frames::store_source_frame(&app_dir, track_id, &jpeg)?]),
+                    timestamps: None,
+                }),
+                None => Ok(VideoFrameResult { status: "unsupported".to_string(), paths: None, timestamps: None }),
+            };
+        }
+
+        if !crate::video_frames::is_ffmpeg_available() {
+            return Ok(VideoFrameResult { status: "unavailable".to_string(), paths: None, timestamps: None });
+        }
 
         if track.is_remote() {
             return Err("Cannot extract frames from remote tracks".to_string());
@@ -1303,6 +1331,39 @@ pub fn get_storyboard(
     crate::storyboard::get_cached(&state.app_dir, &path)
 }
 
+/// A Jellyfin video's storyboard from the server's trickplay sheets: the tiles
+/// a local pass would cut (`storyboard::geometry` / `tile_time`), taken from the
+/// thumbnails nearest those moments and cached like a local sheet. `Ok(None)`
+/// when the server made no trickplay set (Jellyfin's "Trickplay" task), the
+/// video is under the storyboard floor, or the row isn't a video.
+fn jellyfin_storyboard(
+    db: &crate::db::Database,
+    app_dir: &std::path::Path,
+    path: &str,
+) -> Result<Option<crate::storyboard::Storyboard>, String> {
+    let loc = resolve_server_location_parts(db, path)?;
+    let Some(track_id) = db.find_track_id_by_path(path).map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
+    let track = db.get_track_by_id(track_id).map_err(|e| e.to_string())?;
+    if !crate::jellyfin::is_video_format(track.format.as_deref()) {
+        return Ok(None);
+    }
+    let Some(duration) = track.duration_secs.filter(|d| crate::storyboard::worth_generating(*d)) else {
+        return Ok(None);
+    };
+    let g = crate::storyboard::geometry(duration);
+    let times: Vec<f64> = (0..g.count).map(|i| crate::storyboard::tile_time(&g, duration, i)).collect();
+    let client = jellyfin_client_for(db, loc.collection_id)?;
+    let Some(tiles) = client
+        .trickplay_tiles(&loc.remote_id, &times, JELLYFIN_ART_TIMEOUT)
+        .map_err(|e| e.to_string())?
+    else {
+        return Ok(None);
+    };
+    crate::storyboard::store_source_tiles(app_dir, path, duration, &tiles).map(Some)
+}
+
 /// Frames extracted so far while a storyboard generates, so the filmstrip can fill
 /// in progressively instead of sitting on placeholders. `path` is the track's
 /// scheme-prefixed path — the same key the requesting frontend holds — and
@@ -1346,6 +1407,7 @@ pub async fn extract_storyboard(
     request_id: String,
 ) -> Result<StoryboardResult, String> {
     let app_dir = state.app_dir.clone();
+    let db = state.db.clone();
 
     run_blocking(move || -> Result<_, String> {
         // False = the cancel raced ahead of this invoke; don't start at all.
@@ -1355,6 +1417,14 @@ pub async fn extract_storyboard(
         let _interest = InterestGuard(path.clone(), request_id.clone());
         if let Some(cached) = crate::storyboard::get_cached(&app_dir, &path) {
             return Ok(StoryboardResult { status: "ok".to_string(), storyboard: Some(cached) });
+        }
+        // A Jellyfin video: the server's own trickplay sheets, when it made them —
+        // the source's published storyboard, so nothing is decoded or re-streamed.
+        if path.starts_with("jellyfin://") {
+            return jellyfin_storyboard(&db, &app_dir, &path).map(|board| match board {
+                Some(board) => StoryboardResult { status: "ok".to_string(), storyboard: Some(board) },
+                None => StoryboardResult { status: "unsupported".to_string(), storyboard: None },
+            });
         }
         // Local files only: ffmpeg needs a real file, and re-streaming a remote source
         // per video would cost bandwidth. Plugin sources supply their own storyboards.

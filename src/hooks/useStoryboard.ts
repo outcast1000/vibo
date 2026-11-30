@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { isVideoTrack } from "../utils";
 import { schemeOf, worthGeneratingStoryboard, type Storyboard } from "../utils/storyboard";
 import { useLatestRef } from "./useLatestRef";
+import { mediaServerOf } from "../queueEntry";
 
 interface StoryboardResult {
   status: string; // "ok" | "unavailable" | "unsupported" | "cancelled"
@@ -125,8 +126,10 @@ export function useStoryboard(
 
     // The one local ffmpeg pass: cache-read first, then generate on a miss.
     // `target` is a file:// URI — the track's own path, or (for a plugin scheme
-    // whose file is on this disk) the resolved local path.
-    const runLocal = async (target: string) => {
+    // whose file is on this disk) the resolved local path. `sourcePublished`: the
+    // backend builds it from sheets the source already made (a Jellyfin server's
+    // trickplay), which decodes nothing — so the Settings switch doesn't apply.
+    const runLocal = async (target: string, sourcePublished = false) => {
       try {
         const cached = await invoke<Storyboard | null>("get_storyboard", { path: target });
         if (cancelled) return;
@@ -141,7 +144,7 @@ export function useStoryboard(
 
       if (cancelled) return;
       // Nothing cached and generation is switched off: report it and decode nothing.
-      if (!enabled) {
+      if (!enabled && !sourcePublished) {
         setState({ board: null, status: "off", partial: null });
         return;
       }
@@ -206,6 +209,11 @@ export function useStoryboard(
     };
 
     (async () => {
+      // A Jellyfin video: the backend answers from the server's trickplay sheets.
+      if (mediaServerOf(path) === "jellyfin") {
+        await runLocal(path, true);
+        return;
+      }
       const parsed = schemeOf(path);
 
       // Plugin-owned scheme: the plugin answers first — a source's own published

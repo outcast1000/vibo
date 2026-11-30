@@ -751,7 +751,13 @@ pub(crate) fn server_stream_url(db: &Database, location: &str) -> Result<String,
     let loc = resolve_server_location_parts(db, location)?;
     match loc.kind {
         ServerKind::Subsonic => Ok(subsonic_client_for(db, loc.collection_id)?.stream_url(&loc.remote_id)),
-        ServerKind::Jellyfin => Ok(jellyfin_client_for(db, loc.collection_id)?.stream_url(&loc.remote_id)),
+        ServerKind::Jellyfin => {
+            // Jellyfin serves a video only from `/Videos/`; the row's stored
+            // container says which it is (`jellyfin::video_container`).
+            let format = db.get_track_format_by_remote(loc.collection_id, &loc.remote_id).unwrap_or(None);
+            let video = crate::jellyfin::is_video_format(format.as_deref());
+            Ok(jellyfin_client_for(db, loc.collection_id)?.stream_url_for(&loc.remote_id, video))
+        }
     }
 }
 
@@ -1443,6 +1449,13 @@ mod tests").next().unwrap();
         assert_eq!(
             server_stream_url(&db, "jellyfin://music.example.com/0f3a9b").unwrap(),
             "http://music.example.com/Audio/0f3a9b/stream?static=true&ApiKey=tok"
+        );
+        // A synced movie (stored with a video container) streams from /Videos/.
+        db.upsert_track("m1", "Heat", None, None, None, Some(6000.0), Some("mkv"), None, None, Some(jf.id), Some(1995))
+            .unwrap();
+        assert_eq!(
+            server_stream_url(&db, "jellyfin://music.example.com/m1").unwrap(),
+            "http://music.example.com/Videos/m1/stream?static=true&ApiKey=tok"
         );
     }
 

@@ -423,6 +423,14 @@ export const MEDIA_SERVER_LABELS: Record<MediaServerKind, string> = {
   jellyfin: "Jellyfin",
 };
 
+/** Whether the backend can supply a video's thumbnail and storyboard for this
+ *  location: a local file (cut with ffmpeg) or a Jellyfin item (the server's
+ *  own artwork and trickplay sheets). The one gate for every frame surface —
+ *  ask it rather than `isLocalTrack` when deciding to request frames. */
+export function hasVideoArtSource(t: { path?: string | null }): boolean {
+  return isLocalTrack(t) || mediaServerOf(t.path) === "jellyfin";
+}
+
 /** Whether a collection `kind` is a media server (connection, check, edit). */
 export function isMediaServerKind(kind: string): kind is MediaServerKind {
   return kind === "subsonic" || kind === "jellyfin";

@@ -130,6 +130,22 @@ fn recipe_matches(dir: &Path) -> bool {
         == Some(FRAME_RECIPE)
 }
 
+/// Cache an image the **source** supplied as the video's thumbnail (a Jellyfin
+/// backdrop) in place of an extracted frame — same file name and recipe stamp, so
+/// `get_cached_frames` and every surface reading it treat it like a cut frame.
+/// No timestamps: it isn't a moment of the video.
+pub fn store_source_frame(app_dir: &Path, track_id: i64, jpeg: &[u8]) -> Result<String, String> {
+    let dir = frames_dir(app_dir, track_id);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to create frames dir: {}", e))?;
+    // A stale frame in the other format would be found first by `frame_file`.
+    let _ = std::fs::remove_file(dir.join("frame_0.webp"));
+    let path = dir.join("frame_0.jpg");
+    std::fs::write(&path, jpeg).map_err(|e| format!("Failed to write frame: {}", e))?;
+    let _ = std::fs::remove_file(dir.join("meta.json"));
+    std::fs::write(recipe_path(&dir), FRAME_RECIPE.to_string()).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().to_string())
+}
+
 pub fn get_cached_frames(app_dir: &Path, track_id: i64) -> Option<CachedFrames> {
     let dir = frames_dir(app_dir, track_id);
     if !recipe_matches(&dir) {

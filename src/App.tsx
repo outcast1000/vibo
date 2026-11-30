@@ -22,7 +22,7 @@ import { saveSongLyrics } from "./utils/localLyrics";
 import type { InfoEntity } from "./types/informationTypes";
 
 import { store } from "./store";
-import { parseUrlScheme, mediaServerOf, MEDIA_SERVER_LABELS, type MediaServerKind, localTrackSource, trackToQueueTrack, nextQueueKey, isLocalTrack, effectiveLocalPath, pluginTrackToQueueTrack, trackRowToQueueTrack, trackSelection, queueTrackSelection, isPlayingSelection, isPlayingLibraryRow, withLibraryNames, indicesOfKeys } from "./queueEntry";
+import { parseUrlScheme, mediaServerOf, hasVideoArtSource, MEDIA_SERVER_LABELS, type MediaServerKind, localTrackSource, trackToQueueTrack, nextQueueKey, isLocalTrack, effectiveLocalPath, pluginTrackToQueueTrack, trackRowToQueueTrack, trackSelection, queueTrackSelection, isPlayingSelection, isPlayingLibraryRow, withLibraryNames, indicesOfKeys } from "./queueEntry";
 import { partitionTrackIds, buildDeleteConfirmPayload } from "./utils/deleteTracks";
 import { resolveLibraryIds } from "./utils/resolveLibraryIds";
 import { subscribeTrackEvents } from "./trackEvents";
@@ -760,7 +760,7 @@ function App() {
   // re-convert it.
   const [currentVideoFrame, setCurrentVideoFrame] = useState<{ path: string; src: string | null } | null>(null);
   const playingTrack = playback.currentTrack;
-  const videoFramePath = playingTrack && !playingTrack.image_url && isVideoTrack(playingTrack) && isLocalTrack(playingTrack)
+  const videoFramePath = playingTrack && !playingTrack.image_url && isVideoTrack(playingTrack) && hasVideoArtSource(playingTrack)
     ? playingTrack.path
     : null;
   const videoFrameSettled = videoFramePath !== null && currentVideoFrame?.path === videoFramePath;
@@ -4150,8 +4150,8 @@ function App() {
   // shared VideoFrameQueue — extracted on demand, with no backend event when one
   // lands, so this subscribes until the entry settles. Every way of not getting
   // a frame settles as `src: null`, so the art falls back to album → artist
-  // instead of staying blank. Frame extraction needs a local file (the backend
-  // rejects remote tracks), mirroring useVideoFrames / useQueueVideoFrames.
+  // instead of staying blank. Only a local file or a Jellyfin video has a frame
+  // source (`hasVideoArtSource`), mirroring useVideoFrames / useQueueVideoFrames.
   useEffect(() => {
     if (!videoFramePath) return;
     let cancelled = false;
