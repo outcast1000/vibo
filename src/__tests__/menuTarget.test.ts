@@ -1,5 +1,23 @@
 import { describe, it, expect } from "vitest";
-import { armMenuTarget, claimMenuTarget, releaseMenuTarget, getActiveMenuTarget, menuTargetClass } from "../utils/menuTarget";
+import { renderHook, act } from "@testing-library/react";
+import { armMenuTarget, claimMenuTarget, releaseMenuTarget, getActiveMenuTarget, menuTargetClass, useMenuTarget } from "../utils/menuTarget";
+
+describe("useMenuTarget", () => {
+  it("outlines the armed rows only while their menu is open", () => {
+    const keys = ["a", "b", "c", "d"];
+    const { result } = renderHook(() => useMenuTarget<string>());
+    act(() => result.current.arm(["b", "c"]));
+    // Armed, but no menu has opened yet.
+    expect(result.current.rowClass(keys, 1)).toBe("");
+    let claim: number | null = null;
+    act(() => { claim = claimMenuTarget(); });
+    expect(result.current.rowClass(keys, 0)).toBe("");
+    expect(result.current.rowClass(keys, 1)).toBe(" menu-target menu-target--join-down");
+    expect(result.current.rowClass(keys, 2)).toBe(" menu-target menu-target--join-up");
+    act(() => releaseMenuTarget(claim));
+    expect(result.current.rowClass(keys, 1)).toBe("");
+  });
+});
 
 describe("menu target", () => {
   it("is active from claim to release for the armed token", () => {

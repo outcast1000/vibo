@@ -1,6 +1,7 @@
 // Per-tab entity result renderers for SearchView (albums/artists/tags).
 import type { Artist, Album, Tag, ViewMode } from "../../types";
 import { computeSelection, nextSelectionAnchor } from "../../utils/rowSelection";
+import { useMenuTarget } from "../../utils/menuTarget";
 import { artistCountLabel } from "../../utils/artistCount";
 import { ArtistCardArt } from "../ArtistCardArt";
 import { AlbumCardArt } from "../AlbumCardArt";
@@ -58,6 +59,8 @@ export function SearchTagResults({
   onDragStart: (ids: number[]) => void;
 }) {
   const ids = tags.map(t => t.id);
+  // Rows an open right-click menu acts on, outlined (utils/menuTarget.ts).
+  const menuTarget = useMenuTarget<number>();
   function handleClick(e: React.MouseEvent, index: number) {
     if ((e.target as HTMLElement).closest('.col-like, .album-card-menu-btn, .ds-card-play, .entity-list-play, .entity-list-enqueue, .entity-table-action, .row-hover-action')) return;
     const sel = computeSelection(selectedIds, index, ids, lastClickedRef.current, e.metaKey || e.ctrlKey, e.shiftKey);
@@ -76,7 +79,9 @@ export function SearchTagResults({
   }
   function handleCtxMenu(e: React.MouseEvent, tag: Tag) {
     e.preventDefault();
-    if (selectedIds.size > 1 && selectedIds.has(tag.id)) {
+    const multi = selectedIds.size > 1 && selectedIds.has(tag.id);
+    menuTarget.arm(multi ? selectedIds : [tag.id]);
+    if (multi) {
       onMultiContextMenu(e, [...selectedIds]);
     } else {
       onContextMenu(e, tag);
@@ -92,7 +97,7 @@ export function SearchTagResults({
             <span className={`entity-table-count sortable${sortField === "tracks" ? " sorted" : ""}`} onClick={() => onSort("tracks")}>Tracks{sortIndicator("tracks")}</span>
           </div>
           {tags.map((t, i) => (
-            <div key={t.id} className={`entity-table-row${selectedIds.has(t.id) ? " selected" : ""}`} onClick={e => handleClick(e, i)} onMouseDown={e => handleMouseDown(e, t.id)} onContextMenu={e => handleCtxMenu(e, t)}>
+            <div key={t.id} className={`entity-table-row${selectedIds.has(t.id) ? " selected" : ""}${menuTarget.rowClass(ids, i)}`} onClick={e => handleClick(e, i)} onMouseDown={e => handleMouseDown(e, t.id)} onContextMenu={e => handleCtxMenu(e, t)}>
               <LikeDislikeButtons liked={t.liked} onToggleLike={() => onToggleLike(t.id)} onToggleDislike={() => onToggleDislike(t.id)} variant="inline" size={12} />
               <span className="entity-table-name">
                 <span className="entity-table-name-main">{t.name}</span>
@@ -108,7 +113,7 @@ export function SearchTagResults({
       {viewMode === "list" && (
         <div className="entity-list">
           {tags.map((t, i) => (
-            <div key={t.id} className={`entity-list-item${selectedIds.has(t.id) ? " selected" : ""}`} onClick={e => handleClick(e, i)} onMouseDown={e => handleMouseDown(e, t.id)} onContextMenu={e => handleCtxMenu(e, t)}>
+            <div key={t.id} className={`entity-list-item${selectedIds.has(t.id) ? " selected" : ""}${menuTarget.rowClass(ids, i)}`} onClick={e => handleClick(e, i)} onMouseDown={e => handleMouseDown(e, t.id)} onContextMenu={e => handleCtxMenu(e, t)}>
               <div className="entity-list-content">
                 <LikeDislikeButtons liked={t.liked} onToggleLike={() => onToggleLike(t.id)} onToggleDislike={() => onToggleDislike(t.id)} variant="inline" size={12} />
                 <TagCardArt tag={t} imagePath={getTagImage(t.name)} className="entity-list-img" />
@@ -181,6 +186,8 @@ export function SearchAlbumResults({
   onDragStart: (ids: number[]) => void;
 }) {
   const ids = albums.map(a => a.id);
+  // Rows an open right-click menu acts on, outlined (utils/menuTarget.ts).
+  const menuTarget = useMenuTarget<number>();
   function handleClick(e: React.MouseEvent, index: number) {
     if ((e.target as HTMLElement).closest('.track-link, .col-like, .album-card-menu-btn, .ds-card-play, .entity-list-play, .entity-list-enqueue, .entity-table-action, .row-hover-action')) return;
     const sel = computeSelection(selectedIds, index, ids, lastClickedRef.current, e.metaKey || e.ctrlKey, e.shiftKey);
@@ -199,7 +206,9 @@ export function SearchAlbumResults({
   }
   function handleCtxMenu(e: React.MouseEvent, album: Album) {
     e.preventDefault();
-    if (selectedIds.size > 1 && selectedIds.has(album.id)) {
+    const multi = selectedIds.size > 1 && selectedIds.has(album.id);
+    menuTarget.arm(multi ? selectedIds : [album.id]);
+    if (multi) {
       onMultiContextMenu(e, [...selectedIds]);
     } else {
       onContextMenu(e, album.id);
@@ -217,7 +226,7 @@ export function SearchAlbumResults({
             <span className={`entity-table-count sortable${sortField === "tracks" ? " sorted" : ""}`} onClick={() => onSort("tracks")}>Tracks{sortIndicator("tracks")}</span>
           </div>
           {albums.map((a, i) => (
-            <div key={a.id} className={`entity-table-row${selectedIds.has(a.id) ? " selected" : ""}`} onClick={e => handleClick(e, i)} onMouseDown={e => handleMouseDown(e, a.id)} onContextMenu={e => handleCtxMenu(e, a)}>
+            <div key={a.id} className={`entity-table-row${selectedIds.has(a.id) ? " selected" : ""}${menuTarget.rowClass(ids, i)}`} onClick={e => handleClick(e, i)} onMouseDown={e => handleMouseDown(e, a.id)} onContextMenu={e => handleCtxMenu(e, a)}>
               <LikeDislikeButtons liked={a.liked} onToggleLike={() => onToggleLike(a.id)} onToggleDislike={() => onToggleDislike(a.id)} variant="inline" size={12} />
               <span className="entity-table-name">
                 <span className="entity-table-name-main">{a.title}</span>
@@ -239,7 +248,7 @@ export function SearchAlbumResults({
       {viewMode === "list" && (
         <div className="entity-list">
           {albums.map((a, i) => (
-            <div key={a.id} className={`entity-list-item${selectedIds.has(a.id) ? " selected" : ""}`} onClick={e => handleClick(e, i)} onMouseDown={e => handleMouseDown(e, a.id)} onContextMenu={e => handleCtxMenu(e, a)}>
+            <div key={a.id} className={`entity-list-item${selectedIds.has(a.id) ? " selected" : ""}${menuTarget.rowClass(ids, i)}`} onClick={e => handleClick(e, i)} onMouseDown={e => handleMouseDown(e, a.id)} onContextMenu={e => handleCtxMenu(e, a)}>
               <div className="entity-list-content">
                 <LikeDislikeButtons liked={a.liked} onToggleLike={() => onToggleLike(a.id)} onToggleDislike={() => onToggleDislike(a.id)} variant="inline" size={12} />
                 <AlbumCardArt album={a} imagePath={getAlbumImage(a.title, a.artist_name)} />
@@ -316,6 +325,8 @@ export function SearchArtistResults({
   onDragStart: (ids: number[]) => void;
 }) {
   const ids = artists.map(a => a.id);
+  // Rows an open right-click menu acts on, outlined (utils/menuTarget.ts).
+  const menuTarget = useMenuTarget<number>();
   function handleClick(e: React.MouseEvent, index: number) {
     if ((e.target as HTMLElement).closest('.col-like, .album-card-menu-btn, .ds-card-play, .entity-list-play, .entity-list-enqueue, .entity-table-action, .row-hover-action')) return;
     const sel = computeSelection(selectedIds, index, ids, lastClickedRef.current, e.metaKey || e.ctrlKey, e.shiftKey);
@@ -334,7 +345,9 @@ export function SearchArtistResults({
   }
   function handleCtxMenu(e: React.MouseEvent, artistId: number) {
     e.preventDefault();
-    if (selectedIds.size > 1 && selectedIds.has(artistId)) {
+    const multi = selectedIds.size > 1 && selectedIds.has(artistId);
+    menuTarget.arm(multi ? selectedIds : [artistId]);
+    if (multi) {
       onMultiContextMenu(e, [...selectedIds]);
     } else {
       onContextMenu(e, artistId);
@@ -350,7 +363,7 @@ export function SearchArtistResults({
             <span className={`entity-table-count sortable${sortField === "tracks" ? " sorted" : ""}`} onClick={() => onSort("tracks")}>Tracks{sortIndicator("tracks")}</span>
           </div>
           {artists.map((a, i) => (
-            <div key={a.id} className={`entity-table-row${selectedIds.has(a.id) ? " selected" : ""}`} onClick={e => handleClick(e, i)} onMouseDown={e => handleMouseDown(e, a.id)} onContextMenu={e => handleCtxMenu(e, a.id)}>
+            <div key={a.id} className={`entity-table-row${selectedIds.has(a.id) ? " selected" : ""}${menuTarget.rowClass(ids, i)}`} onClick={e => handleClick(e, i)} onMouseDown={e => handleMouseDown(e, a.id)} onContextMenu={e => handleCtxMenu(e, a.id)}>
               <LikeDislikeButtons liked={a.liked} onToggleLike={() => onToggleLike(a.id)} onToggleDislike={() => onToggleDislike(a.id)} variant="inline" size={12} />
               <span className="entity-table-name">
                 <span className="entity-table-name-main">{a.name}</span>
@@ -366,7 +379,7 @@ export function SearchArtistResults({
       {viewMode === "list" && (
         <div className="entity-list">
           {artists.map((a, i) => (
-            <div key={a.id} className={`entity-list-item${selectedIds.has(a.id) ? " selected" : ""}`} onClick={e => handleClick(e, i)} onMouseDown={e => handleMouseDown(e, a.id)} onContextMenu={e => handleCtxMenu(e, a.id)}>
+            <div key={a.id} className={`entity-list-item${selectedIds.has(a.id) ? " selected" : ""}${menuTarget.rowClass(ids, i)}`} onClick={e => handleClick(e, i)} onMouseDown={e => handleMouseDown(e, a.id)} onContextMenu={e => handleCtxMenu(e, a.id)}>
               <div className="entity-list-content">
                 <LikeDislikeButtons liked={a.liked} onToggleLike={() => onToggleLike(a.id)} onToggleDislike={() => onToggleDislike(a.id)} variant="inline" size={12} />
                 <ArtistCardArt artist={a} imagePath={getArtistImage(a.name)} className="entity-list-img circular" />

@@ -43,6 +43,7 @@ import { ViewModeToggle } from "./ViewModeToggle";
 import { SortButton, LoadMoreSentinel, PlayAllButton } from "./search/searchShared";
 import "./TrackList.css";
 import { NowPlayingBadge } from "./NowPlayingBadge";
+import { useMenuTarget } from "../utils/menuTarget";
 import "./HistoryView.css";
 
 interface HistoryViewProps {
@@ -446,6 +447,7 @@ export function HistoryView({
       setSelected(sel);
       lastClickRef.current = index;
     }
+    menuTarget.arm(sel);
     const x = e.clientX, y = e.clientY;
     if (activeTab === "artists") {
       const rows = (current.rows as HistoryArtistStats[]).filter(r => sel.has(rowKey("artists", r)));
@@ -573,6 +575,10 @@ export function HistoryView({
     ? <span className="track-link" onClick={(e) => { e.stopPropagation(); openAlbum(t); }}>{t.display_album}</span>
     : null;
 
+  // Rows an open right-click menu acts on, outlined (utils/menuTarget.ts).
+  const menuTarget = useMenuTarget<string>();
+  const menuClass = (index: number) => menuTarget.rowClass(orderedKeys, index);
+
   const rowState = (index: number, key: string) => ({
     selected: selected.has(key),
     active: index === cursor,
@@ -605,7 +611,7 @@ export function HistoryView({
               role="option"
               aria-selected={st.selected}
               data-history-index={i}
-              className={`track-row${isPlayingRow(t) ? " playing" : ""}${st.active ? " highlighted" : ""}${st.selected ? " selected" : ""}${ghost ? " history-row--ghost" : ""}`}
+              className={`track-row${isPlayingRow(t) ? " playing" : ""}${st.active ? " highlighted" : ""}${st.selected ? " selected" : ""}${ghost ? " history-row--ghost" : ""}${menuClass(i)}`}
               onMouseDown={(e) => handleMouseDown(e, i)}
               onClick={(e) => handleRowClick(e, i)}
               onDoubleClick={() => playRows(rows, i)}
@@ -652,7 +658,7 @@ export function HistoryView({
               role="option"
               aria-selected={st.selected}
               data-history-index={i}
-              className={`track-row${st.active ? " highlighted" : ""}${st.selected ? " selected" : ""}`}
+              className={`track-row${st.active ? " highlighted" : ""}${st.selected ? " selected" : ""}${menuClass(i)}`}
               onClick={(e) => handleRowClick(e, i)}
               onDoubleClick={() => openArtist(a)}
               onContextMenu={(e) => handleContextMenu(e, i)}
@@ -687,6 +693,7 @@ export function HistoryView({
             <TrackRow
               key={key}
               {...rowState(i, key)}
+              className={menuClass(i).trim() || undefined}
               playing={isPlayingRow(t)}
               paused={!playing}
               dataAttrs={{ "data-history-index": i }}
@@ -720,6 +727,7 @@ export function HistoryView({
             <TrackRow
               key={key}
               {...rowState(i, key)}
+              className={menuClass(i).trim() || undefined}
               dataAttrs={{ "data-history-index": i }}
               thumb={img ? { kind: "image", url: img, fallback: { kind: "artist" } } : { kind: "artist" }}
               thumbClassName="entity-list-img circular"

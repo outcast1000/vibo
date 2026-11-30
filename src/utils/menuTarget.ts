@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 
 /**
  * Which rows a native context menu is acting on, for as long as it is open.
@@ -65,6 +65,24 @@ function subscribe(listener: () => void): () => void {
 /** The token of the rows an open native menu acts on, or null. */
 export function useActiveMenuTarget(): number | null {
   return useSyncExternalStore(subscribe, getActiveMenuTarget, getActiveMenuTarget);
+}
+
+/**
+ * A list's side of the menu target, for lists keyed by a row key `K`: `arm`
+ * on right-click with the keys the menu will act on, then `rowClass(keys, i)`
+ * gives row i its outline classes while that menu is open.
+ */
+export function useMenuTarget<K>() {
+  const [target, setTarget] = useState<{ token: number; keys: Set<K> } | null>(null);
+  const active = useActiveMenuTarget();
+  const open = target !== null && active === target.token;
+  const arm = useCallback((keys: Iterable<K>) => {
+    setTarget({ token: armMenuTarget(), keys: new Set(keys) });
+  }, []);
+  const isTarget = (k: K | undefined) => open && k !== undefined && target!.keys.has(k);
+  const rowClass = (keys: readonly K[], i: number) =>
+    menuTargetClass(isTarget(keys[i]), i > 0 && isTarget(keys[i - 1]), isTarget(keys[i + 1]));
+  return { arm, rowClass, open };
 }
 
 /** For a run of rows where `isTarget(i)` marks the menu's rows: the classes

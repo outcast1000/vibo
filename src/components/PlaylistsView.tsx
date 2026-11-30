@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { computeSelection, nextSelectionAnchor } from "../utils/rowSelection";
+import { useMenuTarget } from "../utils/menuTarget";
 import { fetchLikeStates, applyLikeState } from "../utils/likeReconcile";
 import { invoke } from "@tauri-apps/api/core";
 import { subscribe, combineUnlisten } from "../utils/tauriEvents";
@@ -629,9 +630,14 @@ export function PlaylistsView({ searchQuery, onSearchChange, onPlayTracks, onEnq
 
   // Native context menu for one detail-view track — shared by the list, table
   // and tile modes so the three surfaces can't drift.
+  // Rows an open right-click menu acts on, outlined (utils/menuTarget.ts).
+  const { arm: armMenuRows, rowClass: menuRowClass } = useMenuTarget<number>();
+  const displayTrackIds = useMemo(() => displayTracks.map(t => t.id), [displayTracks]);
+
   const showTrackMenu = useCallback((e: React.MouseEvent, t: PlaylistTrack) => {
     e.preventDefault();
     const sel = effectiveSelection(t);
+    armMenuRows(sel.map(x => x.id));
     const selTracks = sel.map(playlistTrackToMinimalTrack);
     const specs: MenuItemSpec[] = sel.length > 1 ? [
       { kind: "item", text: `Play ${sel.length} tracks`, action: () => onPlayTracks(selTracks, 0, selectedPlaylist ? playlistContext(selectedPlaylist) : null) },
@@ -689,7 +695,7 @@ export function PlaylistsView({ searchQuery, onSearchChange, onPlayTracks, onEnq
       }
     }
     showNativeMenu(e.clientX, e.clientY, specs);
-  }, [selectedPlaylist, playlistContext, onPlayTracks, onEnqueueTracks, pluginMenuItems, onPluginAction, effectiveSelection, userPlaylists, onAddTracksToPlaylist, onCreatePlaylistFromTracks, onBrowsePlaylists, handleRemoveTracks, onShowTrackMenu]);
+  }, [selectedPlaylist, playlistContext, onPlayTracks, onEnqueueTracks, pluginMenuItems, onPluginAction, effectiveSelection, userPlaylists, onAddTracksToPlaylist, onCreatePlaylistFromTracks, onBrowsePlaylists, handleRemoveTracks, onShowTrackMenu, armMenuRows]);
 
   // Override a playlist entry's display metadata (title/artist/album). Persists
   // to the playlist_tracks row only — never rewrites the underlying source or
@@ -1107,7 +1113,7 @@ export function PlaylistsView({ searchQuery, onSearchChange, onPlayTracks, onEnq
               <div
                 key={t.id}
                 data-pl-index={index}
-                className={`entity-table-row${selectedTrackIds.has(t.id) ? " selected" : ""}${reorderInsertIndex === index ? " pl-reorder-before" : ""}${reorderInsertIndex === index + 1 && index === displayTracks.length - 1 ? " pl-reorder-after" : ""}`}
+                className={`entity-table-row${selectedTrackIds.has(t.id) ? " selected" : ""}${reorderInsertIndex === index ? " pl-reorder-before" : ""}${reorderInsertIndex === index + 1 && index === displayTracks.length - 1 ? " pl-reorder-after" : ""}${menuRowClass(displayTrackIds, index)}`}
                 onClick={(e) => handleRowClick(e, index)}
                 onMouseDown={(e) => handleRowMouseDown(e, index)}
                 onDoubleClick={() => { setSelectedTrackIds(new Set()); playOne(t); }}
@@ -1170,7 +1176,7 @@ export function PlaylistsView({ searchQuery, onSearchChange, onPlayTracks, onEnq
               <TrackRow
                 key={t.id}
                 dataAttrs={{ "data-pl-index": index }}
-                className={`${reorderInsertIndex === index ? "pl-reorder-before" : ""}${reorderInsertIndex === index + 1 && index === displayTracks.length - 1 ? " pl-reorder-after" : ""}`}
+                className={`${reorderInsertIndex === index ? "pl-reorder-before" : ""}${reorderInsertIndex === index + 1 && index === displayTracks.length - 1 ? " pl-reorder-after" : ""}${menuRowClass(displayTrackIds, index)}`}
                 thumb={trackThumb(t)}
                 leading={
                   <>

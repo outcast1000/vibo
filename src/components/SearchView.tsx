@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Track, Artist, Album, Tag, ViewMode, SortField, QueueTrack } from "../types";
 import { formatDuration, isVideoTrack } from "../utils";
@@ -8,6 +8,7 @@ import { resolveImageUrl } from "../utils/resolveImageUrl";
 import type { PlaylistContext } from "../hooks/useQueue";
 import { TrackList, computeSelection } from "./TrackList";
 import { listOnlyGrew, nextSelectionAnchor } from "../utils/rowSelection";
+import { useMenuTarget } from "../utils/menuTarget";
 import { TrackRow, type TrackRowThumb } from "./TrackRow";
 import { TrackCard, type TrackCardArt } from "./TrackCard";
 import { ViewModeToggle } from "./ViewModeToggle";
@@ -669,12 +670,18 @@ export function SearchView({
     return results.tracks.filter(t => selectedTrackIds.has(t.id));
   }
 
+  // The rows an open right-click menu acts on, outlined (utils/menuTarget.ts).
+  const trackMenuTarget = useMenuTarget<number | null>();
+  const trackIdList = useMemo(() => results.tracks.map(t => t.id), [results.tracks]);
+
   function handleTrackItemContextMenu(e: React.MouseEvent, track: Track, index: number) {
     if (!selectedTrackIds.has(track.id)) {
       setSelectedTrackIds(new Set([track.id]));
       lastClickedTrackRef.current = index;
+      trackMenuTarget.arm([track.id]);
       onTrackContextMenu(e, track, [track]);
     } else {
+      trackMenuTarget.arm(selectedTrackIds.size > 1 ? selectedTrackIds : [track.id]);
       onTrackContextMenu(e, track, selectedTrackIds.size > 1 ? selectedTracks() : [track]);
     }
   }
@@ -1069,6 +1076,7 @@ export function SearchView({
                     playing={isPlayingLibraryRow(t, currentTrack)}
                     paused={!playing}
                     selected={selectedTrackIds.has(t.id)}
+                    className={trackMenuTarget.rowClass(trackIdList, i).trim() || undefined}
                     onClick={(e) => handleTrackItemClick(e, i)}
                     onDoubleClick={() => { setSelectedTrackIds(new Set()); onPlayTracks([t], 0); }}
                     onMouseDown={(e) => handleTrackItemMouseDown(e, i)}

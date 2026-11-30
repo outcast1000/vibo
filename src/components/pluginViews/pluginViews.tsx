@@ -10,6 +10,7 @@ export type { RowMenuAction };
 import { showNativeMenu, type MenuItemSpec } from "../../nativeMenu";
 import { formatDuration } from "../../utils";
 import { computeSelection as computeSelectionGeneric, listOnlyGrew, nextSelectionAnchor } from "../../utils/rowSelection";
+import { useMenuTarget } from "../../utils/menuTarget";
 import { ViewSearchBar } from "../ViewSearchBar";
 import { TrackRow } from "../TrackRow";
 import { resolveImageUrl } from "../../utils/resolveImageUrl";
@@ -949,6 +950,10 @@ function PluginTrackRowsSelectable({
     window.addEventListener("mouseup", onUp);
   }
 
+  // Rows an open right-click menu acts on, outlined (utils/menuTarget.ts).
+  const menuTarget = useMenuTarget<string>();
+  const itemIds = items.map(it => it.id);
+
   function handleRowContextMenu(e: React.MouseEvent, index: number, item: TrackRowItem) {
     e.preventDefault();
     // Right-clicking inside a multi-selection targets the whole selection;
@@ -963,6 +968,7 @@ function PluginTrackRowsSelectable({
       setActiveIndex(index);
     }
     const targets = items.filter(it => targetIds.has(it.id));
+    menuTarget.arm(targetIds);
     onContextMenu?.(e, targets, rowMenuActions(actions, targets, onAction));
   }
 
@@ -1101,7 +1107,7 @@ function PluginTrackRowsSelectable({
               // keyboard accent-ring) while TrackRow supplies the .entity-list-*
               // internal structure. Selection/active state is carried by the
               // ptr-* classes here (not TrackRow's selected/active props).
-              className={`ptr-row${selected.has(item.id) ? " ptr-row-selected" : ""}${activeIndex === i ? " ptr-row-active" : ""}`}
+              className={`ptr-row${selected.has(item.id) ? " ptr-row-selected" : ""}${activeIndex === i ? " ptr-row-active" : ""}${menuTarget.rowClass(itemIds, i)}`}
               role="option"
               id={optionId(i)}
               ariaSelected={selected.has(item.id)}
@@ -1323,14 +1329,17 @@ export function PluginTrackRowsBody({
   // The browser skips layout/paint for off-screen rows — same end result as
   // hand-rolled virtualization, no nested scroll containers, no flicker.
   const useCv = items.length > 100;
+  // The row an open right-click menu acts on, outlined (utils/menuTarget.ts).
+  const menuTarget = useMenuTarget<string>();
+  const itemIds = items.map(it => it.id);
   return (
     <div className={`ptr-rows${useCv ? " ptr-rows-cv" : ""}`}>
       {items.map((item, i) => (
         <div
           key={item.id}
-          className={`ptr-row${selected.has(item.id) ? " ptr-row-selected" : ""}`}
+          className={`ptr-row${selected.has(item.id) ? " ptr-row-selected" : ""}${menuTarget.rowClass(itemIds, i)}`}
           onClick={() => item.action && onAction?.(item.action, { itemId: item.id })}
-          onContextMenu={onContextMenu ? (e) => { e.preventDefault(); onContextMenu(e, item); } : undefined}
+          onContextMenu={onContextMenu ? (e) => { e.preventDefault(); menuTarget.arm([item.id]); onContextMenu(e, item); } : undefined}
         >
           {numbered && <span className="ptr-num">{i + 1}</span>}
           {categories && (
