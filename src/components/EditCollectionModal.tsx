@@ -4,6 +4,7 @@ import type { Collection } from "../types";
 import { collectionKindLabel, formatDurationCoarse } from "../utils";
 import type { ServerConnectionEdit } from "../hooks/useCollectionActions";
 import { isMediaServerKind } from "../queueEntry";
+import { SERVER_URL_HINT } from "./AddServerModal";
 
 interface EditCollectionModalProps {
   collection: Collection;
@@ -58,9 +59,11 @@ export function EditCollectionModal({ collection, onSave, onClose }: EditCollect
     setTesting(true);
     setTestStatus(null);
     try {
-      const result = await invoke<string>("test_collection_connection", {
-        collectionId: collection.id,
-      });
+      // Edited settings are tested as typed (nothing is saved); otherwise the
+      // saved ones.
+      const result = await invoke<string>("test_collection_connection", connectionDirty
+        ? { collectionId: collection.id, url: url.trim(), username: username.trim(), password }
+        : { collectionId: collection.id });
       setTestStatus(result);
     } catch (e) {
       console.error("Failed to test collection connection:", e);
@@ -116,9 +119,10 @@ export function EditCollectionModal({ collection, onSave, onClose }: EditCollect
                 className="ds-input"
                 type="url"
                 value={url}
-                placeholder="https://music.example.com"
-                onChange={(e) => setUrl(e.target.value)}
+                placeholder="http://nas:8096"
+                onChange={(e) => { setUrl(e.target.value); setTestStatus(null); }}
               />
+              <div className="modal-field-hint">{SERVER_URL_HINT}</div>
             </div>
             <div className="modal-field">
               <label>Username</label>
@@ -232,13 +236,12 @@ export function EditCollectionModal({ collection, onSave, onClose }: EditCollect
         <div className="ds-modal-actions">
           <button className="ds-btn ds-btn--ghost" onClick={onClose}>Cancel</button>
           {canTest && (
-            // Tests the *saved* settings. With unsaved edits, Save verifies
-            // them itself — testing the old ones would only mislead.
+            // Tests what the fields say now — the edited settings when there
+            // are any, without saving them.
             <button
               className="ds-btn ds-btn--ghost"
               onClick={handleTest}
-              disabled={testing || connectionDirty}
-              title={connectionDirty ? "Save verifies the new connection settings" : undefined}
+              disabled={testing}
             >
               {testing ? "Testing..." : "Test Connection"}
             </button>

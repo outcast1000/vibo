@@ -105,6 +105,52 @@ pub(crate) fn parse_created(value: &Value) -> Option<i64> {
     Some(secs.min(chrono::Utc::now().timestamp()))
 }
 
+const NOT_SUBSONIC_PAGE: &str = "The server answered with a web page, not the Subsonic API — enter just the server's address and port (e.g. http://nas:4533)";
+
+/// The first `max` bytes of `body`, cut on a character boundary.
+fn body_excerpt(body: &str, max: usize) -> &str {
+    let mut end = body.len().min(max);
+    while !body.is_char_boundary(end) {
+        end -= 1;
+    }
+    &body[..end]
+}
+
+/// Whether `body` is an HTML page rather than a Subsonic answer (JSON, or XML
+/// from a server that ignores `f=json` — which keeps its own error).
+fn is_web_page(body: &str) -> bool {
+    let head = body_excerpt(body, 1024).to_ascii_lowercase();
+    (head.contains("<html") || head.contains("<!doctype")) && !head.contains("subsonic-response")
+}
+
+/// "a Jellyfin", "an Emby" or "a Jellyfin or Emby" when `base_url` is one of those servers (their public,
+/// unauthenticated `/System/Info/Public`), else `None`. Asked only after a
+/// Subsonic sign-in failed, to explain the failure.
+fn media_browser_product(base_url: &str) -> Option<&'static str> {
+    let resp = http()
+        .ok()?
+        .get(format!("{}/System/Info/Public", base_url))
+        .timeout(Duration::from_secs(10))
+        .send()
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let json: Value = serde_json::from_str(&resp.text().ok()?).ok()?;
+    json["Id"].as_str()?;
+    let product = json["ProductName"].as_str().unwrap_or_default();
+    // Jellyfin names itself ("Jellyfin Server"); Emby 4.x sends no ProductName,
+    // so anything unnamed gets the neutral wording rather than a guess.
+    let product = product.to_ascii_lowercase();
+    Some(if product.contains("jellyfin") {
+        "a Jellyfin"
+    } else if product.contains("emby") {
+        "an Emby"
+    } else {
+        "a Jellyfin or Emby"
+    })
+}
+
 fn generate_salt() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
     let nanos = SystemTime::now()
@@ -149,7 +195,22 @@ impl SubsonicClient {
                     salt: None,
                     auth_method: "plaintext".to_string(),
                 };
-                client.ping()?;
+                if let Err(e) = client.ping() {
+                    // Both sign-ins failed. A Jellyfin or Emby server answers
+                    // the Subsonic API with its web page; name the right tab
+                    // instead of a parse error. Not when the host couldn't be
+                    // reached at all — another request would only add a wait.
+                    // Nor after a well-formed Subsonic error (a wrong password):
+                    // that reply proves the server is Subsonic.
+                    let reached = !e.0.starts_with("HTTP error:") && !e.0.starts_with("Subsonic error:");
+                    if let Some(product) = reached.then(|| media_browser_product(&client.base_url)).flatten() {
+                        return Err(SubsonicError(format!(
+                            "This is {} server, not a Subsonic one — add it on the Jellyfin / Emby tab",
+                            product
+                        )));
+                    }
+                    return Err(e);
+                }
                 Ok(client)
             }
         }
@@ -223,19 +284,28 @@ impl SubsonicClient {
             .map_err(|e| SubsonicError(format!("Failed to read response body: {}", e.without_url())))?;
 
         if !status_code.is_success() {
+            if is_web_page(&body) {
+                return Err(SubsonicError(format!("HTTP {}: {}", status_code, NOT_SUBSONIC_PAGE)));
+            }
             return Err(SubsonicError(format!(
                 "HTTP {}: {}",
                 status_code,
-                &body[..body.len().min(200)]
+                body_excerpt(&body, 200)
             )));
         }
 
         let json: Value = serde_json::from_str(&body).map_err(|e| {
-            SubsonicError(format!(
-                "JSON parse error: {} — body starts with: {}",
-                e,
-                &body[..body.len().min(200)]
-            ))
+            if is_web_page(&body) {
+                // A web page, not the API: the URL names a site (or a
+                // server's web client), not a Subsonic server.
+                SubsonicError(NOT_SUBSONIC_PAGE.to_string())
+            } else {
+                SubsonicError(format!(
+                    "JSON parse error: {} — body starts with: {}",
+                    e,
+                    body_excerpt(&body, 200)
+                ))
+            }
         })?;
 
         let response = &json["subsonic-response"];

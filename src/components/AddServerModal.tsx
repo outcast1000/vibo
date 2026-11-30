@@ -5,12 +5,17 @@ import { MEDIA_SERVER_LABELS, type MediaServerKind } from "../queueEntry";
 
 const KIND_HINTS: Record<MediaServerKind, string> = {
   subsonic: "Navidrome, Gonic, Airsonic, Ampache or any Subsonic-compatible server.",
-  jellyfin: "Your Jellyfin server's music libraries. Vibo stores a sign-in token, never the password.",
+  jellyfin: "Your Jellyfin or Emby server's music libraries. Vibo stores a sign-in token, never the password.",
 };
+
+/** Under every server URL field: what to type, and what happens without a
+ *  scheme (mirrors Rust's `user_url::normalize_server_url`). */
+export const SERVER_URL_HINT =
+  "Address and port, e.g. nas:8096. Without http:// or https://, a server on your network uses http://, anything else https://.";
 
 const KIND_TAB_LABELS: Record<MediaServerKind, string> = {
   subsonic: "Subsonic / Navidrome",
-  jellyfin: "Jellyfin",
+  jellyfin: "Jellyfin / Emby",
 };
 
 const TEST_COMMANDS: Record<MediaServerKind, string> = {
@@ -133,10 +138,11 @@ export function MediaServerForm({
         <input
           className="ds-input"
           type="text"
-          placeholder={kind === "jellyfin" ? "https://jellyfin.example.com" : "https://music.example.com"}
+          placeholder={kind === "jellyfin" ? "http://nas:8096" : "http://nas:4533"}
           value={url}
           onChange={(e) => { setUrl(e.target.value); clearStatus(); }}
         />
+        <div className="modal-field-hint">{SERVER_URL_HINT}</div>
       </div>
       <div className="modal-field">
         <label>Username</label>

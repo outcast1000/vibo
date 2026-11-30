@@ -126,7 +126,7 @@ pub async fn add_collection(
             Ok(collection)
         }
         "subsonic" => {
-            let server_url = crate::user_url::normalize_user_url(
+            let server_url = crate::user_url::normalize_server_url(
                 url.as_deref().ok_or("URL is required for subsonic collections")?,
             );
             let server_url = server_url.as_str();
@@ -216,7 +216,7 @@ pub async fn add_collection(
             Ok(collection)
         }
         "jellyfin" => {
-            let server_url = crate::user_url::normalize_user_url(
+            let server_url = crate::user_url::normalize_server_url(
                 url.as_deref().ok_or("URL is required for Jellyfin collections")?,
             );
             let user = username.as_deref().map(str::trim).filter(|u| !u.is_empty())
@@ -411,6 +411,98 @@ pub struct ServerConnectionUpdate {
 /// as long as the password is the same; a Jellyfin access token stays valid
 /// under a new URL for the same server, but belongs to one user — changing the
 /// Jellyfin username needs the password.
+/// A server connection that answered: the client to store (or drop).
+enum VerifiedConnection {
+    Subsonic(SubsonicClient),
+    /// `signed_in_again`: the client holds a fresh token from a new sign-in
+    /// (not the stored one), whose session the caller must store or end.
+    Jellyfin { client: crate::jellyfin::JellyfinClient, signed_in_again: bool },
+}
+
+/// Check new connection settings for a server collection without saving them:
+/// the URL normalized, the username required, then a sign-in — with the typed
+/// password, or the stored credential when none was typed. Shared by Save
+/// (`update_server_connection`) and the edit dialog's Test.
+fn verify_server_connection(
+    db: &crate::db::Database,
+    collection: &crate::models::Collection,
+    url: &str,
+    username: &str,
+    password: Option<&str>,
+) -> Result<(super::ServerKind, String, String, VerifiedConnection), String> {
+    let kind = super::ServerKind::of_kind(&collection.kind).ok_or_else(|| {
+        format!("Connection settings are not editable for '{}' collections", collection.kind)
+    })?;
+    let url = crate::user_url::normalize_server_url(url);
+    let username = username.trim().to_string();
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err("Server URL must start with http:// or https://".to_string());
+    }
+    if username.is_empty() {
+        return Err("Username is required".to_string());
+    }
+    let new_password = password.filter(|p| !p.is_empty());
+
+    let verified = match kind {
+        super::ServerKind::Subsonic => {
+            let client = match new_password {
+                Some(pass) => SubsonicClient::new(&url, &username, pass)
+                    .map_err(|e| format!("Failed to connect: {}", e))?,
+                None => {
+                    let creds = db.get_collection_credentials(collection.id).map_err(|e| e.to_string())?;
+                    let client = SubsonicClient::from_stored(
+                        &url,
+                        &username,
+                        &creds.password_token,
+                        creds.salt.as_deref(),
+                        &creds.auth_method,
+                    );
+                    client.ping().map_err(|e| {
+                        format!("Failed to connect with the saved password: {} — enter the password to re-authenticate", e)
+                    })?;
+                    client
+                }
+            };
+            VerifiedConnection::Subsonic(client)
+        }
+        super::ServerKind::Jellyfin => {
+            let same_user = collection.username.as_deref() == Some(username.as_str());
+            let (client, signed_in_again) = match new_password {
+                Some(pass) => (
+                    crate::jellyfin::JellyfinClient::authenticate(&url, &username, pass)
+                        .map_err(|e| format!("Failed to connect: {}", e))?,
+                    true,
+                ),
+                // Another user with no password typed: a Jellyfin account may
+                // have none, so try the empty one before asking for it.
+                None if !same_user => (
+                    crate::jellyfin::JellyfinClient::authenticate(&url, &username, "").map_err(|e| {
+                        format!("Enter the password to sign in as a different Jellyfin user ({})", e)
+                    })?,
+                    true,
+                ),
+                None => {
+                    let creds = db.get_collection_credentials(collection.id).map_err(|e| e.to_string())?;
+                    let user_id = creds.salt.as_deref().ok_or("Enter the password to sign in again")?;
+                    let client = crate::jellyfin::JellyfinClient::from_stored(&url, &creds.password_token, user_id);
+                    client.ping().map_err(|e| {
+                        // A sign-in belongs to one server: a new address that is
+                        // a different server refuses it like a wrong password.
+                        if collection.url.as_deref() != Some(url.as_str()) {
+                            format!("The saved sign-in doesn't work at the new address ({}) — enter the password to sign in there", e)
+                        } else {
+                            format!("Failed to connect with the saved sign-in: {} — enter the password to sign in again", e)
+                        }
+                    })?;
+                    (client, false)
+                }
+            };
+            VerifiedConnection::Jellyfin { client, signed_in_again }
+        }
+    };
+    Ok((kind, url, username, verified))
+}
+
 #[tauri::command]
 pub async fn update_server_connection(
     state: State<'_, AppState>,
@@ -422,39 +514,12 @@ pub async fn update_server_connection(
     // async + spawn_blocking: verifying pings the server.
     with_db(&state, move |db| -> Result<_, String> {
         let collection = db.get_collection_by_id(collection_id).map_err(|e| e.to_string())?;
-        let kind = super::ServerKind::of_kind(&collection.kind).ok_or_else(|| {
-            format!("Connection settings are not editable for '{}' collections", collection.kind)
-        })?;
-        let url = crate::user_url::normalize_user_url(&url);
-        let username = username.trim().to_string();
-        if !(url.starts_with("http://") || url.starts_with("https://")) {
-            return Err("Server URL must start with http:// or https://".to_string());
-        }
-        if username.is_empty() {
-            return Err("Username is required".to_string());
-        }
-        let new_password = password.as_deref().filter(|p| !p.is_empty());
+        let (kind, url, username, verified) =
+            verify_server_connection(db, &collection, &url, &username, password.as_deref())?;
+        let creds = db.get_collection_credentials(collection_id).map_err(|e| e.to_string())?;
 
-        match kind {
-            super::ServerKind::Subsonic => {
-                let client = match new_password {
-                    Some(pass) => SubsonicClient::new(&url, &username, pass)
-                        .map_err(|e| format!("Failed to connect: {}", e))?,
-                    None => {
-                        let creds = db.get_collection_credentials(collection_id).map_err(|e| e.to_string())?;
-                        let client = SubsonicClient::from_stored(
-                            &url,
-                            &username,
-                            &creds.password_token,
-                            creds.salt.as_deref(),
-                            &creds.auth_method,
-                        );
-                        client.ping().map_err(|e| {
-                            format!("Failed to connect with the saved password: {} — enter the password to re-authenticate", e)
-                        })?;
-                        client
-                    }
-                };
+        match verified {
+            VerifiedConnection::Subsonic(client) => {
                 db.update_collection_connection(
                     collection_id,
                     &url,
@@ -465,32 +530,7 @@ pub async fn update_server_connection(
                 )
                 .map_err(|e| e.to_string())?;
             }
-            super::ServerKind::Jellyfin => {
-                let creds = db.get_collection_credentials(collection_id).map_err(|e| e.to_string())?;
-                let same_user = collection.username.as_deref() == Some(username.as_str());
-                let (client, signed_in_again) = match new_password {
-                    Some(pass) => (
-                        crate::jellyfin::JellyfinClient::authenticate(&url, &username, pass)
-                            .map_err(|e| format!("Failed to connect: {}", e))?,
-                        true,
-                    ),
-                    // Another user with no password typed: a Jellyfin account may
-                    // have none, so try the empty one before asking for it.
-                    None if !same_user => (
-                        crate::jellyfin::JellyfinClient::authenticate(&url, &username, "").map_err(|e| {
-                            format!("Enter the password to sign in as a different Jellyfin user ({})", e)
-                        })?,
-                        true,
-                    ),
-                    None => {
-                        let user_id = creds.salt.as_deref().ok_or("Enter the password to sign in again")?;
-                        let client = crate::jellyfin::JellyfinClient::from_stored(&url, &creds.password_token, user_id);
-                        client.ping().map_err(|e| {
-                            format!("Failed to connect with the saved sign-in: {} — enter the password to sign in again", e)
-                        })?;
-                        (client, false)
-                    }
-                };
+            VerifiedConnection::Jellyfin { client, signed_in_again } => {
                 db.update_collection_connection(
                     collection_id,
                     &url,
@@ -563,10 +603,17 @@ pub fn resync_collection(
 
 // --- Connection test commands ---
 
+/// Test a server collection's connection. With `url` (+ `username`,
+/// `password`) it tests those unsaved settings the way Save would — the typed
+/// password, else the stored credential — and saves nothing; without, the
+/// saved settings, recording the outcome as the collection's sync status.
 #[tauri::command]
 pub async fn test_collection_connection(
     state: State<'_, AppState>,
     collection_id: i64,
+    url: Option<String>,
+    username: Option<String>,
+    password: Option<String>,
 ) -> Result<String, String> {
     // async + spawn_blocking: pings the server — a slow/unreachable host froze
     // the webview for the whole timeout when this ran inline.
@@ -574,6 +621,17 @@ pub async fn test_collection_connection(
         let collection = db
             .get_collection_by_id(collection_id)
             .map_err(|e| e.to_string())?;
+
+        if let Some(url) = url {
+            let username = username.unwrap_or_default();
+            let (_, url, _, verified) =
+                verify_server_connection(db, &collection, &url, &username, password.as_deref())?;
+            // A test sign-in's token is never stored: end its session at once.
+            if let VerifiedConnection::Jellyfin { client, signed_in_again: true } = verified {
+                client.logout();
+            }
+            return Ok(format!("Connected successfully to {}", url));
+        }
 
         let result = match collection.kind.as_str() {
             "subsonic" => {
@@ -618,7 +676,7 @@ pub async fn subsonic_test_connection(
     log::info!("subsonic_test_connection called with url: {}", url);
     // async + spawn_blocking: SubsonicClient::new probes the server inline.
     run_blocking(move || -> Result<_, String> {
-        SubsonicClient::new(&crate::user_url::normalize_user_url(&url), &username, &password)
+        SubsonicClient::new(&crate::user_url::normalize_server_url(&url), &username, &password)
             .map_err(|e| format!("{}", e))?;
         Ok("Connected successfully".to_string())
     })
@@ -636,7 +694,7 @@ pub async fn jellyfin_test_connection(
 ) -> Result<String, String> {
     run_blocking(move || -> Result<_, String> {
         let client = crate::jellyfin::JellyfinClient::authenticate(
-            &crate::user_url::normalize_user_url(&url),
+            &crate::user_url::normalize_server_url(&url),
             username.trim(),
             &password,
         )

@@ -1714,6 +1714,13 @@
   background: var(--bg-surface);
 }
 
+/* A one-line explanation under a field's input. */
+.modal-field-hint {
+  margin-top: 4px;
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+}
+
 /* Modal status */
 .modal-hint {
   margin: 8px 0 12px;
