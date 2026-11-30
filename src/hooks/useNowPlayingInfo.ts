@@ -5,6 +5,7 @@ import type { NowPlayingInfoResult, PluginTrack } from "../types/plugin";
 import type { InfoEntity, InfoFetchResult } from "../types/informationTypes";
 import { isLocalTrack, MEDIA_SERVER_LABELS, parseUrlScheme } from "../queueEntry";
 import { isVideoTrack } from "../utils";
+import { PLUGIN_ICON_PATHS } from "../utils/pluginIconPath";
 import { resolveTrackYear } from "../utils/contextImages";
 import { useLyrics } from "./useLyrics";
 import { parseLrc, activeSyncedLine, lyricPosition } from "../utils/lyrics";
@@ -112,10 +113,11 @@ export interface NowPlayingQueueInfo {
   contextName: string | null;
 }
 
-/** "Next: Endorphins — August Burns Red", or null. Pure + exported for tests. */
+/** "Endorphins — August Burns Red", or null — the item's skip glyph says it is
+ *  next, so the text carries no "Next:". Pure + exported for tests. */
 export function formatUpNext(next: QueueTrack | null, currentKey: string | null): string | null {
   if (!next || !next.title || next.key === currentKey) return null;
-  return next.artist_name ? `Next: ${next.title} — ${next.artist_name}` : `Next: ${next.title}`;
+  return next.artist_name ? `${next.title} — ${next.artist_name}` : next.title;
 }
 
 /** "From: Rescue & Restore · 4 of 11", "4 of 11 in queue", or null for a lone
@@ -159,6 +161,8 @@ export interface NowPlayingInfoSegment {
   text: string;
   nav?: { kind: "artist" | "album"; name: string; artistName?: string };
   badge?: number | null;
+  /** SVG path data (24×24, stroked) drawn in front of this segment. */
+  icon?: string;
 }
 
 /** Designer-controlled visual style for an item type (skin-safe by construction:
@@ -181,7 +185,24 @@ export interface NowPlayingInfoResolved {
   /** Style from the item's kind (see NowPlayingInfoKind). Set in `resolvedItems`;
    *  a missing value renders with the default (inherited) style. */
   style?: NowPlayingInfoStyle;
+  /** SVG path data (24×24, stroked) drawn in front of the line — the item's
+   *  own glyph, or its plugin's icon. Set in `resolvedItems`. An item whose
+   *  segments carry their own icons (Artist · Album) has none. */
+  icon?: string;
 }
+
+/** Glyphs for the built-in items (24×24 path data, stroked like the sidebar's). */
+export const NOW_PLAYING_ICONS = {
+  artist: "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8z",
+  album: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z",
+  plays: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM10 8l6 4-6 4z",
+  history: PLUGIN_ICON_PATHS.clock,
+  upNext: "M5 4l10 8-10 8zM19 5v14",
+  playingFrom: PLUGIN_ICON_PATHS.list,
+  quality: "M22 12h-4l-3 9L9 3l-3 9H2",
+  tags: PLUGIN_ICON_PATHS.tag,
+  lyrics: "M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3",
+};
 
 /** Allowed time-of-persistence multipliers. 0 = "preview only" (shown once in
  *  the opening preview pass, then dropped from the steady rotation); 1 = the
@@ -305,6 +326,9 @@ export interface NowPlayingInfoDescriptor {
   kind?: NowPlayingInfoKind;
   /** Built-ins only: a default dwell that differs from the kind's. */
   defaultTop?: number;
+  /** SVG path data drawn in front of the item (built-in glyph, or the
+   *  plugin's own / its manifest icon). */
+  icon?: string;
 }
 
 // Built-in items contributed by the core app, in display order. Each declares
@@ -313,21 +337,22 @@ export interface NowPlayingInfoDescriptor {
 // (rank is derived from the play count) — it shows e.g. "142 plays · #12".
 export const BUILTIN_DESCRIPTORS: NowPlayingInfoDescriptor[] = [
   // Artist · Album (Year) — the year once the library knows it.
+  // No item icon: its artist and album segments carry their own.
   { id: NOW_PLAYING_ARTIST_ALBUM_ID, label: "Artist · Album", defaultEnabled: true },
   // A stat, but it stays in the rotation: it predates the stat kind's
   // preview-only default, and users who switched it on expect it to stay.
-  { id: PLAYS_RANK_ID, label: "Plays · Rank", defaultEnabled: false, kind: "stat", defaultTop: 1 },
-  { id: NOW_PLAYING_HISTORY_ID, label: "Listening history", defaultEnabled: false, kind: "stat" },
-  { id: NOW_PLAYING_UP_NEXT_ID, label: "Up next", defaultEnabled: false },
-  { id: NOW_PLAYING_PLAYING_FROM_ID, label: "Playing from", defaultEnabled: false, kind: "detail" },
+  { id: PLAYS_RANK_ID, label: "Plays · Rank", defaultEnabled: false, kind: "stat", defaultTop: 1, icon: NOW_PLAYING_ICONS.plays },
+  { id: NOW_PLAYING_HISTORY_ID, label: "Listening history", defaultEnabled: false, kind: "stat", icon: NOW_PLAYING_ICONS.history },
+  { id: NOW_PLAYING_UP_NEXT_ID, label: "Up next", defaultEnabled: false, icon: NOW_PLAYING_ICONS.upNext },
+  { id: NOW_PLAYING_PLAYING_FROM_ID, label: "Playing from", defaultEnabled: false, kind: "detail", icon: NOW_PLAYING_ICONS.playingFrom },
   // Names the source too for anything that isn't a local file.
-  { id: QUALITY_ID, label: "Quality", defaultEnabled: false, kind: "detail" },
-  { id: "builtin:tags", label: "Tags", defaultEnabled: false, kind: "detail" },
+  { id: QUALITY_ID, label: "Quality", defaultEnabled: false, kind: "detail", icon: NOW_PLAYING_ICONS.quality },
+  { id: "builtin:tags", label: "Tags", defaultEnabled: false, kind: "detail", icon: NOW_PLAYING_ICONS.tags },
   // Synced Lyrics is on by default, On request: each sung line preempts the
   // rotation as it happens (karaoke), and the rotation plays through intros
   // and instrumental gaps. Lyrics only fetch when this item is enabled, so
   // this makes the default experience fetch lyrics for each track.
-  { id: NOW_PLAYING_LYRICS_SYNCED_ID, label: "Synced Lyrics", defaultEnabled: true, kind: "quote", defaultTop: NOW_PLAYING_TOP_REQUEST },
+  { id: NOW_PLAYING_LYRICS_SYNCED_ID, label: "Synced Lyrics", defaultEnabled: true, kind: "quote", defaultTop: NOW_PLAYING_TOP_REQUEST, icon: NOW_PLAYING_ICONS.lyrics },
 ];
 
 /** Whether an item is enabled: the user's explicit choice if any, else the
@@ -742,6 +767,7 @@ function artistSegment(track: QueueTrack, badge?: number | null): NowPlayingInfo
     text: name,
     nav: track.artist_name ? { kind: "artist", name: track.artist_name } : undefined,
     badge,
+    icon: NOW_PLAYING_ICONS.artist,
   };
 }
 
@@ -750,6 +776,7 @@ function albumSegment(track: QueueTrack): NowPlayingInfoSegment | null {
   return {
     text: track.album_title,
     nav: { kind: "album", name: track.album_title, artistName: (track.album_artist_name ?? track.artist_name) ?? undefined },
+    icon: NOW_PLAYING_ICONS.album,
   };
 }
 
@@ -758,7 +785,7 @@ interface UseNowPlayingInfoArgs {
   trackRank: number | null;
   artistRank: number | null;
   // Plugin-registered descriptors (from usePlugins, already priority-sorted).
-  pluginItems: { pluginId: string; itemId: string; label: string; defaultEnabled: boolean; kind?: NowPlayingInfoKind }[];
+  pluginItems: { pluginId: string; itemId: string; label: string; defaultEnabled: boolean; kind?: NowPlayingInfoKind; icon?: string }[];
   // Whether the engine is decoding this track key (usePlayback): the Quality
   // item reads the engine's facts only once they describe the playing track.
   isEngineDecoding: (trackKey: string) => boolean;
@@ -828,7 +855,7 @@ export function useNowPlayingInfo({
   const availableItems = useMemo<NowPlayingInfoDescriptor[]>(
     () => nowPlayingOrderedItems([
       ...BUILTIN_DESCRIPTORS,
-      ...pluginItems.map((p) => ({ id: `${p.pluginId}:${p.itemId}`, label: p.label, defaultEnabled: p.defaultEnabled, kind: p.kind })),
+      ...pluginItems.map((p) => ({ id: `${p.pluginId}:${p.itemId}`, label: p.label, defaultEnabled: p.defaultEnabled, kind: p.kind, icon: p.icon })),
     ], order),
     [pluginItems, order],
   );
@@ -1070,7 +1097,7 @@ export function useNowPlayingInfo({
       .filter((d) => isNowPlayingItemSelected(d.id, selection, availableItems))
       .map((d): NowPlayingInfoResolved | undefined => {
         const r = byId.get(d.id);
-        return r ? { ...r, top: nowPlayingItemTop(d, persistence), style: nowPlayingItemStyle(d) } : undefined;
+        return r ? { ...r, top: nowPlayingItemTop(d, persistence), style: nowPlayingItemStyle(d), icon: d.icon } : undefined;
       })
       .filter((r): r is NowPlayingInfoResolved => r !== undefined);
   }, [syncResolved, asyncResolved, ownFacts, trackSig, lyricsResolved, availableItems, selection, persistence]);

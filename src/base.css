@@ -400,6 +400,15 @@ body.window-transparent {
 .npi--italic { font-style: italic; }
 .npi--muted { color: var(--text-secondary); }
 .npi--accent { color: var(--accent); }
+/* The glyph in front of an item / segment: text-sized, in the text's colour. */
+.npi-icon {
+  display: inline-block;
+  width: 0.95em;
+  height: 0.95em;
+  margin-right: 0.3em;
+  vertical-align: -0.14em;
+  flex-shrink: 0;
+}
 
 /* Marquee for overflowing Now Playing info items (mini player). The track is
    clipped by its viewport (the line's own `overflow: hidden`). When it fits it

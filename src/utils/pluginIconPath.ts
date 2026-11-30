@@ -35,3 +35,17 @@ export function pluginIconPath(icon: string | null | undefined): string {
   if (isSvgPathData(icon)) return icon;
   return PLUGIN_ICON_PATHS[icon] ?? PLUGIN_ICON_PATHS.puzzle;
 }
+
+/** The glyph for a plugin's Now Playing info item: the item's own `icon`, else
+ *  the manifest `icon`, else its first sidebar item's — the order the plugin
+ *  view header uses. `null` when none is named, so an icon-less plugin draws
+ *  nothing rather than a puzzle piece; a named but unknown glyph still falls
+ *  back to the puzzle. Pure + exported for tests. */
+export function pluginItemIconPath(
+  own: string | null | undefined,
+  manifestIcon: string | null | undefined,
+  sidebarIcon: string | null | undefined,
+): string | null {
+  const named = [own, manifestIcon, sidebarIcon].find((v) => typeof v === "string" && v.trim() !== "");
+  return named ? pluginIconPath(named) : null;
+}

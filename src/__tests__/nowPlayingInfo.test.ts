@@ -429,8 +429,8 @@ describe("withQualitySource", () => {
 describe("formatUpNext", () => {
   const next = { key: "q:2", path: null, title: "Endorphins", artist_name: "August Burns Red", album_title: null, duration_secs: null, format: null };
   it("names the next title and artist", () => {
-    expect(formatUpNext(next, "q:1")).toBe("Next: Endorphins — August Burns Red");
-    expect(formatUpNext({ ...next, artist_name: null }, "q:1")).toBe("Next: Endorphins");
+    expect(formatUpNext(next, "q:1")).toBe("Endorphins — August Burns Red");
+    expect(formatUpNext({ ...next, artist_name: null }, "q:1")).toBe("Endorphins");
   });
   it("says nothing at the end of the queue or when the same entry repeats", () => {
     expect(formatUpNext(null, "q:1")).toBeNull();
@@ -742,5 +742,31 @@ describe("resolvePlayingTrackQuality", () => {
       engineAt: () => engine({ videoCodec: "h264", width: 1920, height: 1080, fps: 30 }),
     });
     expect(texts).toEqual(["H264 · 1080p · 30fps"]);
+  });
+});
+
+describe("now-playing item icons", () => {
+  it("every built-in item draws a glyph, Artist · Album through its segments", async () => {
+    const { BUILTIN_DESCRIPTORS, NOW_PLAYING_ARTIST_ALBUM_ID } = await import("../hooks/useNowPlayingInfo");
+    for (const d of BUILTIN_DESCRIPTORS) {
+      if (d.id === NOW_PLAYING_ARTIST_ALBUM_ID) expect(d.icon).toBeUndefined();
+      else expect(d.icon, d.id).toMatch(/^M/);
+    }
+  });
+});
+
+describe("pluginItemIconPath", () => {
+  it("prefers the item's icon, then the manifest's, then the sidebar item's", async () => {
+    const { pluginItemIconPath, PLUGIN_ICON_PATHS } = await import("../utils/pluginIconPath");
+    expect(pluginItemIconPath("M1 1h2", "spotify", "music")).toBe("M1 1h2");
+    expect(pluginItemIconPath(null, "spotify", "music")).toBe(PLUGIN_ICON_PATHS.spotify);
+    expect(pluginItemIconPath("  ", undefined, "music")).toBe(PLUGIN_ICON_PATHS.music);
+  });
+
+  it("draws nothing when no icon is named, the puzzle only for an unknown name", async () => {
+    const { pluginItemIconPath, PLUGIN_ICON_PATHS } = await import("../utils/pluginIconPath");
+    expect(pluginItemIconPath(undefined, undefined, undefined)).toBeNull();
+    expect(pluginItemIconPath("", null, "")).toBeNull();
+    expect(pluginItemIconPath("no-such-glyph", null, null)).toBe(PLUGIN_ICON_PATHS.puzzle);
   });
 });

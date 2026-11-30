@@ -3,6 +3,17 @@ import { nextCycleIndex, nowPlayingSteadyOrder, nowPlayingStyleClass, NOW_PLAYIN
 import { isReducedMotion, subscribeReducedMotion } from "../utils/reducedMotion";
 
 import { useAssignRef, useLatestRef } from "../hooks/useLatestRef";
+
+/** The small glyph in front of an info item or segment (24×24 stroked path,
+ *  drawn in the text's own colour so it follows the item's style). */
+function InfoIcon({ d }: { d: string }) {
+  return (
+    <svg className="npi-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  );
+}
+
 // === Marquee tuning ===
 // A line wider than its viewport (a long lyric line, especially at the narrow
 // mini-player widths) is otherwise ellipsis-truncated and unreadable. We gently
@@ -480,7 +491,8 @@ export function NowPlayingInfoCycler({
   // every lyric line. Only cycling to a different item (or a new track) restarts.
   const itemKey = requestedItem ? `req:${requestedItem.id}` : `${index}:${displayed.id}`;
   const styleClass = nowPlayingStyleClass(displayed.style);
-  const content = displayed.segments.map((seg, i) => {
+  const itemIcon = displayed.icon ? <InfoIcon d={displayed.icon} /> : null;
+  const segmentsContent = displayed.segments.map((seg, i) => {
     const navable = !!seg.nav && (seg.nav.kind === "artist" ? !!onNavigateToArtistByName : !!onNavigateToAlbumByName);
     return (
       <span key={i}>
@@ -494,10 +506,11 @@ export function NowPlayingInfoCycler({
               else onNavigateToAlbumByName?.(seg.nav!.name, seg.nav!.artistName);
             }}
           >
+            {seg.icon && <InfoIcon d={seg.icon} />}
             {seg.text}
           </span>
         ) : (
-          <span>{seg.text}</span>
+          <span>{seg.icon && <InfoIcon d={seg.icon} />}{seg.text}</span>
         )}
         {!plain && seg.badge != null && (
           <span className="now-rank-badge" title={`Rank #${seg.badge}`}>#{seg.badge}</span>
@@ -505,6 +518,7 @@ export function NowPlayingInfoCycler({
       </span>
     );
   });
+  const content = <>{itemIcon}{segmentsContent}</>;
 
   // Keyed on the full content so each item/line swap re-runs the crossfade — even
   // when the enclosing marquee track is NOT remounting (see `itemKey`).

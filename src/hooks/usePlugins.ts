@@ -5,6 +5,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { subscribe, safeUnlisten } from "../utils/tauriEvents";
 import { isExperimental, pluginIncompatibility } from "../utils/pluginStability";
 import { recordPluginLog } from "../utils/pluginLog";
+import { pluginItemIconPath } from "../utils/pluginIconPath";
 import { foldHeaderPairs, setCookieValues, type PluginHeaderPairs } from "../utils/pluginFetchHeaders";
 import {
   filterContributions,
@@ -733,6 +734,8 @@ export function usePlugins(
     priority: number;
     defaultEnabled: boolean;
     kind?: NowPlayingInfoKind;
+    /** SVG path data (see `pluginItemIconPath`); undefined draws no icon. */
+    icon?: string;
   }>());
   const nowPlayingInfoHandlersRef = useRef(new Map<string, (track: PluginTrack) => Promise<NowPlayingInfoResult>>());
   const [nowPlayingInfoVersion, setNowPlayingInfoVersion] = useState(0);
@@ -2286,7 +2289,7 @@ export function usePlugins(
         },
 
         nowPlayingInfo: {
-          registerItem(descriptor: { id: string; label: string; priority?: number; defaultEnabled?: boolean; kind?: string }): () => void {
+          registerItem(descriptor: { id: string; label: string; priority?: number; defaultEnabled?: boolean; kind?: string; icon?: string }): () => void {
             const key = `${pluginId}:${descriptor.id}`;
             const entry = {
               pluginId,
@@ -2295,6 +2298,14 @@ export function usePlugins(
               priority: descriptor.priority ?? 100,
               defaultEnabled: descriptor.defaultEnabled ?? false,
               kind: parseNowPlayingKind(descriptor.kind),
+              // The item's own icon, else the plugin's (manifest, then its
+              // sidebar item's) — so Spotify's plays read as Spotify's. None
+              // named → no icon.
+              icon: pluginItemIconPath(
+                typeof descriptor.icon === "string" ? descriptor.icon : null,
+                loaded.manifest.icon,
+                loaded.manifest.contributes?.sidebarItems?.[0]?.icon,
+              ) ?? undefined,
             };
             return trackUnsubscribe(registerKeyed(nowPlayingInfoItemsRef.current, key, entry, () => setNowPlayingInfoVersion((v) => v + 1)));
           },

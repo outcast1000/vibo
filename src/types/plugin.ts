@@ -2364,6 +2364,9 @@ export interface PluginNowPlayingInfoAPI {
     priority?: number;
     defaultEnabled?: boolean;
     kind?: "stat" | "detail" | "quote";
+    /** Glyph drawn in front of the item: SVG path data (24×24, stroked) or a
+     *  host glyph name. Defaults to the plugin's manifest `icon`. */
+    icon?: string;
   }): () => void;
   unregisterItem(id: string): void;
   // Resolve the item's text for a given track. Has a fixed host-side timeout;
