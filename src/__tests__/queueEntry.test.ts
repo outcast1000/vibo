@@ -14,6 +14,23 @@ import {
   indicesOfKeys,
 } from "../queueEntry";
 import type { Track } from "../types";
+import { isVideoTrack } from "../utils";
+
+describe("isVideoTrack", () => {
+  it("asks the media type first, then the format, then the path", () => {
+    // A server video with no container a list knows (Jellyfin's mpegts).
+    expect(isVideoTrack({ format: null, path: "jellyfin://h/m1", media_type: "video" })).toBe(true);
+    // A resolve that fell back to an audio copy of a video.
+    expect(isVideoTrack({ format: "mkv", media_type: "audio" })).toBe(false);
+    // A plugin track's kind is the same answer.
+    expect(isVideoTrack({ format: null, path: "qbt://a/1", kind: "video" })).toBe(true);
+    // Nothing said: the format, then the path, as before.
+    expect(isVideoTrack({ format: "webm" })).toBe(true);
+    expect(isVideoTrack({ format: "flac", path: "file:///x.mkv" })).toBe(false);
+    expect(isVideoTrack({ format: null, path: "file:///x.MKV" })).toBe(true);
+    expect(isVideoTrack({ format: null, path: "jellyfin://h/m1" })).toBe(false);
+  });
+});
 
 function makeTrack(overrides: Partial<Track> = {}): Track {
   return {
@@ -117,6 +134,7 @@ describe("trackToQueueEntry", () => {
       track_number: 3,
       year: 2020,
       format: "mp3",
+      media_type: null,
       image_url: undefined,
     });
   });
@@ -138,6 +156,7 @@ describe("trackToQueueEntry", () => {
       track_number: null,
       year: null,
       format: null,
+      media_type: null,
       image_url: undefined,
     });
   });
@@ -387,15 +406,18 @@ describe("effectiveLocalPath", () => {
 
 // Plugin tracks entering the queue: the kind→format stamp.
 describe("pluginTrackToQueueTrack", () => {
-  it("stamps a provisional mp4 for a declared video, so the row classifies pre-play", () => {
+  it("takes a declared video's kind as its media type, inventing no container", () => {
     const qt = pluginTrackToQueueTrack({ path: "qbt://aaa/3", title: "Clip", kind: "video" });
-    expect(qt.format).toBe("mp4");
+    expect(qt.media_type).toBe("video");
+    expect(qt.format).toBeNull();
+    expect(isVideoTrack(qt)).toBe(true);
     expect(qt.path).toBe("qbt://aaa/3");
     expect(qt.key).toMatch(/^q:/);
   });
 
   it("declares nothing when the plugin declared nothing — the resolve decides", () => {
     expect(pluginTrackToQueueTrack({ path: "qbt://aaa/3", title: "Song" }).format).toBeNull();
+    expect(pluginTrackToQueueTrack({ path: "qbt://aaa/3", title: "Song" }).media_type).toBeNull();
     expect(pluginTrackToQueueTrack({ path: "qbt://aaa/3", title: "Song", kind: "audio" }).format).toBeNull();
   });
 });

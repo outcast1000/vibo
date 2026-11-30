@@ -2,7 +2,13 @@ import { isVideoTrack } from "../utils";
 import { ReelArt, VinylArt } from "./PlaceholderArt";
 
 /** What the placeholder reads off a track: audio vs video, and the artist for its colour. */
-export type FallbackArtTrack = { format?: string | null; path?: string | null; artist_name?: string | null };
+export type FallbackArtTrack = {
+  format?: string | null;
+  path?: string | null;
+  artist_name?: string | null;
+  media_type?: string | null;
+  kind?: string | null;
+};
 
 /**
  * Hue for a track's label, from its artist name: every art-less track by one
@@ -34,7 +40,7 @@ export function TrackArtFallback({
   size?: number | null;
   className?: string;
 }) {
-  const isVideo = isVideoTrack({ format: track.format ?? null, path: track.path });
+  const isVideo = isVideoTrack({ format: track.format ?? null, path: track.path, media_type: track.media_type, kind: track.kind });
   const color = `hsl(${labelHue(track.artist_name)} 62% 56%)`;
   const cls = `track-art-fallback track-art-fallback--${isVideo ? "video" : "audio"}${className ? ` ${className}` : ""}`;
   const Art = isVideo ? ReelArt : VinylArt;

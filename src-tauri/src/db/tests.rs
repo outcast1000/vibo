@@ -29,6 +29,46 @@ fn test_both_readers_open_the_real_file_before_migrations_run() {
 }
 
 #[test]
+fn test_media_type_is_backfilled_from_the_format_and_named_by_a_server() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let db = Database::new(dir.path()).unwrap();
+        let cid = db.add_collection("local", "music", Some("/m"), None, None, None, None, None).unwrap().id;
+        db.upsert_track("a.flac", "Song", None, None, None, None, Some("flac"), None, None, Some(cid), None).unwrap();
+        db.upsert_track("b.MKV", "Clip", None, None, None, None, Some("MKV"), None, None, Some(cid), None).unwrap();
+        db.upsert_track("c", "Unknown", None, None, None, None, None, None, None, Some(cid), None).unwrap();
+    }
+    // A database from before the column.
+    {
+        let conn = Connection::open(dir.path().join("viboplr.db")).unwrap();
+        conn.execute_batch("ALTER TABLE tracks DROP COLUMN media_type").unwrap();
+    }
+    let db = Database::new(dir.path()).unwrap();
+    let cid = db.get_collections().unwrap()[0].id;
+    let kind = |path: &str| -> String {
+        db.get_tracks_for_collection(cid).unwrap().into_iter().find(|t| t.path.ends_with(path)).unwrap().media_type
+    };
+    assert_eq!(kind("a.flac"), "audio");
+    assert_eq!(kind("b.MKV"), "video", "the backfill reads the format the way the old clauses did");
+    assert_eq!(kind("/c"), "audio");
+
+    // A file's row still takes its type from its container…
+    db.upsert_track("d.webm", "Clip 2", None, None, None, None, Some("webm"), None, None, Some(cid), None).unwrap();
+    assert_eq!(kind("d.webm"), "video");
+    // …and a server names it, whatever the container says (or doesn't).
+    db.upsert_track_with_added_at("e", "Film", None, None, None, None, None, None, None, Some(cid), None, None, Some("video"))
+        .unwrap();
+    assert_eq!(kind("/e"), "video");
+    // The media filters read the column.
+    let videos = db
+        .get_tracks(&TrackQuery { media_type: Some("video".into()), ..Default::default() })
+        .unwrap();
+    let mut titles: Vec<String> = videos.into_iter().map(|t| t.title).collect();
+    titles.sort();
+    assert_eq!(titles, vec!["Clip", "Clip 2", "Film"]);
+}
+
+#[test]
 fn test_core_image_providers_are_seeded_ahead_of_plugins() {
     // A pre-feature profile already carries plugin rows on the 100-step scale
     // the Settings UI writes. Seeding must land the built-ins ahead of them
@@ -404,7 +444,7 @@ fn test_upsert_track_source_added_at() {
     };
     let upsert = |path: &str, at: Option<i64>| {
         db.upsert_track_with_added_at(
-            path, "Song", None, None, None, None, None, None, None, Some(collection_id), None, at,
+            path, "Song", None, None, None, None, None, None, None, Some(collection_id), None, at, None,
         )
         .unwrap()
     };
@@ -441,7 +481,7 @@ fn test_added_desc_breaks_same_second_ties_newest_first() {
         .map(|n| {
             db.upsert_track_with_added_at(
                 &format!("batch-{n}"), &format!("Song {n}"), None, None, None, None, None, None, None,
-                Some(collection_id), None, Some(1_000),
+                Some(collection_id), None, Some(1_000), None,
             )
             .unwrap()
         })

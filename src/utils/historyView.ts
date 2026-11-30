@@ -94,6 +94,7 @@ export interface HistoryTrackFields {
   display_track_id?: number | null;
   display_duration_secs?: number | null;
   display_format?: string | null;
+  display_media_type?: "audio" | "video" | null;
 }
 
 /** A history row as a queue entry. With a library copy it carries that copy's
@@ -113,6 +114,7 @@ export function historyQueueTrack(r: HistoryTrackFields): QueueTrack {
     album_artist_name: r.display_album_artist ?? null,
     duration_secs: r.display_duration_secs ?? null,
     format: r.display_format ?? null,
+    media_type: r.display_media_type ?? null,
   };
 }
 

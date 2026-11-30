@@ -1364,8 +1364,8 @@ function App() {
     queue: queueHook.queue,
     currentTrack: playback.currentTrack,
     notify,
-    onTrackFormatResolved: (key, format, localPath) => {
-      queueHook.patchTrackFormat(key, format);
+    onTrackFormatResolved: (key, media, localPath) => {
+      queueHook.patchTrackFormat(key, media);
       // A plugin-scheme video (qbt://…) carries no art of its own — no
       // image_url, no library row — so its queue row falls to the film-reel
       // icon. With the resolved file on this disk in hand, grab one frame off
@@ -1373,7 +1373,7 @@ function App() {
       // event updates the row (and the manifest restore keeps it across
       // restarts). set_thumb_from_video no-ops when the thumb already exists
       // and when ffmpeg is missing.
-      if (localPath && isVideoTrack({ format, path: null })) {
+      if (localPath && isVideoTrack({ format: media.format ?? null, media_type: media.media_type, path: null })) {
         const entry = queueHook.queue.find(t => t.key === key);
         if (entry?.path && !entry.image_url) {
           invoke("main_playlist_set_thumb_from_video", { key: entry.path, videoPath: localPath })
@@ -2771,10 +2771,10 @@ function App() {
     const playing = currentTrackRef.current;
     const { result, updated } = playing && isTrackBeingReplaced(playing, trackId, row.path)
       ? await player.swapCurrentFile(apply, ({ updated: u }) => u
-        ? { ...playing, path: u.path, format: u.format, duration_secs: u.duration_secs ?? playing.duration_secs }
+        ? { ...playing, path: u.path, format: u.format, media_type: u.media_type ?? playing.media_type ?? null, duration_secs: u.duration_secs ?? playing.duration_secs }
         : playing)
       : await apply();
-    if (row.path && updated?.path && updated.path !== row.path) queue.replaceTrackPath(row.path, updated.path, updated.format);
+    if (row.path && updated?.path && updated.path !== row.path) queue.replaceTrackPath(row.path, updated.path, updated.format, updated.media_type);
     refresh.filesWritten();
     return result;
   }, [currentTrackRef, replaceLiveRef]);
@@ -7084,7 +7084,7 @@ function App() {
         const fromPlugin = rest.length > 0 && pluginId !== "__builtin";
         // Built-ins (e.g. Subsonic) supply quality options in app code; plugins
         // supply theirs via onGetQualities.
-        const qualityOptions = builtinQualityOptions(providerId)
+        const qualityOptions = builtinQualityOptions(providerId, downloadModal.kind === "single" && downloadModal.track.isVideo === true)
           ?? (fromPlugin ? plugins.invokeGetQualities(pluginId, rest.join(":")) : null);
         return (
         <DownloadModal

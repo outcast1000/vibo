@@ -300,13 +300,12 @@ impl Database {
         let mut stmt = conn.prepare(&format!(
             "SELECT collection_id,
                     COUNT(*) as track_count,
-                    SUM(CASE WHEN LOWER(format) IN ({}) THEN 1 ELSE 0 END) as video_count,
+                    SUM(CASE WHEN media_type = 'video' THEN 1 ELSE 0 END) as video_count,
                     COALESCE(SUM(file_size), 0) as total_size,
                     COALESCE(SUM(duration_secs), 0.0) as total_duration
              FROM tracks
              WHERE collection_id IS NOT NULL
-             GROUP BY collection_id",
-            *VIDEO_FORMAT_LIST
+             GROUP BY collection_id"
         ))?;
         let rows = stmt.query_map([], |row| {
             Ok(CollectionStats {
@@ -554,12 +553,15 @@ impl Database {
                 };
 
                 tx.execute(
-                    "INSERT INTO tracks (path, title, artist_id, album_id, track_number, duration_secs, format, file_size, modified_at, collection_id, year)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, NULL, ?8, ?9)
+                    &format!(
+                        "INSERT INTO tracks (path, title, artist_id, album_id, track_number, duration_secs, format, file_size, modified_at, collection_id, year, media_type)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, NULL, ?8, ?9, {})
                      ON CONFLICT(collection_id, path) DO UPDATE SET
                         title=excluded.title, artist_id=excluded.artist_id, album_id=excluded.album_id,
                         track_number=excluded.track_number, duration_secs=excluded.duration_secs,
-                        format=excluded.format, year=excluded.year",
+                        format=excluded.format, year=excluded.year, media_type=excluded.media_type",
+                        super::media_type_from_format_sql("?7")
+                    ),
                     params![item.url, item.title, artist_id, album_id, item.track_number, item.duration_secs, item.format, collection_id, item.year],
                 )?;
                 let track_id: i64 = tx.query_row(

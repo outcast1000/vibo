@@ -904,6 +904,7 @@ mod tests {
             added_at: None,
             modified_at: None,
             album_artist_name: None,
+            media_type: "audio".into(),
         };
         let tracks = vec![
             mk(Some("A")),

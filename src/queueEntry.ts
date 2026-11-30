@@ -14,6 +14,8 @@ export interface QueueEntry {
   track_number: number | null;
   year: number | null;
   format: string | null;
+  /** `"audio"` / `"video"` when known — optional, see `QueueTrack.media_type`. */
+  media_type?: "audio" | "video" | null;
   image_url?: string;
 }
 
@@ -56,10 +58,9 @@ export function nextQueueKey(): string {
  * RESOLVE time from the file the scheme resolves to and patched onto the track
  * before any element is chosen (see useStreamResolution's by-URI chain entry).
  * But the KIND may be declared: a plugin that read a filename (qbt) or serves
- * only video can say `kind: "video"`, and the host stamps the same provisional
- * "mp4" the prefer-video resolver pass uses, so the queue row classifies
- * (icon, frame thumb, routing) before anything plays. The resolve-time patch
- * overwrites it with the real container.
+ * only video can say `kind: "video"`, which becomes the entry's media type, so
+ * the queue row classifies (icon, frame thumb, routing) before anything plays.
+ * No container is invented for it: the resolve-time patch adds the real one.
  */
 export function pluginTrackToQueueTrack(info: PluginTrack): QueueTrack {
   return {
@@ -70,7 +71,8 @@ export function pluginTrackToQueueTrack(info: PluginTrack): QueueTrack {
     album_artist_name: info.album_artist_name ?? null,
     album_title: info.album_title ?? null,
     duration_secs: info.duration_secs ?? null,
-    format: info.kind === "video" ? "mp4" : null,
+    format: null,
+    media_type: info.kind === "video" ? "video" : info.kind === "audio" ? "audio" : null,
     image_url: info.image_url ?? undefined,
   };
 }
@@ -242,6 +244,7 @@ export function trackToQueueEntry(track: Track | QueueTrack): QueueEntry {
     track_number: "track_number" in track ? track.track_number : null,
     year: "year" in track ? track.year : null,
     format: track.format,
+    media_type: track.media_type ?? null,
     image_url: track.image_url,
   };
 }
@@ -327,6 +330,7 @@ export function trackToQueueTrack(track: Track): QueueTrack {
     album_artist_name: track.album_artist_name ?? null,
     duration_secs: track.duration_secs ?? null,
     format: track.format ?? null,
+    media_type: track.media_type ?? null,
     image_url: track.image_url,
   };
 }
@@ -396,6 +400,7 @@ export function queueEntryToQueueTrack(entry: QueueEntry): QueueTrack {
     album_artist_name: entry.album_artist_name ?? null,
     duration_secs: entry.duration_secs,
     format: entry.format,
+    media_type: entry.media_type ?? null,
     image_url: entry.image_url,
   };
 }

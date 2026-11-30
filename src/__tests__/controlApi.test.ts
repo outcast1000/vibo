@@ -317,6 +317,15 @@ describe("serializeCatalogTracks", () => {
     expect(rows[1].index).toBe(1);
     expect("snippet" in rows[1]).toBe(false);
   });
+
+  it("says which rows are videos by the entry's media type, not a container", () => {
+    const rows = serializeCatalogTracks([
+      qt({ title: "Clip", format: null, media_type: "video" }),
+      qt({ title: "Song", format: null, media_type: null }),
+      qt({ title: "File", format: "webm" }),
+    ], [{ title: "Clip" }, { title: "Song" }, { title: "File" }]);
+    expect(rows.map((r) => r.video)).toEqual([true, false, true]);
+  });
 });
 
 describe("resolveHomeShelf", () => {

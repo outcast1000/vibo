@@ -49,6 +49,11 @@ export interface Track {
   track_number: number | null;
   duration_secs: number | null;
   format: string | null;
+  /** What the track is: `"video"` or `"audio"` (`tracks.media_type`). The
+   *  first answer `isVideoTrack` reads — `format` is only the container, and a
+   *  server video may have none. Optional: entries saved by older builds, and
+   *  tracks a plugin or a path names, fall back to the format and the path. */
+  media_type?: MediaType | null;
   file_size: number | null;
   collection_id: number | null;
   collection_name: string | null;
@@ -106,6 +111,11 @@ export interface QueueTrack {
   album_artist_name?: string | null;
   duration_secs: number | null;
   format: string | null;
+  /** What the track is: `"video"` or `"audio"` (`tracks.media_type`). The
+   *  first answer `isVideoTrack` reads — `format` is only the container, and a
+   *  server video may have none. Optional: entries saved by older builds, and
+   *  tracks a plugin or a path names, fall back to the format and the path. */
+  media_type?: MediaType | null;
   image_url?: string;
   // No `liked`, deliberately: a like belongs to the song, not to a queue entry.
   // Read it from the track-like store (`useTrackLike`, `TrackLikeStore.lookup`)
@@ -220,6 +230,7 @@ export interface HistoryEntry {
   display_track_id?: number | null;
   display_duration_secs?: number | null;
   display_format?: string | null;
+  display_media_type?: MediaType | null;
 }
 
 /** One page of a History view tab, plus the whole tab's row count (after the
@@ -254,6 +265,7 @@ export interface HistoryMostPlayed {
   display_track_id?: number | null;
   display_duration_secs?: number | null;
   display_format?: string | null;
+  display_media_type?: MediaType | null;
   // Latest play inside the window the row was counted over.
   last_played_at?: number | null;
 }
@@ -274,6 +286,7 @@ export interface LikedEntityInfo {
   track_id?: number | null;
   duration_secs?: number | null;
   format?: string | null;
+  media_type?: MediaType | null;
 }
 
 export interface HistoryArtistStats {
@@ -308,6 +321,9 @@ export interface ColumnConfig {
 }
 
 export type ViewMode = "basic" | "list" | "tiles";
+
+/** What a track is (`tracks.media_type`). */
+export type MediaType = "audio" | "video";
 
 // Mixtape file format types
 export type MixtapeType = "custom" | "album" | "best_of_artist";

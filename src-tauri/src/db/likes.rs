@@ -246,6 +246,7 @@ impl Database {
                 track_id: None,
                 duration_secs: None,
                 format: None,
+                media_type: None,
             });
         }
         if kind == "track" {
@@ -460,6 +461,7 @@ fn stamp_liked_tracks_from_library(conn: &Connection, rows: &mut [LikedEntityInf
             r.track_id = m.track_id;
             r.duration_secs = m.duration_secs;
             r.format = m.format.clone();
+            r.media_type = m.media_type.clone();
         }
         if let Some((album, album_artist)) = &m.album {
             r.album_title = Some(album.clone());

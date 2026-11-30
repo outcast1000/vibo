@@ -167,6 +167,7 @@ export function libraryShelfTrack(t: Track): PluginTrack {
     album_title: t.album_title ?? undefined,
     path: t.path,
     duration_secs: t.duration_secs ?? undefined,
+    ...(t.media_type ? { kind: t.media_type } : {}),
   };
 }
 
@@ -426,6 +427,7 @@ export function historyShelfTrack(h: HistoryMostPlayed): PluginTrack {
     album_title: h.display_album ?? undefined,
     album_artist_name: h.display_album_artist ?? undefined,
     path: h.display_path ?? undefined,
+    ...(h.display_media_type ? { kind: h.display_media_type } : {}),
   };
 }
 
@@ -438,7 +440,7 @@ export function historyShelfTrack(h: HistoryMostPlayed): PluginTrack {
 export function likedShelfTrack(r: LikedEntityInfo): PluginTrack {
   const path = r.path ?? undefined;
   const format = r.format ?? null;
-  const video = isVideoTrack({ format, path });
+  const video = isVideoTrack({ format, path, media_type: r.media_type ?? null });
   const dropImageUrl = video && isLocalTrack({ path });
   return {
     title: r.name,

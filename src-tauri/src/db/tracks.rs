@@ -20,16 +20,25 @@ const PATH_LOOKUP_CHUNK: usize = 500;
 /// its real dates at the next sync instead of keeping "the day Vibo first
 /// synced", which dated a whole first sync to one second and left the
 /// Recently added shelf in title order.
-const UPSERT_TRACK_SQL: &str =
-    "INSERT INTO tracks (path, title, artist_id, album_id, track_number, duration_secs, format, file_size, modified_at, collection_id, year, added_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, COALESCE(?12, strftime('%s', 'now')))
+///
+/// `?13` is the track's media type; `NULL` takes it from the format, which is
+/// right for every file on disk (the scanner, downloads, imports) — only a
+/// server that knows better (Jellyfin) names it.
+static UPSERT_TRACK_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "INSERT INTO tracks (path, title, artist_id, album_id, track_number, duration_secs, format, file_size, modified_at, collection_id, year, added_at, media_type)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, COALESCE(?12, strftime('%s', 'now')), COALESCE(?13, {}))
      ON CONFLICT(collection_id, path) DO UPDATE SET
         title=excluded.title, artist_id=excluded.artist_id, album_id=excluded.album_id,
         track_number=excluded.track_number,
         duration_secs=excluded.duration_secs, format=excluded.format,
         file_size=excluded.file_size, modified_at=excluded.modified_at,
-        year=excluded.year, added_at=COALESCE(?12, tracks.added_at)
-     RETURNING id";
+        year=excluded.year, added_at=COALESCE(?12, tracks.added_at),
+        media_type=excluded.media_type
+     RETURNING id",
+        super::media_type_from_format_sql("?7")
+    )
+});
 
 /// Everything the scanner learned about one media file, ready for the DB —
 /// tag reading (lofty) happens before this exists, so ingesting a batch is
@@ -158,7 +167,7 @@ impl Database {
     ) -> SqlResult<i64> {
         self.upsert_track_with_added_at(
             path, title, artist_id, album_id, track_number, duration_secs, format,
-            file_size, modified_at, collection_id, year, None,
+            file_size, modified_at, collection_id, year, None, None,
         )
     }
 
@@ -179,14 +188,15 @@ impl Database {
         collection_id: Option<i64>,
         year: Option<i32>,
         added_at: Option<i64>,
+        media_type: Option<&str>,
     ) -> SqlResult<i64> {
         let conn = self.conn.lock().unwrap();
         // RETURNING covers both the insert and the conflict-update path, so the
         // id comes back from the one statement instead of a follow-up SELECT
         // (this runs once per scanned file). SQLite ≥3.35, already required.
         let id: i64 = conn.query_row(
-            UPSERT_TRACK_SQL,
-            params![path, title, artist_id, album_id, track_number, duration_secs, format, file_size, modified_at, collection_id, year, added_at],
+            UPSERT_TRACK_SQL.as_str(),
+            params![path, title, artist_id, album_id, track_number, duration_secs, format, file_size, modified_at, collection_id, year, added_at, media_type],
             |row| row.get(0),
         )?;
         Ok(id)
@@ -226,11 +236,11 @@ impl Database {
                     Some(title) => Some(super::albums::get_or_create_album_conn(&tx, title, album_artist_id, f.year)?),
                     None => None,
                 };
-                let track_id: i64 = tx.prepare_cached(UPSERT_TRACK_SQL)?.query_row(
+                let track_id: i64 = tx.prepare_cached(UPSERT_TRACK_SQL.as_str())?.query_row(
                     params![
                         f.relative_path, f.title, artist_id, album_id, f.track_number,
                         f.duration_secs, f.format, f.file_size, f.modified_at, collection_id, f.year,
-                        None::<i64>
+                        None::<i64>, None::<&str>
                     ],
                     |row| row.get(0),
                 )?;
@@ -933,6 +943,18 @@ impl Database {
             }
         }
         Ok(out)
+    }
+
+    /// The stored media type of a server track (`"audio"` / `"video"`), or
+    /// `None` when the row is gone.
+    pub fn get_track_media_type_by_remote(&self, collection_id: i64, remote_track_id: &str) -> SqlResult<Option<String>> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT media_type FROM tracks WHERE collection_id = ?1 AND path = ?2 LIMIT 1",
+            params![collection_id, remote_track_id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
     }
 
     /// Returns the stored source format (file suffix, e.g. "mp3"/"flac") for a

@@ -655,11 +655,17 @@ export function useQueue(
   // not indexed: resolves are async and the row may have moved. Same-format
   // writes return the previous array so nothing re-renders. Persistence rides
   // the debounced main_playlist write, which already carries `format`.
-  function patchTrackFormat(key: string, format: string) {
+  /** A resolve learned an entry's container and/or media type (see
+   *  useStreamResolution's `onTrackFormatResolved`). */
+  function patchTrackFormat(key: string, media: { format?: string; media_type?: "audio" | "video" }) {
     setQueue(prev => {
       const i = prev.findIndex(t => t.key === key);
-      if (i < 0 || prev[i].format === format) return prev;
-      return prev.map((t, idx) => (idx === i ? { ...t, format } : t));
+      if (i < 0) return prev;
+      const t = prev[i];
+      const format = media.format ?? t.format;
+      const media_type = media.media_type ?? t.media_type ?? null;
+      if (t.format === format && (t.media_type ?? null) === media_type) return prev;
+      return prev.map((x, idx) => (idx === i ? { ...x, format, media_type } : x));
     });
   }
 
@@ -677,10 +683,12 @@ export function useQueue(
   // (a.mp3 → a.flac): every entry holding the old file URI follows it, or it
   // would stop resolving. Exact match, unlike rewritePathPrefix. Keeps the
   // previous array when nothing matches.
-  function replaceTrackPath(oldPath: string, newPath: string, format: string | null) {
+  function replaceTrackPath(oldPath: string, newPath: string, format: string | null, mediaType?: "audio" | "video" | null) {
     if (oldPath === newPath) return;
     setQueue(prev => prev.some(t => t.path === oldPath)
-      ? prev.map(t => t.path === oldPath ? { ...t, path: newPath, format: format ?? t.format } : t)
+      ? prev.map(t => t.path === oldPath
+        ? { ...t, path: newPath, format: format ?? t.format, media_type: mediaType ?? t.media_type ?? null }
+        : t)
       : prev);
   }
 

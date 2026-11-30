@@ -93,7 +93,10 @@ pub(super) fn radio_seed_quotas(count: u32) -> (u32, u32) {
     (count - discovery, discovery)
 }
 
-/// True when a `tracks.format` value names a video container.
+/// True when a `tracks.format` value names a video container — what the
+/// `media_type` backfill decides from (`media_type_from_format_sql`); a row's
+/// own answer is `media_type`.
+#[cfg(test)]
 fn is_video_format(format: Option<&str>) -> bool {
     format
         .map(|f| crate::scanner::VIDEO_EXTENSIONS.contains(&f.to_lowercase().as_str()))
@@ -116,7 +119,7 @@ fn history_album_sql(title_count: usize) -> String {
                 strip_diacritics(unicode_lower(COALESCE(ar.name, ''))), \
                 al.title, alar.name, \
                 CASE WHEN co.kind = 'local' THEN 0 WHEN co.kind IN ('subsonic', 'jellyfin') THEN 1 ELSE 2 END, \
-                al.id, {PATH_EXPR}, t.id, t.duration_secs, t.format \
+                al.id, {PATH_EXPR}, t.id, t.duration_secs, t.format, t.media_type \
            FROM tracks t \
            LEFT JOIN artists ar ON t.artist_id = ar.id \
            LEFT JOIN albums al ON t.album_id = al.id \
@@ -135,10 +138,11 @@ pub(super) struct HistoryLibraryMatch {
     pub(super) album: Option<(String, Option<String>)>,
     /// Scheme-prefixed path (`PATH_EXPR`) of the preferred library copy.
     pub(super) path: Option<String>,
-    /// That same copy's row id, length and format.
+    /// That same copy's row id, length, format and media type.
     pub(super) track_id: Option<i64>,
     pub(super) duration_secs: Option<f64>,
     pub(super) format: Option<String>,
+    pub(super) media_type: Option<String>,
 }
 
 /// Rank offset for a title-only match, so any copy matching title AND artist
@@ -160,6 +164,7 @@ fn apply_match(
     track_id: &mut Option<i64>,
     duration: &mut Option<f64>,
     format: &mut Option<String>,
+    media_type: &mut Option<String>,
 ) {
     if let Some((a, aa)) = &m.album {
         *album = Some(a.clone());
@@ -169,6 +174,7 @@ fn apply_match(
     *track_id = m.track_id;
     *duration = m.duration_secs;
     *format = m.format.clone();
+    *media_type = m.media_type.clone();
 }
 
 impl HistoryLibraryRow for HistoryEntry {
@@ -177,7 +183,8 @@ impl HistoryLibraryRow for HistoryEntry {
     }
     fn apply(&mut self, m: &HistoryLibraryMatch) {
         apply_match(m, &mut self.display_album, &mut self.display_album_artist, &mut self.display_path,
-            &mut self.display_track_id, &mut self.display_duration_secs, &mut self.display_format);
+            &mut self.display_track_id, &mut self.display_duration_secs, &mut self.display_format,
+            &mut self.display_media_type);
     }
 }
 
@@ -187,7 +194,8 @@ impl HistoryLibraryRow for HistoryMostPlayed {
     }
     fn apply(&mut self, m: &HistoryLibraryMatch) {
         apply_match(m, &mut self.display_album, &mut self.display_album_artist, &mut self.display_path,
-            &mut self.display_track_id, &mut self.display_duration_secs, &mut self.display_format);
+            &mut self.display_track_id, &mut self.display_duration_secs, &mut self.display_format,
+            &mut self.display_media_type);
     }
 }
 
@@ -261,10 +269,11 @@ pub(super) fn resolve_history_library(
                 row.get::<_, i64>(7)?,
                 row.get::<_, Option<f64>>(8)?,
                 row.get::<_, Option<String>>(9)?,
+                row.get::<_, String>(10)?,
             ))
         })?;
         for row in rows {
-            let (norm_title, norm_artist, album, album_artist, prio, album_id, path, track_id, duration, format) = row?;
+            let (norm_title, norm_artist, album, album_artist, prio, album_id, path, track_id, duration, format, media_type) = row?;
             // The IN list matches on title alone, so most rows here belong to a
             // different artist's same-titled track: those count only for an
             // artist-less play, and only when they are a video.
@@ -273,7 +282,7 @@ pub(super) fn resolve_history_library(
                 (exact, prio)
             } else {
                 let title_only = (norm_title, String::new());
-                if !is_video_format(format.as_deref()) || !wanted.contains(&title_only) {
+                if media_type != "video" || !wanted.contains(&title_only) {
                     continue;
                 }
                 (title_only, prio + TITLE_ONLY_TIER)
@@ -285,6 +294,7 @@ pub(super) fn resolve_history_library(
                 m.track_id = Some(track_id);
                 m.duration_secs = duration;
                 m.format = format;
+                m.media_type = Some(media_type);
             }
             if let (Some(album), Some(album_id)) = (album, album_id) {
                 if better(best_album.get(&key), prio, album_id) {
@@ -381,6 +391,7 @@ fn most_played_row(row: &rusqlite::Row) -> SqlResult<HistoryMostPlayed> {
         display_track_id: None,
         display_duration_secs: None,
         display_format: None,
+        display_media_type: None,
     })
 }
 
@@ -584,7 +595,7 @@ impl Database {
         // artist, or — for a seed the library lacks — no row and the artist
         // found by name.
         let (seed_id, seed_artist_id, seed_is_video) = match &seed {
-            Some(t) => (t.id, t.artist_id, is_video_format(t.format.as_deref())),
+            Some(t) => (t.id, t.artist_id, t.media_type == "video"),
             None => {
                 if canonical_artist.is_empty() {
                     return Ok(empty(false));
@@ -1423,6 +1434,7 @@ impl Database {
                     display_track_id: None,
                     display_duration_secs: None,
                     display_format: None,
+                    display_media_type: None,
                 })
             })?
             .collect::<SqlResult<Vec<_>>>()?;
@@ -1483,6 +1495,7 @@ impl Database {
                     display_track_id: None,
                     display_duration_secs: None,
                     display_format: None,
+                    display_media_type: None,
                 })
             })?
             .collect::<SqlResult<Vec<_>>>()?;
@@ -2476,12 +2489,13 @@ mod tests {
         assert_eq!(all.last().unwrap().played_at, 50);
     }
 
-    /// The audio/video split must name exactly what the scanner indexed as
-    /// video. These drifted twice (four-container copies against the scanner's
-    /// seven), which made .mkv/.avi/.wmv video to some surfaces and audio to
-    /// others. The shared items in db/mod.rs are now the only SQL source —
-    /// every media-type filter, collection stats, radio and auto-continue all
-    /// build from them.
+    /// The audio/video split reads `tracks.media_type`, and a row written with
+    /// no type of its own takes it from the format — which must name exactly
+    /// what the scanner indexes as video. The lists drifted twice (four-
+    /// container copies against the scanner's seven), which made .mkv/.avi/.wmv
+    /// video to some surfaces and audio to others. The shared items in db/mod.rs
+    /// are the only SQL source — every media-type filter, collection stats,
+    /// radio and auto-continue build from them.
     #[test]
     fn test_format_clauses_cover_every_scanned_video_extension() {
         for ext in crate::scanner::VIDEO_EXTENSIONS {
@@ -2492,13 +2506,8 @@ mod tests {
                 ext
             );
             assert!(
-                VIDEO_FORMAT_CLAUSE.contains(&quoted),
-                "video clause is missing {} — it must list every scanner::VIDEO_EXTENSIONS entry",
-                ext
-            );
-            assert!(
-                AUDIO_FORMAT_CLAUSE.contains(&quoted),
-                "audio clause fails to exclude {} — it must exclude every scanner::VIDEO_EXTENSIONS entry",
+                media_type_from_format_sql("x").contains(&quoted),
+                "the media-type derivation is missing {} — it must list every scanner::VIDEO_EXTENSIONS entry",
                 ext
             );
             assert!(
@@ -2507,6 +2516,8 @@ mod tests {
                 ext
             );
         }
+        assert_eq!(VIDEO_FORMAT_CLAUSE.as_str(), " AND t.media_type = 'video'");
+        assert_eq!(AUDIO_FORMAT_CLAUSE.as_str(), " AND t.media_type = 'audio'");
         assert_eq!(media_type_clause(Some("video")), VIDEO_FORMAT_CLAUSE.as_str());
         assert_eq!(media_type_clause(Some("audio")), AUDIO_FORMAT_CLAUSE.as_str());
         assert_eq!(media_type_clause(Some("anything-else")), "");

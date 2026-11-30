@@ -920,7 +920,7 @@ pub async fn extract_video_frames(
         // A Jellyfin video: the server's own artwork stands in for a cut frame —
         // nothing is decoded, and no ffmpeg is needed.
         if track.path.starts_with("jellyfin://") {
-            if !crate::jellyfin::is_video_format(track.format.as_deref()) {
+            if track.media_type != "video" {
                 return Err("Track is not a video".to_string());
             }
             let loc = resolve_server_location_parts(db, &track.path)?;
@@ -1346,7 +1346,7 @@ fn jellyfin_storyboard(
         return Ok(None);
     };
     let track = db.get_track_by_id(track_id).map_err(|e| e.to_string())?;
-    if !crate::jellyfin::is_video_format(track.format.as_deref()) {
+    if track.media_type != "video" {
         return Ok(None);
     }
     let Some(duration) = track.duration_secs.filter(|d| crate::storyboard::worth_generating(*d)) else {

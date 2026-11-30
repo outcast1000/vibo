@@ -754,10 +754,12 @@ pub(crate) fn server_stream_url(db: &Database, location: &str) -> Result<String,
     match loc.kind {
         ServerKind::Subsonic => Ok(subsonic_client_for(db, loc.collection_id)?.stream_url(&loc.remote_id)),
         ServerKind::Jellyfin => {
-            // Jellyfin serves a video only from `/Videos/`; the row's stored
-            // container says which it is (`jellyfin::video_container`).
-            let format = db.get_track_format_by_remote(loc.collection_id, &loc.remote_id).unwrap_or(None);
-            let video = crate::jellyfin::is_video_format(format.as_deref());
+            // Jellyfin serves a video only from `/Videos/`; the row's media
+            // type (the item's own type at sync) says which it is.
+            let video = db
+                .get_track_media_type_by_remote(loc.collection_id, &loc.remote_id)
+                .unwrap_or(None)
+                .is_some_and(|m| m == "video");
             Ok(jellyfin_client_for(db, loc.collection_id)?.stream_url_for(&loc.remote_id, video))
         }
     }

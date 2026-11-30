@@ -148,7 +148,7 @@ describe("chain order: the track's own source, then a library copy of it", () =>
     // The matched row's path + format ride along so a path-less track can be
     // reclassified from the copy that actually plays, and so `currentTrack`
     // learns the real file behind the play (Show in folder, the tag probe).
-    expect(out.patch).toEqual({ path: `file://${STALE_LIBRARY_PATH}`, format: "mp3" });
+    expect(out.patch).toEqual({ path: `file://${STALE_LIBRARY_PATH}`, format: "mp3", media_type: "audio" });
   });
 
   it("falls through a local row whose file is gone to the network copy", async () => {
@@ -268,7 +268,7 @@ describe("prefer video: the library's own video copy joins the video-first pass"
     expect(out.engineSource).toEqual({ kind: "file", path: LOCAL_VIDEO_PATH });
     // Reclassified from the copy that plays: real container, not the pass's
     // provisional "mp4" — and the path rides along for currentTrack enrichment.
-    expect(out.patch).toEqual({ path: `file://${LOCAL_VIDEO_PATH}`, format: "mkv" });
+    expect(out.patch).toEqual({ path: `file://${LOCAL_VIDEO_PATH}`, format: "mkv", media_type: "video" });
   });
 
   it("falls through to the track's own audio source when no video copy exists", async () => {
@@ -298,7 +298,7 @@ describe("classifying a plugin scheme from the file it resolves to", () => {
 
     const out = await resolve();
 
-    expect(out.patch).toEqual({ format: "mkv" });
+    expect(out.patch).toEqual({ format: "mkv", media_type: "video" });
   });
 
   it("leaves an audio file unpatched", async () => {
@@ -320,7 +320,7 @@ describe("classifying a plugin scheme from the file it resolves to", () => {
       uriResult: { url: "file://D:/Torrents/Concert.mkv" },
     });
 
-    expect((await resolve()).patch).toEqual({ format: "mkv" });
+    expect((await resolve()).patch).toEqual({ format: "mkv", media_type: "video" });
   });
 });
 

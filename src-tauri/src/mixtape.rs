@@ -275,6 +275,7 @@ where
                 thumb: None,
                 format: None,
                 image_url: None,
+                media_type: None,
             });
         }
 
@@ -831,6 +832,7 @@ mod tests {
                 thumb: None,
                 format: None,
                 image_url: None,
+                media_type: None,
             }],
         );
         assert_eq!(manifest.version, 1);
@@ -1106,6 +1108,7 @@ mod tests {
                 thumb: Some("../escape.jpg".into()),
                 format: None,
                 image_url: None,
+                media_type: None,
             }],
         );
         {
@@ -1233,6 +1236,7 @@ mod tests {
                     thumb: Some(thumb.into()),
                     format: None,
                     image_url: None,
+                    media_type: None,
                 }],
             );
             let mut zip = ZipWriter::new(File::create(&path).unwrap());
@@ -1283,6 +1287,7 @@ mod tests {
             thumb: None,
             format: None,
             image_url: None,
+            media_type: None,
         };
         let manifest = build_manifest(
             "Gap".into(),

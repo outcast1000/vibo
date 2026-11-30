@@ -208,6 +208,9 @@ pub struct Track {
     /// from `artist_name` on compilations; queue/art/navigation surfaces use it
     /// (falling back to `artist_name`) so a VA track points at the merged album.
     pub album_artist_name: Option<String>,
+    /// `"audio"` or `"video"` (`tracks.media_type`) — what the track is. The
+    /// one answer to "is this a video?"; `format` is only the file's container.
+    pub media_type: String,
 }
 
 /// A generated "Forgotten favorites" mix on Home, grouped by `tag` (None for
@@ -423,6 +426,8 @@ pub struct HistoryEntry {
     pub display_track_id: Option<i64>,
     pub display_duration_secs: Option<f64>,
     pub display_format: Option<String>,
+    /// That copy's `media_type`, so a history row knows a video without its file.
+    pub display_media_type: Option<String>,
 }
 
 /// A single play row, stripped to only what bulk listening-pattern aggregation
@@ -461,6 +466,7 @@ pub struct HistoryMostPlayed {
     pub display_track_id: Option<i64>,
     pub display_duration_secs: Option<f64>,
     pub display_format: Option<String>,
+    pub display_media_type: Option<String>,
     /// Latest play inside the window the row was counted over (all time for
     /// the all-time lists).
     pub last_played_at: Option<i64>,
@@ -489,6 +495,8 @@ pub struct LikedEntityInfo {
     pub track_id: Option<i64>,
     pub duration_secs: Option<f64>,
     pub format: Option<String>,
+    /// That copy's `media_type`.
+    pub media_type: Option<String>,
 }
 
 /// One row of the durable `entity_likes` table, dumped verbatim for the
@@ -723,6 +731,11 @@ pub struct BundleTrack {
     /// through to the next candidate, then the placeholder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_url: Option<String>,
+    /// `"audio"` / `"video"` when the entry knows — what it is, apart from its
+    /// container (`format`). Optional so older manifests read unchanged; the
+    /// frontend then falls back to the format and the path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_type: Option<String>,
     // No `file_size`: the queue row looks the size up (`queue_entry_file_size`)
     // rather than trusting a copy. Manifests written while the field existed
     // still carry it; serde ignores it.
@@ -953,6 +966,7 @@ mod bundle_track_wire_tests {
             thumb: None,
             format: None,
             image_url: None,
+            media_type: None,
         };
         let json = serde_json::to_string(&exported).unwrap();
         assert!(!json.contains("image_url"), "leaked image_url: {json}");
@@ -974,6 +988,7 @@ mod bundle_track_wire_tests {
             thumb: None,
             format: None,
             image_url: Some("https://cdn.example/art.jpg".into()),
+            media_type: None,
         };
         let json = serde_json::to_string(&queued).unwrap();
         let back: BundleTrack = serde_json::from_str(&json).unwrap();

@@ -380,7 +380,7 @@ pub async fn jellyfin_item_info(
                 .find_tracks_by_metadata(&title, artist_name.as_deref(), None)
                 .map_err(|e| e.to_string())?
                 .into_iter()
-                .find(|t| t.path.starts_with("jellyfin://") && crate::jellyfin::is_video_format(t.format.as_deref()))
+                .find(|t| t.path.starts_with("jellyfin://") && t.media_type == "video")
                 .map(|t| t.path),
         };
         let Some(location) = location else { return Ok(None) };

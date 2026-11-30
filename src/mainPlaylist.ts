@@ -18,6 +18,9 @@ export interface ManifestTrack {
    *  queue never sets: Rust names that from `file`). Optional so manifests
    *  written before it existed restore unchanged. */
   image_url?: string | null;
+  /** `"audio"` / `"video"` when the entry knows (Rust `BundleTrack`). Optional
+   *  so manifests written before it existed restore unchanged. */
+  media_type?: string | null;
   // No `file_size`: the queue row looks it up instead. Manifests written while
   // it existed still carry one; it is ignored.
 }
@@ -153,6 +156,7 @@ export function buildManifest(queue: QueueTrack[], context: PlaylistContext | nu
       // shared MixtapeTrack type for mixtape export, which sets it itself.
       thumb: null,
       format: t.format,
+      ...(t.media_type ? { media_type: t.media_type } : {}),
       // Persisted so a **path-less** entry keeps its art across a restart —
       // that entry can have no cached thumb, because the thumb filename is
       // derived from the file URI and there is no URI to key one under (see the
@@ -212,6 +216,7 @@ export function tracksFromManifest(manifest: Manifest): QueueTrack[] {
     // stored omit the field → null (audio default). isVideoTrack reads this, so
     // dropping it would misclassify a restored video as audio after restart.
     format: m.format ?? null,
+    media_type: m.media_type === "video" || m.media_type === "audio" ? m.media_type : null,
     // Seeded from the entry's OWN `image_url`, never from `m.thumb`: the on-disk
     // thumbnail is resolved separately through `thumbInfo` (seeded from
     // `main_playlist_read` on restore, and from `main-playlist-thumb-ready`

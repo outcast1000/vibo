@@ -136,7 +136,7 @@ const TRACK_SELECT: &str = concat!(
     ", \
      t.title, t.artist_id, ar.name, t.album_id, al.title, COALESCE(t.year, al.year), \
      t.track_number, t.duration_secs, t.format, t.file_size, t.collection_id, co.name, t.liked, \
-     t.added_at, t.modified_at, aar.name \
+     t.added_at, t.modified_at, aar.name, t.media_type \
      FROM tracks t LEFT JOIN artists ar ON t.artist_id = ar.id LEFT JOIN albums al ON t.album_id = al.id \
      LEFT JOIN artists aar ON al.artist_id = aar.id \
      LEFT JOIN collections co ON t.collection_id = co.id");
@@ -218,14 +218,18 @@ static VIDEO_FORMAT_LIST: LazyLock<String> = LazyLock::new(|| {
         .collect::<Vec<_>>()
         .join(",")
 });
-static VIDEO_FORMAT_CLAUSE: LazyLock<String> =
-    LazyLock::new(|| format!(" AND LOWER(t.format) IN ({})", *VIDEO_FORMAT_LIST));
-static AUDIO_FORMAT_CLAUSE: LazyLock<String> = LazyLock::new(|| {
-    format!(
-        " AND (t.format IS NULL OR LOWER(t.format) NOT IN ({}))",
-        *VIDEO_FORMAT_LIST
-    )
-});
+/// `tracks.media_type` for a row written with no type of its own: video when
+/// its container is one the scanner calls video. Used by `UPSERT_TRACK_SQL`
+/// and the manifest upsert (on their format parameter) and by the backfill
+/// (on the column).
+pub(crate) fn media_type_from_format_sql(format_expr: &str) -> String {
+    format!("CASE WHEN LOWER(COALESCE({format_expr}, '')) IN ({}) THEN 'video' ELSE 'audio' END", *VIDEO_FORMAT_LIST)
+}
+// The media split reads `tracks.media_type`, not the format: a server's video
+// has no reliable container name (Jellyfin reports ffprobe's, or none), and a
+// guessed one would also name the download.
+static VIDEO_FORMAT_CLAUSE: LazyLock<String> = LazyLock::new(|| " AND t.media_type = 'video'".to_string());
+static AUDIO_FORMAT_CLAUSE: LazyLock<String> = LazyLock::new(|| " AND t.media_type = 'audio'".to_string());
 
 /// WHERE fragment (against `tracks` aliased `t`) for a `media_type` filter
 /// value; empty for anything other than "audio"/"video".
@@ -273,6 +277,7 @@ fn track_from_row(row: &rusqlite::Row) -> rusqlite::Result<Track> {
         added_at: row.get(15)?,
         modified_at: row.get(16)?,
         album_artist_name: row.get(17)?,
+        media_type: row.get(18)?,
     })
 }
 
@@ -708,6 +713,7 @@ impl Database {
                 liked         INTEGER NOT NULL DEFAULT 0,
                 year          INTEGER,
                 extra_tags    TEXT,
+                media_type    TEXT NOT NULL DEFAULT 'audio',
                 UNIQUE(collection_id, path)
             );
 
@@ -1024,6 +1030,24 @@ impl Database {
     /// data pass with a `__core__` marker in plugin_storage (`run_once`), like
     /// the ones below. `recompute_counts()` runs separately at startup.
     fn run_migrations(&self) -> SqlResult<()> {
+        // `tracks.media_type`: what a track is, apart from its container
+        // (models.rs `Track::media_type`). Filled from the format, the way
+        // every surface read it before, so nothing moves. Schema-presence
+        // detected.
+        {
+            let conn = self.conn.lock().unwrap();
+            let has: bool = conn
+                .prepare("SELECT 1 FROM pragma_table_info('tracks') WHERE name = 'media_type'")?
+                .exists([])?;
+            if !has {
+                conn.execute_batch(&format!(
+                    "ALTER TABLE tracks ADD COLUMN media_type TEXT NOT NULL DEFAULT 'audio';
+                     UPDATE tracks SET media_type = {};",
+                    media_type_from_format_sql("format")
+                ))?;
+            }
+        }
+
         // Entity keys trim their segments (`likes::norm_segment`), matching
         // the Vibo Community server. Likes stored under a padded name move to
         // the trimmed key once.

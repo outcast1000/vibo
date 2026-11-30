@@ -946,9 +946,9 @@ mod tests {
             ("lyrics".into(), "Lyrics".into(), "track".into(), "lyrics".into(), "lyrics-ovh".into(), 7776000, 200, 300, String::new()),
         ])
         .unwrap();
-        let ids: Vec<i64> = db.info_get_types_for_entity("track").unwrap().into_iter()
-            .find(|t| t.0 == "lyrics").unwrap().5.into_iter().map(|(_, id)| id).collect();
-        let (core, lrclib, ovh) = (ids[0], ids[1], ids[2]);
+        let rows = db.info_get_types_for_entity("track").unwrap().into_iter().find(|t| t.0 == "lyrics").unwrap().5;
+        let id_of = |p: &str| rows.iter().find(|(pid, _)| pid == p).map(|(_, id)| *id).unwrap();
+        let (core, lrclib, ovh) = (id_of("core:local-lyrics"), id_of("lrclib"), id_of("lyrics-ovh"));
         let collection = db
             .add_collection("local", "t", Some(root.to_str().unwrap()), None, None, None, None, None)
             .unwrap();

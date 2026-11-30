@@ -171,6 +171,13 @@ export function unownedSchemeLabel(scheme: string): string {
   return `No installed plugin can play ${scheme}:// links`;
 }
 
+/** What a resolve learned about an entry's media: its real container and/or
+ *  whether it is a video (`onTrackFormatResolved`). */
+export interface TrackMediaPatch {
+  format?: string;
+  media_type?: "audio" | "video";
+}
+
 interface UseStreamResolutionDeps {
   /** Created in App (must precede `usePlayback`, which consumes it). This hook
    * assigns its `.current` to the real resolver once plugins are available. */
@@ -212,7 +219,7 @@ interface UseStreamResolutionDeps {
    * delete/download/export act on. `localPath` is where the resolution landed
    * on THIS disk (from the attributed file:// sourceUrl), or null — it lets the
    * caller grab a video frame for the queue row's thumb. */
-  onTrackFormatResolved?: (key: string, format: string, localPath: string | null) => void;
+  onTrackFormatResolved?: (key: string, media: TrackMediaPatch, localPath: string | null) => void;
 }
 
 /**
@@ -536,7 +543,7 @@ export function useStreamResolution({
               // sourceUrl, so this works on plugins that shipped before any of it.
               if (!isVideoTrack(track)) {
                 const container = videoContainerFromPath(attributed);
-                if (container) nativeEntry.patch = { ...nativeEntry.patch, format: container };
+                if (container) nativeEntry.patch = { ...nativeEntry.patch, format: container, media_type: "video" };
               }
               return resolved;
             },
@@ -601,20 +608,21 @@ export function useStreamResolution({
             if (videoOnly && !result.video) throw new ResolverMiss("miss", "No video stream");
             if (result.sourceUrl) entry.sourceUrl = result.sourceUrl;
             // A resolver that honored the "prefer video" hint flags its result
-            // as video; reclassify the track (format → mp4) so it routes to the
-            // theater. Resolvers that ignore the hint omit the flag → plays as
-            // whatever it normally would (audio), no theater.
+            // as video; reclassify the track (media type → video) so it routes
+            // to the theater. No container is invented for it. Resolvers that
+            // ignore the hint omit the flag → plays as whatever it normally
+            // would (audio), no theater.
             if (result.video) {
-              entry.patch = { ...entry.patch, format: "mp4" };
+              entry.patch = { ...entry.patch, media_type: "video" };
             } else if (result.video === false && isVideoTrack(track)) {
               // The exact video source was unavailable and this resolver fell
               // back to a NON-video copy (e.g. the library's audio version of a
               // VPN-blocked YouTube video). Reclassify the played track to audio
               // so it plays without the native video layer — otherwise the mpv
               // engine renders video:true over an audio stream and the video
-              // window lingers showing black / the previous frame. `format` is
-              // authoritative in isVideoTrack, so a real audio format flips it.
-              entry.patch = { ...entry.patch, format: result.format || "m4a" };
+              // window lingers showing black / the previous frame. The media
+              // type answers isVideoTrack first, so it flips it.
+              entry.patch = { ...entry.patch, media_type: "audio", ...(result.format ? { format: result.format } : {}) };
               entry.fellBackToAudio = true;
             }
             if (isBuiltinLibrary) {
@@ -622,13 +630,13 @@ export function useStreamResolution({
               // A local library match carries the file's path + real format so
               // the play path can enrich `currentTrack` (Show in folder, the
               // tag/audio-props probe) and re-classify a path-less track from
-              // the copy that actually plays. The row's real container also
-              // outranks the hardcoded "mp4" the video branch above guessed.
+              // the copy that actually plays, its real container and type.
               if (result.url.startsWith("file://")) {
                 entry.patch = {
                   ...entry.patch,
                   path: result.url,
                   ...(result.format ? { format: result.format } : {}),
+                  ...(result.format ? { media_type: isVideoTrack({ format: result.format }) ? "video" : "audio" } : {}),
                 };
               }
             }
@@ -876,10 +884,13 @@ export function useStreamResolution({
         // Tell the queue entry its real container (see onTrackFormatResolved).
         // Preloads count too — the next row learning it is a video early is
         // exactly the point.
-        if (out.patch?.format) {
+        if (out.patch?.format || out.patch?.media_type) {
           const su = out.meta?.sourceUrl ?? null;
           const localPath = su && su.startsWith("file://") ? su.slice("file://".length) || null : null;
-          onTrackFormatResolvedRef.current?.(key, out.patch.format, localPath);
+          const media: TrackMediaPatch = {};
+          if (out.patch.format) media.format = out.patch.format;
+          if (out.patch.media_type) media.media_type = out.patch.media_type;
+          onTrackFormatResolvedRef.current?.(key, media, localPath);
         }
         if (out.src) {
           if (resolveCacheRef.current.size >= RESOLVE_CACHE_MAX) resolveCacheRef.current.clear();

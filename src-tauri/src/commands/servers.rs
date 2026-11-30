@@ -35,7 +35,7 @@ pub async fn get_server_lyrics(
                 break;
             }
             if is_server_location(&t.path)
-                && !crate::jellyfin::is_video_format(t.format.as_deref())
+                && t.media_type != "video"
                 && !locations.contains(&t.path)
             {
                 locations.push(t.path);

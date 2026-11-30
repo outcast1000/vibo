@@ -13,11 +13,22 @@ function extensionFromPath(path: string): string {
   return clean.slice(dot + 1).toLowerCase();
 }
 
-export function isVideoTrack(track: { format: string | null; path?: string | null }): boolean {
+export function isVideoTrack(track: {
+  format: string | null;
+  path?: string | null;
+  media_type?: string | null;
+  /** A plugin track's `kind`, the same answer by another name. */
+  kind?: string | null;
+}): boolean {
+  // The track's own media type answers first (`tracks.media_type`): a server
+  // video may have no container a list could recognise.
+  const type = track.media_type ?? track.kind;
+  if (type === "video") return true;
+  if (type === "audio") return false;
   const format = track.format?.toLowerCase() ?? "";
-  // A known format is authoritative — a real audio file with a misleading name
-  // must not be treated as video. Only fall back to the path extension when the
-  // format is absent (e.g. queue tracks built from path-less plugin metadata).
+  // Without one, a known format is authoritative — a real audio file with a
+  // misleading name must not be treated as video. Only fall back to the path
+  // extension when the format is absent too (a path-less plugin entry).
   if (format) return VIDEO_FORMATS.includes(format);
   return track.path ? VIDEO_FORMATS.includes(extensionFromPath(track.path)) : false;
 }

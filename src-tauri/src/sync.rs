@@ -105,6 +105,9 @@ pub fn sync_collection(
                 // The server's date, so Recently added reflects when music
                 // reached the server rather than when Vibo first synced it.
                 track.created.or(album.created),
+                // From the suffix, as a file's: a Subsonic server that serves
+                // video (Airsonic) names it by its container.
+                None,
             ) {
                 // Tag from track genre or album genre — split like a file's
                 // genre ("Rock; Metal" is two tags, not one).

@@ -7,6 +7,7 @@ import { renderHook, act, cleanup } from "@testing-library/react";
 import { useRef } from "react";
 import { describeQuality, lengthWarning, isTrackBeingReplaced } from "../utils/replaceTrackFile";
 import { useQueue } from "../hooks/useQueue";
+import { isVideoTrack } from "../utils";
 import type { QueueTrack } from "../types";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -112,5 +113,19 @@ describe("useQueue.replaceTrackPath", () => {
     expect(c.path).toBe("file:///music/Sultans of Swing.flac");
     expect(b.path).toBe("file:///music/Sultans of Swing.mp3x");
     expect(b.format).toBe("mp3");
+  });
+
+  it("takes the new file's media type, so a video replaced by audio stops being a video", () => {
+    const hook = mountQueue();
+    act(() => {
+      hook.result.current.enqueueTracks([
+        entry({ key: "q:1", path: "file:///music/Clip.mp4", format: "mp4", media_type: "video" }),
+      ]);
+    });
+    act(() => { hook.result.current.replaceTrackPath("file:///music/Clip.mp4", "file:///music/Clip.flac", "flac", "audio"); });
+    const [a] = hook.result.current.queue;
+    expect(a.path).toBe("file:///music/Clip.flac");
+    expect(a.media_type).toBe("audio");
+    expect(isVideoTrack(a)).toBe(false);
   });
 });

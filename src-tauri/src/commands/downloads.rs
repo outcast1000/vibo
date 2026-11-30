@@ -52,6 +52,10 @@ pub(crate) fn resolve_server_download_target(
 
     if loc.kind == ServerKind::Jellyfin {
         let client = jellyfin_client_for(db, collection_id)?;
+        let video = db
+            .get_track_media_type_by_remote(collection_id, &remote_track_id)
+            .unwrap_or(None)
+            .is_some_and(|m| m == "video");
         let dl_format = format
             .and_then(|f| DownloadFormat::from_str(f).ok())
             .unwrap_or(DownloadFormat::Flac);
@@ -60,11 +64,10 @@ pub(crate) fn resolve_server_download_target(
             // static stream returns the source file byte for byte and, unlike
             // `/Items/{id}/Download`, needs no download permission on the user.
             DownloadFormat::Flac => ServerDownloadTarget {
-                url: client.stream_url_for(
-                    &remote_track_id,
-                    crate::jellyfin::is_video_format(source_suffix.as_deref()),
-                ),
-                ext: source_suffix.unwrap_or_else(|| "auto".to_string()),
+                url: client.stream_url_for(&remote_track_id, video),
+                // No container on record: "auto" ends in the audio fallback
+                // (`format_fallback_extension`), so a video is named as one.
+                ext: source_suffix.unwrap_or_else(|| if video { "mp4" } else { "auto" }.to_string()),
             },
             // A mixtape export's MP3 / AAC: the server transcodes. AAC as ADTS
             // (`.aac`) — an M4A can't be streamed out of a transcoder unfragmented.

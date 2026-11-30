@@ -16,6 +16,7 @@ import type {
 } from "../types/plugin";
 import type { GallerySkinEntry, SkinInfo } from "../types/skin";
 import { resolveShelfPlayAction } from "./homeShelfPlay";
+import { isVideoTrack } from "../utils";
 import { validateSkin } from "../skinUtils";
 import { SKIN_COLOR_KEYS } from "../types/skin";
 import { stabilityTier } from "./pluginStability";
@@ -689,7 +690,7 @@ export function serializeCatalogTracks(
       artistName: t.artist_name ?? null,
       albumTitle: t.album_title ?? null,
       durationSecs: t.duration_secs ?? null,
-      video: t.format === "mp4",
+      video: isVideoTrack(t),
       ...(snippet ? { snippet } : {}),
     };
   });

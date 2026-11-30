@@ -209,32 +209,40 @@ pub(crate) fn audio_container(raw: &str) -> Option<String> {
     entries.into_iter().next()
 }
 
-/// The container to store as a video item's `tracks.format`: one the app
-/// knows as video (`scanner::VIDEO_EXTENSIONS`). ffprobe's names are mapped
-/// (`matroska` → `mkv`); a video whose container names nothing the app knows
-/// is stored as `mp4` so it still plays as video — what decides how it plays
-/// is mpv, which reads the stream itself.
-pub(crate) fn video_container(raw: Option<&str>) -> String {
+/// The container to store as a video item's `tracks.format` — its real one,
+/// as a file extension, or `None` when Jellyfin names none. ffprobe's names
+/// are mapped to extensions (`matroska` → `mkv`, `mpegts` → `ts`, `mpeg` →
+/// `mpg`; in its MP4 list "mov,mp4,m4a,…" `mp4` is the truer name); a
+/// container the scanner doesn't list is kept as named, since it is still the
+/// file's (it names a download). It never decides that the item is a video —
+/// the item's type does (`tracks.media_type`) — so nothing is guessed.
+pub(crate) fn video_container(raw: Option<&str>) -> Option<String> {
     let entries: Vec<String> = raw
         .unwrap_or("")
         .split(',')
         .map(|e| e.trim().trim_start_matches('.').to_ascii_lowercase())
-        .map(|e| if e == "matroska" { "mkv".to_string() } else { e })
+        .map(|e| match e.as_str() {
+            "matroska" => "mkv".to_string(),
+            "mpegts" => "ts".to_string(),
+            "mpeg" => "mpg".to_string(),
+            _ => e,
+        })
         .filter(|e| !e.is_empty())
         .collect();
-    // In ffprobe's MP4 list ("mov,mp4,m4a,…") `mp4` is the truer name.
     if entries.iter().any(|e| e == "mp4") {
-        return "mp4".to_string();
+        return Some("mp4".to_string());
     }
+    let looks_like_an_extension = |e: &String| (2..=5).contains(&e.len()) && e.chars().all(|c| c.is_ascii_alphanumeric());
     entries
-        .into_iter()
+        .iter()
         .find(|e| crate::scanner::VIDEO_EXTENSIONS.contains(&e.as_str()))
-        .unwrap_or_else(|| "mp4".to_string())
+        .or_else(|| entries.iter().find(|e| looks_like_an_extension(e)))
+        .cloned()
 }
 
-/// Whether a stored `tracks.format` is a video container.
-pub(crate) fn is_video_format(format: Option<&str>) -> bool {
-    format.is_some_and(|f| crate::scanner::VIDEO_EXTENSIONS.contains(&f.to_ascii_lowercase().as_str()))
+/// The `tracks.media_type` a Jellyfin item is stored with.
+pub(crate) fn media_type_of(track: &JellyfinTrack) -> &'static str {
+    if track.is_video { "video" } else { "audio" }
 }
 
 /// A track's first artist that isn't a placeholder ("Unknown Artist").
@@ -347,7 +355,7 @@ pub(crate) fn parse_track(v: &Value) -> Option<JellyfinTrack> {
     let is_video = str_field(v, "Type").is_some_and(|t| t != "Audio")
         || str_field(v, "MediaType").as_deref() == Some("Video");
     let container = if is_video {
-        Some(video_container(raw_container.as_deref()))
+        video_container(raw_container.as_deref())
     } else {
         raw_container.as_deref().and_then(audio_container)
     };
@@ -1028,6 +1036,8 @@ pub fn sync_collection(
                 Some(collection_id),
                 track.year,
                 track.created,
+                // The item's own type, never inferred from its container.
+                Some(media_type_of(track)),
             ) {
                 Ok(track_db_id) => {
                     for genre in &track.genres {
@@ -1204,16 +1214,25 @@ mod tests {
     fn test_video_items_are_stored_with_a_video_container() {
         let movie = parse_track(&json!({ "Id": "m", "Name": "Heat", "Type": "Movie", "Container": "mkv", "ProductionYear": 1995 })).unwrap();
         assert!(movie.is_video);
+        assert_eq!(media_type_of(&movie), "video");
         assert_eq!(movie.container.as_deref(), Some("mkv"));
         assert!(movie.artists.is_empty());
         let mv = parse_track(&json!({ "Id": "v", "Type": "MusicVideo", "Container": "mov,mp4,m4a,3gp,3g2,mj2" })).unwrap();
         assert_eq!(mv.container.as_deref(), Some("mp4"), "an MP4 video stays video, never m4a");
         let song = parse_track(&json!({ "Id": "s", "Type": "Audio", "Container": "mov,mp4,m4a" })).unwrap();
         assert!(!song.is_video);
+        assert_eq!(media_type_of(&song), "audio");
         assert_eq!(song.container.as_deref(), Some("m4a"));
-        assert_eq!(video_container(Some("matroska,webm")), "mkv");
-        assert_eq!(video_container(None), "mp4");
-        assert!(is_video_format(Some("MKV")) && !is_video_format(Some("flac")) && !is_video_format(None));
+        assert_eq!(video_container(Some("matroska,webm")).as_deref(), Some("mkv"));
+        // No container the app knows: left empty, never guessed — the item's
+        // type still makes it a video.
+        let ts = parse_track(&json!({ "Id": "t", "Type": "Video", "Container": "mpegts" })).unwrap();
+        assert_eq!(ts.container.as_deref(), Some("ts"), "a container the scanner doesn't list is still the file's");
+        assert_eq!(media_type_of(&ts), "video");
+        let odd = parse_track(&json!({ "Id": "o", "Type": "Video", "Container": "raw_dv_stream" })).unwrap();
+        assert_eq!(odd.container, None, "nothing that reads as an extension: left empty");
+        assert_eq!(media_type_of(&odd), "video", "the type still makes it a video");
+        assert_eq!(video_container(None), None);
     }
 
     #[test]
@@ -1443,6 +1462,7 @@ mod tests {
             assert!(tags.contains(&name.to_string()), "{name} missing from {tags:?}");
         }
         assert_eq!(heat.format.as_deref(), Some("mkv"));
+        assert_eq!(heat.media_type, "video", "named by the item type");
         let ashes = tracks.iter().find(|t| t.title == "Ashes").unwrap();
         assert_eq!(ashes.album_id, None, "[Unknown Album] is no album");
         assert_eq!(ashes.artist_name.as_deref(), Some("Mono"));
