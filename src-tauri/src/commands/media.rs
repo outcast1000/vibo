@@ -892,9 +892,10 @@ pub fn get_video_frames(
     })
 }
 
-/// Width a Jellyfin video's stand-in thumbnail is fetched at — the ~720px
-/// short edge a cut frame gets, for a 16:9 picture.
-const JELLYFIN_ARTWORK_WIDTH: u32 = 1280;
+/// Width a Jellyfin video's stand-in thumbnail is fetched at — the 1080p cap a
+/// cut frame gets, for a 16:9 picture. `maxWidth` only shrinks, so a smaller
+/// backdrop comes back at its own size.
+const JELLYFIN_ARTWORK_WIDTH: u32 = 1920;
 /// A Jellyfin image fetch's budget: the frame queue is serial, so a dead
 /// server must not hold every thumbnail behind it.
 const JELLYFIN_ART_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);

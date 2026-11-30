@@ -17,22 +17,29 @@ const FRAME_POSITIONS: [f64; FRAME_COUNT] = [0.10];
 // reach anyone who already has a cache, which is the whole library.
 // v2 = the display-aspect scaling below; v1 frames were cut with `scale=-2:720`, which
 // stretched anamorphic sources.
+//
+// Deliberately NOT bumped for the 1080p cap below (it replaced a fixed 720 short
+// edge): frames already cut at 720 look fine, and a bump would re-cut every video
+// in the library. Only newly cut frames get the new size.
 const FRAME_RECIPE: u32 = 2;
 // Around each position we decode a short window and let ffmpeg's `thumbnail`
 // filter pick the most representative (non-black, non-blurry) frame in it.
 const WINDOW_SECS: f64 = 2.0;
 // `thumbnail=50` analyzes ~50 frames per window and emits the most
-// representative one; the scale targets the short edge at ~720px so the
-// 220px square hero crop stays sharp on retina (up to ~660 device px), at
-// negligible disk cost vs. native resolution.
+// representative one. It is kept at the source's own resolution — never upscaled,
+// so a 480p video keeps a 480p frame — up to a 1080 short edge: Track Details and
+// the Home carousel draw it as a full-width background, where 720 was soft, but it
+// sits under a scrim or blur there, so 4K would buy nothing visible for ~4x the
+// decoded memory (33 MB vs 8 MB a frame).
 //
 // The width comes from `dar` — the source's DISPLAY aspect — not from its stored
 // width/height. An anamorphic source (a DVD rip, a DVB capture, some phone video)
 // stores non-square pixels, so the plain `scale=-2:720` this replaced reproduced that
 // squeeze faithfully and the frame came out stretched against the video the player
-// showed. `trunc(.../2)*2` keeps the width even for yuvj420p; `setsar=1` stops the
+// showed. `trunc(.../2)*2` keeps both sides even for yuvj420p; `setsar=1` stops the
 // encoder recording a non-square ratio that nothing downstream reads.
-const SCALE_FILTER: &str = "thumbnail=50,scale=trunc(720*dar/2)*2:720,setsar=1";
+const SCALE_FILTER: &str =
+    "thumbnail=50,scale=trunc(min(1080\\,ih)*dar/2)*2:trunc(min(1080\\,ih)/2)*2,setsar=1";
 
 pub(crate) fn ffmpeg_command() -> std::process::Command {
     dependencies::command_with_path("ffmpeg")
@@ -464,6 +471,54 @@ mod tests {
             assert!(len > 0, "frame {p} must not be empty");
         }
         assert!(get_cached_frames(dir.path(), 31).is_some(), "and it must be served from the cache");
+    }
+
+    /// An image's pixel size, read off ffmpeg's stream line (`…, 852x480, …`) — the
+    /// `image` crate here has no WebP decoder.
+    fn image_size(path: &str) -> (u32, u32) {
+        let out = ffmpeg_command().args(["-hide_banner", "-i", path]).output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let line = stderr.lines().find(|l| l.contains("Video:")).expect("no video stream line");
+        line.split([',', ' '])
+            .find_map(|tok| {
+                let (w, h) = tok.split_once('x')?;
+                Some((w.parse().ok()?, h.parse().ok()?))
+            })
+            .expect("no size on the stream line")
+    }
+
+    /// The frame keeps the source's own size — never upscaled — up to 1080p, and
+    /// follows the DISPLAY aspect (an anamorphic 720x480 DVD frame at 32:27 pixels
+    /// shows as 16:9, i.e. 852x480).
+    #[test]
+    fn test_frame_size_is_the_source_capped_at_1080p() {
+        if !is_ffmpeg_available() {
+            eprintln!("[video-frames-test] SKIPPED — ffmpeg not available");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let cases: [(&str, Option<&str>, (u32, u32)); 4] = [
+            ("2560x1440", None, (1920, 1080)),
+            ("1920x1080", None, (1920, 1080)),
+            ("640x360", None, (640, 360)),
+            ("720x480", Some("32/27"), (852, 480)),
+        ];
+        for (n, (size, sar, want)) in cases.into_iter().enumerate() {
+            let clip = dir.path().join(format!("clip{n}.mp4"));
+            let mut src = format!("testsrc2=size={size}:rate=24:duration=5,format=yuv420p");
+            if let Some(sar) = sar {
+                src.push_str(&format!(",setsar={sar}"));
+            }
+            let encoded = ffmpeg_command()
+                .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", &src, "-c:v", "mpeg4", "-q:v", "4", "-y"])
+                .arg(&clip)
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            assert!(encoded, "failed to encode the {size} test clip");
+            let (paths, _) = extract_frames(dir.path(), 100 + n as i64, &clip).unwrap();
+            assert_eq!(image_size(&paths[0]), want, "frame of a {size} source");
+        }
     }
 
     /// Deleting a track that has no extraction running must not block or leave a
