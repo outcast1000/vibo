@@ -970,6 +970,43 @@ impl Database {
                  ON CONFLICT(type_id, plugin_id) DO NOTHING",
                 [],
             )?;
+            // Built-in "Your server" lyrics provider: the lyrics the media
+            // server holding the song keeps (OpenSubsonic getLyricsBySongId,
+            // Jellyfin /Audio/{id}/Lyrics), answered by the frontend's
+            // invokeInfoFetch core branch via `get_server_lyrics`. Priority 60:
+            // after the song's own files, before the web plugins (lrclib 100).
+            // A song with no server copy answers from the database at once.
+            conn.execute(
+                "INSERT INTO information_types
+                     (type_id, name, entity, display_kind, plugin_id, ttl, sort_order, priority, active, description)
+                 VALUES ('lyrics', 'Lyrics', 'track', 'lyrics', 'core:server-lyrics', 7776000, 200, 60, 1,
+                         'Song lyrics, synced or plain text')
+                 ON CONFLICT(type_id, plugin_id) DO NOTHING",
+                [],
+            )?;
+            // Built-in "Jellyfin" provider for the track page of a Jellyfin
+            // video (plot, credits, details, rating line), answered by the
+            // frontend's invokeInfoFetch core branch via `jellyfin_item_info`.
+            // These types belong to that source: a song or local file answers
+            // not_found, and the page leaves the empty tab out
+            // (`SOURCE_ONLY_INFO_TYPES`). The row's TTL is 7 days, but like
+            // every `core:` row its cached answers — and the misses on these
+            // types — are re-asked daily (`cacheTtlForRow`'s local-row cap);
+            // that is one request to the user's own server.
+            for (type_id, name, kind, order, description) in [
+                ("jellyfin_plot", "Plot", "rich_text", 210, "The film's tagline and summary, from your Jellyfin server"),
+                ("jellyfin_cast", "Cast & Crew", "entity_list", 220, "Who made the film and who is in it, from your Jellyfin server"),
+                ("jellyfin_details", "Film Details", "key_value", 230, "Director, studio, release date, ratings and catalogue ids, from your Jellyfin server"),
+                ("jellyfin_rating", "Rating", "title_line", 240, "Community and age rating, shown under the title"),
+            ] {
+                conn.execute(
+                    "INSERT INTO information_types
+                         (type_id, name, entity, display_kind, plugin_id, ttl, sort_order, priority, active, description)
+                     VALUES (?1, ?2, 'track', ?3, 'core:jellyfin', 604800, ?4, 50, 1, ?5)
+                     ON CONFLICT(type_id, plugin_id) DO NOTHING",
+                    rusqlite::params![type_id, name, kind, order, description],
+                )?;
+            }
         }
         Ok(())
     }

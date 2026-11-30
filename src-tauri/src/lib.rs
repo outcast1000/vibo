@@ -27,6 +27,7 @@ mod plugins;
 mod skins;
 mod subsonic;
 mod jellyfin;
+mod media_server;
 mod sync;
 mod manifest_sync;
 mod bundle_ref;
@@ -132,6 +133,9 @@ macro_rules! invoke_handler {
             commands::get_tracks_by_artist,
             commands::file_exists,
             commands::resolve_server_location,
+            commands::jellyfin_item_info,
+            commands::get_server_lyrics,
+            commands::report_server_playback,
             commands::set_entity_like_state,
             commands::cue_sheet_get,
             commands::cue_sheet_list,
@@ -175,7 +179,7 @@ macro_rules! invoke_handler {
             commands::clear_image_failures,
             commands::save_entity_image_from_provider,
             commands::extract_embedded_album_image,
-            commands::extract_server_album_image,
+            commands::extract_server_entity_image,
             commands::extract_folder_entity_image,
             commands::get_folder_image_patterns,
             commands::set_folder_image_patterns,
@@ -783,17 +787,22 @@ fn resolve_from_embedded(
     written_image_path(dest).ok_or_else(|| "Embedded artwork vanished after write".to_string())
 }
 
-/// `core:server` — the cover from the Subsonic/Navidrome server the album
-/// lives on (`image_provider/server.rs`).
+/// `core:server` — the album's cover or the artist's picture from the
+/// Subsonic/Navidrome or Jellyfin server it lives on (`image_provider/server.rs`).
 fn resolve_from_server(
     chain: &ImageChain,
     target: &ImageTarget,
     dest: &std::path::Path,
 ) -> Result<std::path::PathBuf, String> {
-    let ImageTarget::Album { title, artist_name } = target else {
-        return Err("Server artwork only applies to albums".into());
-    };
-    AlbumImageProvider::fetch_album_image(chain.server, title, artist_name.as_deref(), dest)?;
+    match target {
+        ImageTarget::Album { title, artist_name } => {
+            AlbumImageProvider::fetch_album_image(chain.server, title, artist_name.as_deref(), dest)?;
+        }
+        ImageTarget::Artist { name } => {
+            chain.server.fetch_artist_image(name, dest)?;
+        }
+        ImageTarget::Tag { .. } => return Err("Server artwork does not apply to tags".into()),
+    }
     written_image_path(dest).ok_or_else(|| "Server artwork vanished after write".to_string())
 }
 

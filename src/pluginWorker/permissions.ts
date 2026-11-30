@@ -134,6 +134,9 @@ export const PERMISSION_TABLE: Record<string, PermissionCheck | null> = {
   // Opens the host's Add dialog; nothing is added without the user's click —
   // the same reach a viboplr://add-collection link from any web page has.
   "collections.requestAdd": OWN,
+  // Tells the user's own media server what they play (and marks items
+  // played there), with the collection's sign-in.
+  "collections.reportPlayback": need("servers:playstate"),
 
   "contextMenu.onAction": OWN,
   "contextMenu.registerItem": OWN,
@@ -358,6 +361,12 @@ export function describePermission(perm: string): PermissionDescription {
       return { label: "Read your cue sheets", detail: "The cards and lyric clips that play over Now Playing.", sensitive: false };
     case "cues:write":
       return { label: "Change your cue sheets", detail: "Add, replace or delete the cards and lyric clips that play over Now Playing.", sensitive: false };
+    case "servers:playstate":
+      return {
+        label: "Tell your media servers what you play",
+        detail: "Report plays, pauses and where you stopped to your Jellyfin or Subsonic server, which marks items played there — using the sign-in Vibo already has.",
+        sensitive: true,
+      };
     case "playback:markers":
       return { label: "Mark moments on the seek bar", detail: "Draw ticks on the playing song's seek bar, with a note when you point at one.", sensitive: false };
     case "ui:read":

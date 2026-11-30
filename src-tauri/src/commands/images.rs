@@ -250,33 +250,39 @@ pub fn extract_folder_entity_image(
     Ok(saved.to_string_lossy().to_string())
 }
 
-/// Fetch an album's cover from the Subsonic/Navidrome server it lives on to a
-/// temp file and return its path — the Retrieve modal's preview for
-/// `core:server`. Errors when no enabled server holds the album or the server
-/// has no cover for it.
+/// Fetch an album's cover or an artist's picture from the media server it
+/// lives on (Subsonic/Navidrome or Jellyfin) to a temp file and return its
+/// path — the Retrieve modal's preview for `core:server`. `kind` is "album"
+/// (`name` = title, `artist_name` = its artist) or "artist". Errors when no
+/// enabled server holds the entity or the server has no image for it.
 #[tauri::command]
-pub async fn extract_server_album_image(
+pub async fn extract_server_entity_image(
     state: State<'_, AppState>,
-    album_title: String,
+    kind: String,
+    name: String,
     artist_name: Option<String>,
 ) -> Result<String, String> {
     let db = state.db.clone();
     let tmp_dir = state.app_dir.join("tmp_preview");
     super::run_blocking(move || {
         let provider = crate::image_provider::server::ServerArtProvider::new(db);
-        let slug = crate::entity_image::entity_image_slug("album", &album_title, artist_name.as_deref());
+        let slug_artist = if kind == "album" { artist_name.as_deref() } else { None };
+        let slug = crate::entity_image::entity_image_slug(&kind, &name, slug_artist);
         std::fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
-        let dest = tmp_dir.join(format!("server-{}.jpg", slug));
+        let dest = tmp_dir.join(format!("server-{}-{}.jpg", kind, slug));
         // A previous preview may have been stored under another extension.
         for ext in ["jpg", "png", "webp", "gif"] {
             let _ = std::fs::remove_file(dest.with_extension(ext));
         }
-        crate::image_provider::AlbumImageProvider::fetch_album_image(
-            &provider,
-            &album_title,
-            artist_name.as_deref(),
-            &dest,
-        )?;
+        match kind.as_str() {
+            "album" => {
+                crate::image_provider::AlbumImageProvider::fetch_album_image(&provider, &name, artist_name.as_deref(), &dest)?;
+            }
+            "artist" => {
+                provider.fetch_artist_image(&name, &dest)?;
+            }
+            other => return Err(format!("The server has no {} images", other)),
+        }
         ["jpg", "png", "webp", "gif"]
             .iter()
             .map(|ext| dest.with_extension(ext))

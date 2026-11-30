@@ -51,10 +51,10 @@ describe("coreProviderSupports", () => {
     expect(coreProviderSupports(CORE_EMBEDDED_PROVIDER, "artist")).toBe(false);
     expect(coreProviderSupports(CORE_EMBEDDED_PROVIDER, "tag")).toBe(false);
 
-    // The server's getCoverArt is asked by an album's track; artist art on a
-    // Navidrome comes from the same online services the plugins already ask.
+    // The server is asked by one of the entity's tracks: an album's cover,
+    // an artist's picture (Navidrome's artist image, Jellyfin's artist item).
     expect(coreProviderSupports(CORE_SERVER_PROVIDER, "album")).toBe(true);
-    expect(coreProviderSupports(CORE_SERVER_PROVIDER, "artist")).toBe(false);
+    expect(coreProviderSupports(CORE_SERVER_PROVIDER, "artist")).toBe(true);
     expect(coreProviderSupports(CORE_SERVER_PROVIDER, "tag")).toBe(false);
   });
 

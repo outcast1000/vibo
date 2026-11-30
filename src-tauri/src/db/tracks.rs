@@ -1233,6 +1233,29 @@ impl Database {
         .optional()
     }
 
+    /// One track by the artist on an enabled media-server collection, as
+    /// `(collection_id, kind, remote_item_id)` — what the server's artist
+    /// picture is asked through. A track the artist performs comes first
+    /// (its credits name them on every server), then one on an album they
+    /// are the album artist of. Video rows are left out: a film is filed
+    /// under its director, whom its artist credits never name.
+    pub fn get_server_track_for_artist(&self, artist_name: &str) -> SqlResult<Option<(i64, String, String)>> {
+        let conn = self.conn.lock().unwrap();
+        let sql = format!(
+            "SELECT co.id, co.kind, t.path FROM tracks t \
+             LEFT JOIN artists ar ON t.artist_id = ar.id \
+             LEFT JOIN albums a ON t.album_id = a.id \
+             LEFT JOIN artists aar ON a.artist_id = aar.id \
+             JOIN collections co ON t.collection_id = co.id \
+             WHERE co.kind IN ('subsonic', 'jellyfin') AND co.enabled = 1 \
+               AND (ar.name = ?1 OR aar.name = ?1){audio} \
+             ORDER BY (ar.name = ?1) DESC LIMIT 1",
+            audio = super::media_type_clause(Some("audio")),
+        );
+        conn.query_row(&sql, params![artist_name], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .optional()
+    }
+
     /// Local track locations for an album, as `(collection_root, absolute_path)`
     /// pairs. Folder-art discovery needs both halves: the path says which
     /// directory to probe, the root says where to stop climbing.

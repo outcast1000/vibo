@@ -1,5 +1,6 @@
-//! `core:server` — an album's cover from the Subsonic/Navidrome server it
-//! lives on (`getCoverArt`). Without it a server library got its art only from
+//! `core:server` — an album's cover, or an artist's picture, from the
+//! Subsonic/Navidrome or Jellyfin server it lives on (`getCoverArt`; Jellyfin's
+//! item images). Without it a server library got its art only from
 //! the online providers: one album at a time behind the courtesy delay, hours
 //! to fill a large library, and nothing at all for an album no catalog knows —
 //! while the server had the art all along.
@@ -22,7 +23,9 @@
 //!
 //! The song id stands in for the cover-art id: Navidrome resolves a media-file
 //! id to that file's (or its album's) art. A server that doesn't answers with
-//! an error, and the chain moves on to the next provider.
+//! an error, and the chain moves on to the next provider. An artist is reached
+//! through one of its songs too — the song's credits name the server's artist
+//! id (`media_server::credited_artist_id`), since the sync stores none.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -43,14 +46,16 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long a collection that couldn't be reached is skipped.
 const OFFLINE_BACKOFF: Duration = Duration::from_secs(5 * 60);
 
-/// sha256 of each album placeholder Navidrome has shipped: `placeholder.png`
-/// (before and after the 2022 image optimisation) and `album-placeholder.webp`
-/// (2024-12, and its 2025-03 replacement, still current).
+/// sha256 of each placeholder Navidrome has shipped: the album ones —
+/// `placeholder.png` (before and after the 2022 image optimisation) and
+/// `album-placeholder.webp` (2024-12, and its 2025-03 replacement, still
+/// current) — and `artist-placeholder.webp` (its only version).
 const NAVIDROME_PLACEHOLDERS: &[&str] = &[
     "292b20b877469b8030a08d1a262e84280a2b3334b9a254fba2fa3dd5600fd74c",
     "6ee8f3c379050e52f8c5cdf7eb215f6d14c38cc7c4d8c59000d619d7a6a07888",
     "b502979c464ab7a61f79bfd820e23b8dc3eeb36034b0722f7588972fd9fa7392",
     "273a4dbd61dfbb0a12d5d8ffe780eb7a3d4d000bc9771c5411cc70ae4dfa8a1f",
+    "521259c652af6d43cb124876106258d93b6b6f7fbe7ad2c73e8345875afe4dcf",
 ];
 
 /// What a `getCoverArt` response is: the extension to store a cover under, or
@@ -132,6 +137,41 @@ impl AlbumImageProvider for ServerArtProvider {
             .get_server_track_for_album(album_title, artist_name)
             .map_err(|e| format!("DB lookup failed: {}", e))?
             .ok_or("No server track for this album")?;
+        self.fetch(collection_id, &kind, &song_id, Wanted::AlbumCover, dest_path)
+    }
+}
+
+/// What `ServerArtProvider::fetch` asks the server for.
+enum Wanted<'a> {
+    /// The cover of the song's album (else the song's own).
+    AlbumCover,
+    /// The picture of the artist by this name among the song's credits.
+    ArtistPicture(&'a str),
+}
+
+impl ServerArtProvider {
+    /// `core:server` for an artist: the picture the server keeps for an artist
+    /// one of its songs credits — Navidrome's artist image (`getArtist` →
+    /// `coverArt`, which may be one Navidrome fetched from an online source),
+    /// Jellyfin's artist item Primary image. Asked through one of the artist's
+    /// songs, since the sync stores no server artist ids.
+    pub fn fetch_artist_image(&self, artist_name: &str, dest_path: &Path) -> Result<String, String> {
+        let (collection_id, kind, song_id) = self
+            .db
+            .get_server_track_for_artist(artist_name)
+            .map_err(|e| format!("DB lookup failed: {}", e))?
+            .ok_or("No server track by this artist")?;
+        self.fetch(collection_id, &kind, &song_id, Wanted::ArtistPicture(artist_name), dest_path)
+    }
+
+    fn back_off(&self, collection_id: i64) {
+        self.offline_until
+            .lock()
+            .unwrap()
+            .insert(collection_id, Instant::now() + OFFLINE_BACKOFF);
+    }
+
+    fn fetch(&self, collection_id: i64, kind: &str, song_id: &str, wanted: Wanted, dest_path: &Path) -> Result<String, String> {
         if self.is_backing_off(collection_id) {
             return Err(format!("server collection {} unreachable, skipping for now", collection_id));
         }
@@ -144,46 +184,63 @@ impl AlbumImageProvider for ServerArtProvider {
             .timeout(REQUEST_TIMEOUT)
             .build()
             .map_err(|e| e.to_string())?;
+        let what = match wanted {
+            Wanted::AlbumCover => "cover",
+            Wanted::ArtistPicture(_) => "artist picture",
+        };
 
-        let cover_url = if kind == "jellyfin" {
-            // Jellyfin names the album's image (or the song's own) on the item
-            // itself, and answers a missing one with 404 — no placeholder.
+        let image_url = if kind == "jellyfin" {
+            // Jellyfin names the image on the item itself, and answers a
+            // missing one with 404 — no placeholder.
             let user_id = creds.salt.as_deref().ok_or("Jellyfin collection has no signed-in user")?;
             let client = crate::jellyfin::JellyfinClient::from_stored(&creds.url, &creds.password_token, user_id);
-            match client.cover_url_for_item(&song_id, COVER_SIZE, REQUEST_TIMEOUT) {
+            let lookup = match wanted {
+                Wanted::AlbumCover => client.cover_url_for_item(song_id, COVER_SIZE, REQUEST_TIMEOUT),
+                Wanted::ArtistPicture(name) => client.artist_image_url(song_id, name, COVER_SIZE, REQUEST_TIMEOUT),
+            };
+            match lookup {
                 Ok(Some(url)) => url,
-                Ok(None) => return Err("server has no cover for it".into()),
+                Ok(None) => return Err(format!("server has no {} for it", what)),
                 Err(e) => {
                     // Any failed lookup backs the collection off — unreachable,
                     // a revoked token (401) or a server error alike. Each would
-                    // fail the same way for every album queued behind this one.
-                    self.offline_until
-                        .lock()
-                        .unwrap()
-                        .insert(collection_id, Instant::now() + OFFLINE_BACKOFF);
+                    // fail the same way for every entity queued behind this one.
+                    self.back_off(collection_id);
                     return Err(format!("server lookup failed: {}", e));
                 }
             }
         } else {
-            SubsonicClient::from_stored(
+            let client = SubsonicClient::from_stored(
                 &creds.url,
                 &creds.username,
                 &creds.password_token,
                 creds.salt.as_deref(),
                 &creds.auth_method,
-            )
-            .cover_art_url(&song_id, COVER_SIZE)
+            );
+            match wanted {
+                Wanted::AlbumCover => client.cover_art_url(song_id, COVER_SIZE),
+                Wanted::ArtistPicture(name) => match client.artist_cover_id(song_id, name, REQUEST_TIMEOUT) {
+                    Ok(Some(art_id)) => client.cover_art_url(&art_id, COVER_SIZE),
+                    Ok(None) => return Err("server has no artist picture for it".into()),
+                    Err(e) => {
+                        // Only a transport failure says the server is away; a
+                        // Subsonic error (a legacy server without `getSong`'s
+                        // artist ids) is about this lookup, not the server.
+                        if e.0.starts_with("HTTP error") {
+                            self.back_off(collection_id);
+                        }
+                        return Err(format!("server lookup failed: {}", e));
+                    }
+                },
+            }
         };
 
         let start = Instant::now();
-        let resp = match http.get(cover_url).send() {
+        let resp = match http.get(image_url).send() {
             Ok(r) => r,
             Err(e) => {
                 if e.is_connect() || e.is_timeout() {
-                    self.offline_until
-                        .lock()
-                        .unwrap()
-                        .insert(collection_id, Instant::now() + OFFLINE_BACKOFF);
+                    self.back_off(collection_id);
                 }
                 // `without_url`: reqwest's error text includes the URL, which
                 // carries the credentials.
@@ -196,10 +253,11 @@ impl AlbumImageProvider for ServerArtProvider {
         };
         let content_type = header(reqwest::header::CONTENT_TYPE);
         let cache_control = header(reqwest::header::CACHE_CONTROL);
-        let body = resp.bytes().map_err(|e| format!("Failed to read cover: {}", e.without_url()))?;
+        let body = resp.bytes().map_err(|e| format!("Failed to read {}: {}", what, e.without_url()))?;
         log::info!(
-            "HTTP GET {} cover (collection {}) -> {} {} ({:.0}ms)",
+            "HTTP GET {} {} (collection {}) -> {} {} ({:.0}ms)",
             kind,
+            what,
             collection_id,
             status,
             content_type.as_deref().unwrap_or("-"),

@@ -53,6 +53,8 @@ mod skins_cmd;
 pub use skins_cmd::*;
 mod updates;
 pub use updates::*;
+mod servers;
+pub use servers::*;
 mod waveforms;
 pub use waveforms::*;
 

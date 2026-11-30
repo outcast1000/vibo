@@ -38,11 +38,26 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Generous: a big library's item page from a slow NAS can take a while, and a
 /// sync that times out mid-way is worse than a slow one.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+/// A playback report is fire-and-forget from the player's side; one that
+/// can't land in this long is dropped rather than queued behind the next.
+const PLAYSTATE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Items per page. Jellyfin answers 500 audio items with full fields in well
 /// under a second on a modest server; larger pages only add memory.
 const PAGE_SIZE: u32 = 500;
 /// Fields beyond the defaults that the sync reads.
+/// `People` is deliberately not here: a film's credits run to hundreds, so a
+/// page of movies would grow many-fold and risk the request timeout. A film's
+/// participants are asked for afterwards, in small batches, for films only
+/// (`film_participants`).
 const ITEM_FIELDS: &str = "Genres,DateCreated,MediaSources,ParentId";
+/// Ids per participants lookup — each item still carries its whole credits list.
+const CREDIT_BATCH: usize = 25;
+/// Billed actors a film is tagged with; the rest of the cast is on its page.
+const FILM_CAST_TAGS: usize = 10;
+/// What the track page's Jellyfin sections read (`item_info`).
+const INFO_FIELDS: &str = "Overview,Taglines,People,Studios,ProviderIds,PremiereDate,OfficialRating,CommunityRating,CriticRating";
+/// Cast and crew kept for a page — a film's full credits run to hundreds.
+const INFO_MAX_PEOPLE: usize = 30;
 /// What the sync mirrors: songs, and the video Jellyfin holds — music videos,
 /// movies and home videos (`Video`). TV episodes are left out: a series
 /// library would bury the music in hundreds of episodes.
@@ -143,6 +158,12 @@ pub struct JellyfinTrack {
     /// Decides the stored container — the app tells video from audio by
     /// `tracks.format` — and so the stream endpoint (`/Videos/` vs `/Audio/`).
     pub is_video: bool,
+    /// A film — Jellyfin's `Movie` or `Video` (home video), not a music video.
+    /// Films are kept out of the library's artists and albums: the music
+    /// model has no place for a director or a studio, and filing one there
+    /// put "Warner Bros." among the artists. Their people become tags
+    /// (`film_participants`) instead.
+    pub is_film: bool,
     pub title: String,
     pub artists: Vec<String>,
     pub album: Option<String>,
@@ -216,6 +237,97 @@ pub(crate) fn is_video_format(format: Option<&str>) -> bool {
     format.is_some_and(|f| crate::scanner::VIDEO_EXTENSIONS.contains(&f.to_ascii_lowercase().as_str()))
 }
 
+/// A track's first artist that isn't a placeholder ("Unknown Artist").
+fn first_real_artist(t: &JellyfinTrack) -> Option<&str> {
+    t.artists.iter().find_map(|a| real_artist_name(Some(a)))
+}
+
+/// The people a film is tagged with, in this order: its directors, its
+/// writers, then the first `FILM_CAST_TAGS` actors by billing. Each name once
+/// (folded); crew of other kinds (producers, composers…) only on its page.
+pub(crate) fn participants_of(v: &Value) -> Vec<String> {
+    let people = v["People"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let of_kind = |kind: &'static str| {
+        people
+            .iter()
+            .filter(move |p| p["Type"].as_str() == Some(kind))
+            .filter_map(|p| str_field(p, "Name"))
+    };
+    let mut out: Vec<String> = Vec::new();
+    let mut seen = HashSet::new();
+    for name in of_kind("Director").chain(of_kind("Writer")).chain(of_kind("Actor").take(FILM_CAST_TAGS)) {
+        if seen.insert(crate::media_server::fold_name(&name)) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// One person in a video's credits, for the track page's Cast & Crew.
+#[derive(Debug, Clone, serde::Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemPerson {
+    pub name: String,
+    /// The character for an actor, else empty.
+    pub role: String,
+    /// Jellyfin's credit kind: `Actor`, `Director`, `Writer`, `Producer`, …
+    pub kind: String,
+}
+
+/// What a Jellyfin item says about itself beyond the synced row — the track
+/// page's Plot / Cast & Crew / Film details sections and its title line.
+#[derive(Debug, Clone, serde::Serialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemInfo {
+    pub overview: Option<String>,
+    pub tagline: Option<String>,
+    pub people: Vec<ItemPerson>,
+    pub studios: Vec<String>,
+    pub community_rating: Option<f64>,
+    pub critic_rating: Option<f64>,
+    pub official_rating: Option<String>,
+    /// `YYYY-MM-DD`.
+    pub premiere_date: Option<String>,
+    pub imdb_id: Option<String>,
+    pub tmdb_id: Option<String>,
+}
+
+/// Read `ItemInfo` off an `/Items` entry fetched with `INFO_FIELDS`.
+pub(crate) fn parse_item_info(v: &Value) -> ItemInfo {
+    let people = v["People"]
+        .as_array()
+        .map(|p| {
+            p.iter()
+                .filter_map(|x| {
+                    Some(ItemPerson {
+                        name: str_field(x, "Name")?,
+                        role: str_field(x, "Role").unwrap_or_default(),
+                        kind: str_field(x, "Type").unwrap_or_default(),
+                    })
+                })
+                .take(INFO_MAX_PEOPLE)
+                .collect()
+        })
+        .unwrap_or_default();
+    let ids = &v["ProviderIds"];
+    ItemInfo {
+        overview: str_field(v, "Overview"),
+        tagline: v["Taglines"].as_array().and_then(|t| t.first()).and_then(|t| t.as_str()).map(str::trim)
+            .filter(|t| !t.is_empty()).map(str::to_string),
+        people,
+        studios: v["Studios"]
+            .as_array()
+            .map(|s| s.iter().filter_map(|x| str_field(x, "Name")).collect())
+            .unwrap_or_default(),
+        community_rating: v["CommunityRating"].as_f64().filter(|r| *r > 0.0),
+        critic_rating: v["CriticRating"].as_f64().filter(|r| *r > 0.0),
+        official_rating: str_field(v, "OfficialRating"),
+        premiere_date: str_field(v, "PremiereDate").map(|d| d.chars().take(10).collect()),
+        imdb_id: str_field(ids, "Imdb"),
+        tmdb_id: str_field(ids, "Tmdb"),
+    }
+}
+
 /// At most `max` bytes of `body`, cut on a character boundary — for quoting a
 /// server's answer in an error (a byte slice panics inside a multi-byte char).
 fn body_excerpt(body: &str, max: usize) -> &str {
@@ -239,8 +351,10 @@ pub(crate) fn parse_track(v: &Value) -> Option<JellyfinTrack> {
     } else {
         raw_container.as_deref().and_then(audio_container)
     };
+    let is_film = matches!(str_field(v, "Type").as_deref(), Some("Movie") | Some("Video"));
     Some(JellyfinTrack {
         is_video,
+        is_film,
         title: str_field(v, "Name").unwrap_or_else(|| "Unknown".to_string()),
         artists: v["Artists"]
             .as_array()
@@ -561,6 +675,34 @@ impl JellyfinClient {
         Ok(bytes.to_vec())
     }
 
+    /// The people each film of `ids` is tagged with (`participants_of`), by
+    /// item id. Asked in batches of `CREDIT_BATCH`, since each item carries
+    /// its whole credits list.
+    pub fn film_participants(&self, ids: &[String]) -> Result<HashMap<String, Vec<String>>, JellyfinError> {
+        let mut out = HashMap::new();
+        for chunk in ids.chunks(CREDIT_BATCH) {
+            let joined: Vec<String> = chunk.iter().map(|i| urlencoding::encode(i).into_owned()).collect();
+            let query = format!(
+                "userId={}&ids={}&Fields=People&EnableImages=false&EnableUserData=false",
+                urlencoding::encode(&self.user_id),
+                joined.join(",")
+            );
+            let json = self.get_json("/Items", &query)?;
+            for item in json["Items"].as_array().into_iter().flatten() {
+                if let Some(id) = str_field(item, "Id") {
+                    out.insert(id, participants_of(item));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// What the item says about itself (`ItemInfo`), or `None` when the user
+    /// can't see it.
+    pub fn item_info(&self, item_id: &str, timeout: Duration) -> Result<Option<ItemInfo>, JellyfinError> {
+        Ok(self.item(item_id, INFO_FIELDS, timeout)?.map(|v| parse_item_info(&v)))
+    }
+
     /// A JPEG to stand in for a video's thumbnail (`artwork_choice`), resized by
     /// the server to `max_width`. `Ok(None)` when the item has no artwork.
     pub fn video_artwork(&self, item_id: &str, max_width: u32, timeout: Duration) -> Result<Option<Vec<u8>>, JellyfinError> {
@@ -614,6 +756,139 @@ impl JellyfinClient {
             bitrate,
             urlencoding::encode(&self.token)
         )
+    }
+
+    /// URL of the picture of the artist called `artist_name` on item `item_id`
+    /// (the song's `ArtistItems` / `AlbumArtists`, then that artist item's
+    /// Primary image), or `None` when the song credits no such artist or the
+    /// artist has no picture. **Carries the credential.**
+    pub fn artist_image_url(
+        &self,
+        item_id: &str,
+        artist_name: &str,
+        max_width: u32,
+        timeout: Duration,
+    ) -> Result<Option<String>, JellyfinError> {
+        let Some(song) = self.item(item_id, "", timeout)? else {
+            return Ok(None);
+        };
+        let credits = crate::media_server::jellyfin_item_credits(&song);
+        let Some(artist_id) = crate::media_server::credited_artist_id(&credits, artist_name) else {
+            return Ok(None);
+        };
+        let Some(artist) = self.item(&artist_id, "", timeout)? else {
+            return Ok(None);
+        };
+        Ok(str_field(&artist["ImageTags"], "Primary").map(|tag| {
+            format!(
+                "{}/Items/{}/Images/Primary?maxWidth={}&quality=90&tag={}&ApiKey={}",
+                self.base_url,
+                urlencoding::encode(&artist_id),
+                max_width,
+                urlencoding::encode(&tag),
+                urlencoding::encode(&self.token)
+            )
+        }))
+    }
+
+    /// A song's lyrics (`/Audio/{id}/Lyrics`, Jellyfin 10.9+), or `None` when
+    /// it has none — Jellyfin answers that with 404, which here is no error.
+    pub fn lyrics(&self, item_id: &str, timeout: Duration) -> Result<Option<crate::media_server::ServerLyrics>, JellyfinError> {
+        let path = format!("/Audio/{}/Lyrics", urlencoding::encode(item_id));
+        let start = std::time::Instant::now();
+        let resp = http()?
+            .get(format!("{}{}", self.base_url, path))
+            .header(reqwest::header::AUTHORIZATION, auth_header(Some(&self.token), None))
+            .header(reqwest::header::ACCEPT, "application/json")
+            .timeout(timeout)
+            .send()
+            .map_err(|e| JellyfinError(format!("HTTP error: {}", crate::error_chain::err_chain(&e.without_url()))))?;
+        let status = resp.status();
+        log::info!("HTTP GET jellyfin/Audio/…/Lyrics -> {} ({:.0}ms)", status, start.elapsed().as_secs_f64() * 1000.0);
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let body = resp
+            .text()
+            .map_err(|e| JellyfinError(format!("Failed to read response body: {}", e.without_url())))?;
+        if !status.is_success() {
+            return Err(status_error(status, &body));
+        }
+        let json: Value = serde_json::from_str(&body)
+            .map_err(|e| JellyfinError(format!("JSON parse error: {} — body starts with: {}", e, body_excerpt(&body, 200))))?;
+        Ok(crate::media_server::parse_jellyfin_lyrics(&json))
+    }
+
+    /// POST a JSON body (or none) to `path_and_query`; the answer is only
+    /// checked for success. `label` is what the log names — never the URL.
+    fn post(&self, path_and_query: &str, body: Option<Value>, label: &str) -> Result<reqwest::StatusCode, JellyfinError> {
+        let start = std::time::Instant::now();
+        let mut req = http()?
+            .post(format!("{}{}", self.base_url, path_and_query))
+            .header(reqwest::header::AUTHORIZATION, auth_header(Some(&self.token), None))
+            .timeout(PLAYSTATE_TIMEOUT);
+        req = match body {
+            Some(b) => req.json(&b),
+            None => req.header(reqwest::header::CONTENT_LENGTH, 0),
+        };
+        let resp = req
+            .send()
+            .map_err(|e| JellyfinError(format!("HTTP error: {}", crate::error_chain::err_chain(&e.without_url()))))?;
+        let status = resp.status();
+        log::info!("HTTP POST jellyfin/{} -> {} ({:.0}ms)", label, status, start.elapsed().as_secs_f64() * 1000.0);
+        if !status.is_success() && status != reqwest::StatusCode::NOT_FOUND {
+            let body = resp.text().unwrap_or_default();
+            return Err(status_error(status, &body));
+        }
+        Ok(status)
+    }
+
+    /// Report one playback event for `item_id` to the user's sessions
+    /// (`/Sessions/Playing`, `…/Progress`, `…/Stopped`), which is what keeps
+    /// the item's resume point and Continue Watching in step with Vibo.
+    /// `Stopped` near the end also marks it played, Jellyfin's own rule.
+    pub fn report_playstate(&self, item_id: &str, event: crate::media_server::PlayEvent, position_secs: f64, paused: bool) -> Result<(), JellyfinError> {
+        let ticks = (position_secs.max(0.0) * 10_000_000.0) as i64;
+        let (path, label, body) = match event {
+            crate::media_server::PlayEvent::Started => (
+                "/Sessions/Playing",
+                "Sessions/Playing",
+                serde_json::json!({ "ItemId": item_id, "PositionTicks": ticks, "IsPaused": paused, "CanSeek": true, "PlayMethod": "DirectStream" }),
+            ),
+            crate::media_server::PlayEvent::Progress => (
+                "/Sessions/Playing/Progress",
+                "Sessions/Playing/Progress",
+                serde_json::json!({ "ItemId": item_id, "PositionTicks": ticks, "IsPaused": paused, "CanSeek": true, "PlayMethod": "DirectStream",
+                                    "EventName": if paused { "pause" } else { "timeupdate" } }),
+            ),
+            crate::media_server::PlayEvent::Stopped => (
+                "/Sessions/Playing/Stopped",
+                "Sessions/Playing/Stopped",
+                serde_json::json!({ "ItemId": item_id, "PositionTicks": ticks }),
+            ),
+            crate::media_server::PlayEvent::Played => return self.mark_played(item_id),
+        };
+        let status = self.post(path, Some(body), label)?;
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Err(JellyfinError("The server doesn't know this item any more".into()));
+        }
+        Ok(())
+    }
+
+    /// Mark the item played for this user: `/UserPlayedItems/{id}` (10.9+),
+    /// else the older `/Users/{user}/PlayedItems/{id}` the route replaced.
+    fn mark_played(&self, item_id: &str) -> Result<(), JellyfinError> {
+        let id = urlencoding::encode(item_id);
+        let user = urlencoding::encode(&self.user_id);
+        let status = self.post(&format!("/UserPlayedItems/{}?userId={}", id, user), None, "UserPlayedItems")?;
+        if status != reqwest::StatusCode::NOT_FOUND {
+            return Ok(());
+        }
+        let status = self.post(&format!("/Users/{}/PlayedItems/{}", user, id), None, "Users/PlayedItems")?;
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Err(JellyfinError("The server doesn't know this item any more".into()));
+        }
+        Ok(())
     }
 
     /// End this token's session on the server (`POST /Sessions/Logout`), so a
@@ -701,22 +976,44 @@ pub fn sync_collection(
             progress_callback(0, total);
         }
         let tracks = page.tracks;
+        // Films: ask for their people (small batches) — they become the film's
+        // tags. A failed lookup costs only those tags (the next sync adds them);
+        // the sync goes on.
+        let film_ids: Vec<String> = tracks.iter().filter(|t| t.is_film).map(|t| t.id.clone()).collect();
+        let participants = if film_ids.is_empty() {
+            HashMap::new()
+        } else {
+            client.film_participants(&film_ids).unwrap_or_else(|e| {
+                log::warn!("Couldn't read the people of {} Jellyfin films: {}", film_ids.len(), e);
+                HashMap::new()
+            })
+        };
         for track in &tracks {
             seen_paths.insert(track.id.clone());
 
-            let track_artist = track.artists.first().map(String::as_str);
-            let track_artist_id = artist_id_for(db, track_artist);
-            // The album files under its album artist (ALBUMARTIST ?? artist),
-            // the same rule the scanner uses.
-            let album_artist_id = match track.album_artist.as_deref().and_then(|n| real_artist_name(Some(n))) {
-                Some(name) => artist_id_for(db, Some(name)),
-                None => track_artist_id,
+            // A film is no artist's and no album's (`JellyfinTrack::is_film`):
+            // a resync of a film filed under its director before this clears it,
+            // and `recompute_counts` drops the emptied artist rows.
+            let (track_artist_id, album_artist_id, album_id) = if track.is_film {
+                (None, None, None)
+            } else {
+                let track_artist_id = artist_id_for(db, first_real_artist(track));
+                // The album files under its album artist (ALBUMARTIST ?? artist),
+                // the same rule the scanner uses.
+                let album_artist_id = match track.album_artist.as_deref().and_then(|n| real_artist_name(Some(n))) {
+                    Some(name) => artist_id_for(db, Some(name)),
+                    None => track_artist_id,
+                };
+                let album_id = real_album_title(track.album.as_deref()).and_then(|title| {
+                    *album_ids
+                        .entry((title.to_string(), album_artist_id))
+                        .or_insert_with(|| db.get_or_create_album(title, album_artist_id, track.year).ok())
+                });
+                (track_artist_id, album_artist_id, album_id)
             };
-            let album_id = real_album_title(track.album.as_deref()).and_then(|title| {
-                *album_ids
-                    .entry((title.to_string(), album_artist_id))
-                    .or_insert_with(|| db.get_or_create_album(title, album_artist_id, track.year).ok())
-            });
+            // A film's people are tags: whole names, never split like a genre
+            // field ("Crosby, Stills & Nash" is one band, a name one person).
+            let people: &[String] = participants.get(&track.id).map(Vec::as_slice).unwrap_or(&[]);
 
             match db.upsert_track_with_added_at(
                 &track.id,
@@ -743,6 +1040,16 @@ pub fn sync_collection(
                                 }
                                 Err(e) => log::warn!("Failed to create tag {:?}: {}", genre_name, e),
                             }
+                        }
+                    }
+                    for person in people {
+                        match db.get_or_create_tag(person) {
+                            Ok(tag_id) => {
+                                if let Err(e) = db.add_track_tag(track_db_id, tag_id) {
+                                    log::warn!("Failed to tag synced film {}: {}", track_db_id, e);
+                                }
+                            }
+                            Err(e) => log::warn!("Failed to create tag {:?}: {}", person, e),
                         }
                     }
                     if let Some(et) = crate::models::replaygain_extra_tags_json(track.normalization_gain, None, None, None) {
@@ -813,6 +1120,57 @@ mod tests {
         assert_eq!(t.container.as_deref(), Some("m4a"), "an M4A must not be stored as a video container");
         assert_eq!(t.title, "Unknown");
         assert!(parse_track(&json!({ "Name": "no id" })).is_none());
+    }
+
+    #[test]
+    fn test_movies_and_home_videos_are_films_and_music_videos_are_not() {
+        let film = |ty: &str| parse_track(&json!({ "Id": "x", "Type": ty })).unwrap().is_film;
+        assert!(film("Movie") && film("Video"));
+        assert!(!film("MusicVideo") && !film("Audio"));
+    }
+
+    #[test]
+    fn test_a_films_people_are_directors_then_writers_then_the_billed_cast() {
+        let mut people = vec![
+            json!({ "Name": "Al Pacino", "Type": "Actor" }),
+            json!({ "Name": "Michael Mann", "Type": "Director" }),
+            json!({ "Name": "Art Linson", "Type": "Producer" }),
+            json!({ "Name": "Michael Mann", "Type": "Writer" }),
+            json!({ "Name": "", "Type": "Actor" }),
+        ];
+        for i in 0..15 {
+            people.push(json!({ "Name": format!("Extra {i}"), "Type": "Actor" }));
+        }
+        let names = participants_of(&json!({ "People": people }));
+        assert_eq!(&names[..3], &["Michael Mann", "Al Pacino", "Extra 0"], "director once, then billing order");
+        assert_eq!(names.len(), 1 + FILM_CAST_TAGS, "producers left out, cast capped");
+        assert!(!names.iter().any(|n| n.is_empty()));
+        assert!(participants_of(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn test_a_placeholder_artist_is_no_artist() {
+        let mut t = parse_track(&json!({ "Id": "m", "Type": "MusicVideo", "Artists": ["Unknown Artist"] })).unwrap();
+        assert_eq!(first_real_artist(&t), None);
+        t.artists = vec!["[Unknown Artist]".into(), "Mono".into()];
+        assert_eq!(first_real_artist(&t), Some("Mono"));
+    }
+
+    #[test]
+    fn test_item_info_reads_the_page_details() {
+        let info = parse_item_info(&json!({
+            "Overview": "A cop hunts a thief.", "Taglines": [" A Los Angeles crime saga "],
+            "People": [{ "Name": "Al Pacino", "Role": "Vincent Hanna", "Type": "Actor" }, { "Type": "Actor" }],
+            "Studios": [{ "Name": "Warner Bros." }], "CommunityRating": 8.3, "CriticRating": 0,
+            "OfficialRating": "R", "PremiereDate": "1995-12-15T00:00:00.0000000Z",
+            "ProviderIds": { "Imdb": "tt0113277", "Tmdb": "949" }
+        }));
+        assert_eq!(info.tagline.as_deref(), Some("A Los Angeles crime saga"));
+        assert_eq!(info.people.len(), 1, "a nameless credit is dropped");
+        assert_eq!(info.people[0].role, "Vincent Hanna");
+        assert_eq!(info.critic_rating, None, "a zero rating is no rating");
+        assert_eq!(info.premiere_date.as_deref(), Some("1995-12-15"));
+        assert_eq!((info.imdb_id.as_deref(), info.tmdb_id.as_deref()), (Some("tt0113277"), Some("949")));
     }
 
     #[test]
@@ -913,6 +1271,51 @@ mod tests {
     }
 
     /// A Jellyfin server on a local socket: sign-in, and two pages of items.
+    /// What the fake server's playstate routes were sent, in order.
+    static PLAYSTATE_LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+    #[test]
+    fn test_lyrics_come_back_timed_and_a_404_is_none() {
+        let base = fake_server();
+        let c = JellyfinClient::from_stored(&base, "tok", "u1");
+        let l = c.lyrics("t2", Duration::from_secs(5)).unwrap().unwrap();
+        assert_eq!(l.kind, "synced");
+        assert_eq!(l.text, "[00:01.50]So what\n[00:20.00]Blue");
+        assert_eq!(c.lyrics("t1", Duration::from_secs(5)).unwrap(), None);
+    }
+
+    #[test]
+    fn test_artist_image_is_found_through_the_songs_credits() {
+        let base = fake_server();
+        let c = JellyfinClient::from_stored(&base, "tok", "u1");
+        let url = c.artist_image_url("t2", "miles davis", 1200, Duration::from_secs(5)).unwrap().unwrap();
+        assert!(url.starts_with(&format!("{}/Items/ar1/Images/Primary?maxWidth=1200", base)), "{url}");
+        assert!(url.contains("tag=tg") && url.contains("ApiKey=tok"), "{url}");
+        assert_eq!(c.artist_image_url("t2", "Coltrane", 1200, Duration::from_secs(5)).unwrap(), None);
+    }
+
+    #[test]
+    fn test_playstate_reports_ticks_and_marks_played_with_the_older_route_as_fallback() {
+        use crate::media_server::PlayEvent;
+        let base = fake_server();
+        let c = JellyfinClient::from_stored(&base, "tok", "u1");
+        c.report_playstate("t2", PlayEvent::Started, 0.0, false).unwrap();
+        c.report_playstate("t2", PlayEvent::Progress, 12.5, true).unwrap();
+        c.report_playstate("t2", PlayEvent::Stopped, 30.0, false).unwrap();
+        c.report_playstate("t2", PlayEvent::Played, 30.0, false).unwrap();
+        // A pre-10.9 server has no /UserPlayedItems.
+        c.report_playstate("old", PlayEvent::Played, 0.0, false).unwrap();
+        assert!(c.report_playstate("gone", PlayEvent::Played, 0.0, false).is_err());
+
+        let log = PLAYSTATE_LOG.lock().unwrap().clone();
+        assert!(log[0].starts_with("/Sessions/Playing {") && log[0].contains("\"ItemId\":\"t2\""), "{log:?}");
+        assert!(log[1].starts_with("/Sessions/Playing/Progress ") && log[1].contains("\"PositionTicks\":125000000")
+            && log[1].contains("\"IsPaused\":true") && log[1].contains("\"EventName\":\"pause\""), "{log:?}");
+        assert!(log[2].starts_with("/Sessions/Playing/Stopped ") && log[2].contains("\"PositionTicks\":300000000"), "{log:?}");
+        assert_eq!(log[3], "/UserPlayedItems/t2?userId=u1");
+        assert_eq!(log[4], "/Users/u1/PlayedItems/old");
+    }
+
     fn fake_server() -> String {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
@@ -955,15 +1358,36 @@ mod tests {
                     ("200 OK", r#"{"TotalRecordCount":5}"#.to_string())
                 } else if !auth.contains("Token=\"tok\"") {
                     ("401 Unauthorized", String::new())
+                } else if line.starts_with("GET /Audio/t2/Lyrics") {
+                    ("200 OK", r#"{"Lyrics":[{"Text":"So what","Start":15000000},{"Text":"Blue","Start":200000000}]}"#.to_string())
+                } else if line.starts_with("GET /Audio/") {
+                    ("404 Not Found", String::new())
+                } else if line.starts_with("POST /Sessions/Playing") {
+                    let path = line.split_whitespace().nth(1).unwrap_or("").to_string();
+                    PLAYSTATE_LOG.lock().unwrap().push(format!("{} {}", path, body));
+                    ("204 No Content", String::new())
+                } else if line.starts_with("POST /UserPlayedItems/t2?") || line.starts_with("POST /Users/u1/PlayedItems/old ") {
+                    PLAYSTATE_LOG.lock().unwrap().push(line.split_whitespace().nth(1).unwrap_or("").to_string());
+                    ("200 OK", "{}".to_string())
+                } else if line.starts_with("POST ") {
+                    ("404 Not Found", String::new())
+                } else if line.contains("ids=t2&Fields=&") {
+                    ("200 OK", r#"{"Items":[{"Id":"t2","ArtistItems":[{"Id":"ar1","Name":"Miles Davis"}],"AlbumArtists":[{"Id":"ar1","Name":"Miles Davis"}]}]}"#.to_string())
+                } else if line.contains("ids=ar1&") {
+                    ("200 OK", r#"{"Items":[{"Id":"ar1","ImageTags":{"Primary":"tg"}}]}"#.to_string())
+                } else if line.contains("Fields=People") {
+                    // The participants lookup for films.
+                    ("200 OK", r#"{"Items":[{"Id":"mv1","People":[{"Name":"Al Pacino","Type":"Actor"},{"Name":"Michael Mann","Type":"Director"}]}]}"#.to_string())
                 } else if line.contains("StartIndex=0") {
                     // The first page is full (PAGE_SIZE would be needed to
                     // force a second); keep it small and let `Limit` decide.
                     (
                         "200 OK",
-                        r#"{"TotalRecordCount":2,"Items":[
+                        r#"{"TotalRecordCount":3,"Items":[
                           {"Id":"t1","Name":"Ashes","Artists":["Mono"],"Album":"[Unknown Album]","Genres":["Post-Rock"]},
                           {"Id":"t2","Name":"So What","Artists":["Miles Davis"],"AlbumArtist":"Miles Davis",
-                           "Album":"Kind of Blue","ProductionYear":1959,"Container":"flac"}]}"#
+                           "Album":"Kind of Blue","ProductionYear":1959,"Container":"flac"},
+                          {"Id":"mv1","Name":"Heat","Type":"Movie","Container":"mkv","Genres":["Crime"]}]}"#
                             .to_string(),
                     )
                 } else {
@@ -1000,13 +1424,25 @@ mod tests {
             .id;
         // A row from an earlier sync the server no longer has.
         db.upsert_track("gone", "Gone", None, None, None, None, None, None, None, Some(cid), None).unwrap();
+        // The film as an earlier version synced it: filed under its director.
+        let mann = db.get_or_create_artist("Michael Mann").unwrap();
+        db.upsert_track("mv1", "Heat", Some(mann), None, None, None, Some("mkv"), None, None, Some(cid), None).unwrap();
 
         let client = JellyfinClient::from_stored(&base, "tok", "u1");
         let removed = sync_collection(&db, &client, cid, |_, _| {}).unwrap();
         assert_eq!(removed, 1);
 
         let tracks = db.get_tracks_for_collection(cid).unwrap();
-        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks.len(), 3);
+        let heat = tracks.iter().find(|t| t.title == "Heat").unwrap();
+        assert_eq!(heat.artist_id, None, "a film is no artist's");
+        assert_eq!(heat.album_id, None, "nor an album's");
+        assert!(db.find_artist_by_name("Michael Mann").unwrap().is_none(), "the director's old artist row is gone");
+        let tags: Vec<String> = db.get_tags_for_track(heat.id).unwrap().into_iter().map(|t| t.name).collect();
+        for name in ["Crime", "Michael Mann", "Al Pacino"] {
+            assert!(tags.contains(&name.to_string()), "{name} missing from {tags:?}");
+        }
+        assert_eq!(heat.format.as_deref(), Some("mkv"));
         let ashes = tracks.iter().find(|t| t.title == "Ashes").unwrap();
         assert_eq!(ashes.album_id, None, "[Unknown Album] is no album");
         assert_eq!(ashes.artist_name.as_deref(), Some("Mono"));

@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { CORE_LOCAL_LYRICS_PROVIDER } from "./infoFetchChain";
+import { CORE_SERVER_LYRICS_PROVIDER } from "./serverLyrics";
 
 /**
  * The built-in image providers. They are rows in the same `image_providers`
@@ -27,14 +28,16 @@ const CORE_NAMES: Record<string, string> = {
   // but Settings → Providers labels both lists through imageProviderName, so
   // its display name lives in the same map.
   [CORE_LOCAL_LYRICS_PROVIDER]: "Local files",
+  [CORE_SERVER_LYRICS_PROVIDER]: "Your server",
 };
 
 /** Longer names for the Retrieve modal, which has room to say where art came from. */
 const CORE_LONG_NAMES: Record<string, string> = {
   [CORE_FOLDER_PROVIDER]: "Folder image (next to the tracks)",
   [CORE_EMBEDDED_PROVIDER]: "Embedded artwork (audio file)",
-  [CORE_SERVER_PROVIDER]: "Your server (Navidrome, Subsonic or Jellyfin cover)",
+  [CORE_SERVER_PROVIDER]: "Your server (Navidrome, Subsonic or Jellyfin)",
   [CORE_LOCAL_LYRICS_PROVIDER]: "Local files (embedded tag / .lrc)",
+  [CORE_SERVER_LYRICS_PROVIDER]: "Your server (Navidrome, Subsonic or Jellyfin lyrics)",
 };
 
 /**
@@ -60,7 +63,7 @@ export function coreProviderSupports(
 ): boolean {
   if (providerId === CORE_FOLDER_PROVIDER) return entity === "album" || entity === "artist";
   if (providerId === CORE_EMBEDDED_PROVIDER) return entity === "album";
-  if (providerId === CORE_SERVER_PROVIDER) return entity === "album";
+  if (providerId === CORE_SERVER_PROVIDER) return entity === "album" || entity === "artist";
   return false;
 }
 
@@ -82,8 +85,9 @@ export async function fetchCoreImageProvider(
     });
   }
   if (providerId === CORE_SERVER_PROVIDER) {
-    return invoke<string>("extract_server_album_image", {
-      albumTitle: name,
+    return invoke<string>("extract_server_entity_image", {
+      kind: entity,
+      name,
       artistName: artistName ?? null,
     });
   }

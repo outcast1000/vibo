@@ -97,7 +97,7 @@ fn test_plugin_sync_leaves_the_core_image_providers_alone() {
     // And a sync that finds no plugins at all must not clear them either.
     db.sync_image_providers(&[]).unwrap();
     assert_eq!(db.get_image_providers("album").unwrap().len(), 3);
-    assert_eq!(db.get_image_providers("artist").unwrap().len(), 1);
+    assert_eq!(db.get_image_providers("artist").unwrap().len(), 2, "core:folder + core:server");
 }
 
 #[test]
@@ -1544,8 +1544,8 @@ fn test_core_local_lyrics_row_is_seeded_and_survives_sync() {
     let lyrics = types.iter().find(|t| t.0 == "lyrics").expect("lyrics type still active");
     assert_eq!(
         lyrics.5.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
-        vec!["core:local-lyrics", "lrclib"],
-        "core first (priority 50 < 100), plugin row appended"
+        vec!["core:local-lyrics", "core:server-lyrics", "lrclib"],
+        "core rows first (priority 50, 60 < 100), plugin row appended"
     );
 
     // Even a sync carrying no types at all (every plugin gone) keeps it.
@@ -5211,7 +5211,7 @@ fn test_a_provider_switched_off_stays_off_across_plugin_syncs() {
     assert!(!chain.contains(&"artwork/deezer".to_string()), "switched-off image provider left the chain: {chain:?}");
     let types = db.info_get_types_for_entity("track").unwrap();
     let lyric_chain: Vec<&str> = types.iter().find(|t| t.0 == "lyrics").unwrap().5.iter().map(|(p, _)| p.as_str()).collect();
-    assert_eq!(lyric_chain, vec!["core:local-lyrics"], "switched-off lyrics provider left the chain");
+    assert_eq!(lyric_chain, vec!["core:local-lyrics", "core:server-lyrics"], "switched-off lyrics provider left the chain");
 
     // Settings reads the switch, not the plugin's presence.
     let (info, imgs) = db.get_all_provider_config().unwrap();

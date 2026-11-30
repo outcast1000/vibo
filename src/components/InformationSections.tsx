@@ -18,6 +18,7 @@ import { useLatestRef } from "../hooks/useLatestRef";
 import { PluginViewSection } from "./renderers/PluginViewSection";
 import { parseProviderKey } from "../utils/providerKey";
 import { fitTabs } from "../utils/tabOverflow";
+import { SOURCE_ONLY_INFO_TYPES } from "../utils/jellyfinInfo";
 import { showNativeMenu } from "../nativeMenu";
 import "./InformationSections.css";
 
@@ -349,6 +350,11 @@ export function InformationSections({
 
   const filtered = sections.filter(s => {
     if (s.displayKind === "title_line") return false;
+    // A source's own types (Jellyfin's plot, credits…) only exist for its
+    // tracks: shown only once they have something, so on every other page
+    // they never appear — not as a dim tab, and not as a loading one that
+    // vanishes a moment later.
+    if (s.state.kind !== "loaded" && SOURCE_ONLY_INFO_TYPES.has(s.typeId)) return false;
     if (placement === "header") return HEADER_DISPLAY_KINDS.has(s.displayKind);
     if (placement === "below") return !HEADER_DISPLAY_KINDS.has(s.displayKind);
     return true;

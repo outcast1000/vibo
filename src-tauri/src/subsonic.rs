@@ -199,18 +199,28 @@ impl SubsonicClient {
     }
 
     fn get_json(&self, endpoint: &str) -> Result<Value, SubsonicError> {
+        self.get_json_within(endpoint, None)
+    }
+
+    /// `get_json` with a shorter request timeout than the client's — for the
+    /// image worker and the lyrics lookup, which must not wait a minute on a
+    /// dead server. Errors never carry the URL: it holds the credentials.
+    fn get_json_within(&self, endpoint: &str, timeout: Option<Duration>) -> Result<Value, SubsonicError> {
         let url = self.api_url(endpoint);
         let start = std::time::Instant::now();
-        let resp = http()?
-            .get(&url)
+        let mut req = http()?.get(&url);
+        if let Some(t) = timeout {
+            req = req.timeout(t);
+        }
+        let resp = req
             .send()
-            .map_err(|e| SubsonicError(format!("HTTP error: {}", e)))?;
+            .map_err(|e| SubsonicError(format!("HTTP error: {}", crate::error_chain::err_chain(&e.without_url()))))?;
         let status_code = resp.status();
         let endpoint_name = endpoint.split('?').next().unwrap_or(endpoint);
         log::info!("HTTP GET subsonic/{} -> {} ({:.0}ms)", endpoint_name, status_code, start.elapsed().as_secs_f64() * 1000.0);
         let body = resp
             .text()
-            .map_err(|e| SubsonicError(format!("Failed to read response body: {}", e)))?;
+            .map_err(|e| SubsonicError(format!("Failed to read response body: {}", e.without_url())))?;
 
         if !status_code.is_success() {
             return Err(SubsonicError(format!(
@@ -300,6 +310,37 @@ impl SubsonicClient {
             }
         }
         Ok((album, tracks))
+    }
+
+    /// The cover-art id of the artist called `artist_name` on song `song_id`
+    /// (`getSong` for the song's credits, then `getArtist` for the artist's
+    /// `coverArt`), or `None` when the song credits no such artist or the
+    /// server has no art id for it.
+    pub fn artist_cover_id(&self, song_id: &str, artist_name: &str, timeout: Duration) -> Result<Option<String>, SubsonicError> {
+        let song = self.get_json_within(&format!("getSong.view&id={}", urlencoding::encode(song_id)), Some(timeout))?;
+        let credits = crate::media_server::subsonic_song_credits(&song["song"]);
+        let Some(artist_id) = crate::media_server::credited_artist_id(&credits, artist_name) else {
+            return Ok(None);
+        };
+        let artist = self.get_json_within(&format!("getArtist.view&id={}", urlencoding::encode(&artist_id)), Some(timeout))?;
+        Ok(artist["artist"]["coverArt"].as_str().filter(|s| !s.is_empty()).map(str::to_string))
+    }
+
+    /// A song's lyrics from OpenSubsonic `getLyricsBySongId`, or `None` when
+    /// the server has none. A server without the extension answers an error.
+    pub fn lyrics(&self, song_id: &str, timeout: Duration) -> Result<Option<crate::media_server::ServerLyrics>, SubsonicError> {
+        let resp = self.get_json_within(&format!("getLyricsBySongId.view&id={}", urlencoding::encode(song_id)), Some(timeout))?;
+        Ok(crate::media_server::parse_subsonic_lyrics(&resp))
+    }
+
+    /// Tell the server the song is playing (`submission=false`, its "now
+    /// playing") or was played (`submission=true`, a play counted).
+    pub fn scrobble(&self, song_id: &str, submission: bool) -> Result<(), SubsonicError> {
+        self.get_json_within(
+            &format!("scrobble.view&id={}&submission={}", urlencoding::encode(song_id), submission),
+            Some(Duration::from_secs(15)),
+        )?;
+        Ok(())
     }
 
     pub fn stream_url(&self, track_id: &str) -> String {

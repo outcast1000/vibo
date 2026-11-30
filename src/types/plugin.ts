@@ -1533,6 +1533,25 @@ export interface PluginCollectionsAPI {
    * user finishes it. Feature-detect for older hosts.
    */
   requestAdd(source: PluginCollectionSource): Promise<void>;
+  /**
+   * Report a playback event for a media-server track (`path` a
+   * `jellyfin://…` / `subsonic://…` location, as the queue holds it) to the
+   * server it plays from, with the collection's own sign-in — the plugin
+   * never sees a token. Jellyfin takes every event (its resume point,
+   * Continue Watching and played mark follow); Subsonic takes `started`
+   * (now playing) and `played` (a counted play) and resolves `"ignored"`
+   * for the rest. Rejects for any other path, an unknown event, or the
+   * server's error. Permission `servers:playstate`. Feature-detect.
+   */
+  reportPlayback(path: string, report: PluginPlaybackReport): Promise<"sent" | "ignored">;
+}
+
+/** One playback event for `api.collections.reportPlayback`. */
+export interface PluginPlaybackReport {
+  event: "started" | "progress" | "stopped" | "played";
+  /** Where playback is, in seconds (Jellyfin keeps it as the resume point). */
+  positionSecs?: number;
+  paused?: boolean;
 }
 
 /** What `api.collections.requestAdd` can offer. */

@@ -356,6 +356,42 @@ pub fn file_exists(path: String) -> bool {
     std::path::Path::new(&path).exists()
 }
 
+/// What a Jellyfin video's server says about it (plot, credits, ratings,
+/// catalogue ids) — the `core:jellyfin` information provider's one lookup.
+/// `path` names the item when the caller has it (the track page); otherwise
+/// the Jellyfin copy is found by title + artist (Now Playing's info panel).
+/// `None`: no Jellyfin copy, or the server doesn't know the item.
+#[tauri::command]
+pub async fn jellyfin_item_info(
+    state: State<'_, AppState>,
+    path: Option<String>,
+    title: String,
+    artist_name: Option<String>,
+) -> Result<Option<crate::jellyfin::ItemInfo>, String> {
+    with_db(&state, move |db| -> Result<_, String> {
+        // A path decides: anything but a Jellyfin location is not a Jellyfin
+        // item, even when the server holds a song of the same name — a local or
+        // Subsonic song's page must not query the server. Only a caller with no
+        // path (Now Playing's info panel) is matched by name, to video rows only.
+        let location = match path {
+            Some(p) if p.starts_with("jellyfin://") => Some(p),
+            Some(_) => None,
+            None => db
+                .find_tracks_by_metadata(&title, artist_name.as_deref(), None)
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .find(|t| t.path.starts_with("jellyfin://") && crate::jellyfin::is_video_format(t.format.as_deref()))
+                .map(|t| t.path),
+        };
+        let Some(location) = location else { return Ok(None) };
+        let loc = resolve_server_location_parts(db, &location)?;
+        jellyfin_client_for(db, loc.collection_id)?
+            .item_info(&loc.remote_id, std::time::Duration::from_secs(20))
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
 /// The stream URL for a `subsonic://{host}/{id}` or `jellyfin://{host}/{id}`
 /// location (the engine fetches it itself). **Carries the credentials.**
 #[tauri::command]

@@ -94,6 +94,8 @@ import type { UiContext } from "../utils/uiContext";
 import type { InfoEntity, InfoFetchResult } from "../types/informationTypes";
 import type { Storyboard } from "../utils/storyboard";
 import { buildEntityKey } from "../types/informationTypes";
+import { CORE_JELLYFIN_PROVIDER, jellyfinInfoValue, type JellyfinItemInfo } from "../utils/jellyfinInfo";
+import { CORE_SERVER_LYRICS_PROVIDER, fetchServerLyrics } from "../utils/serverLyrics";
 import {
   CORE_LOCAL_LYRICS_PROVIDER, fetchInfoValue, resolveInfoEntityId, saveInfoValue, saveOwnInfoValue, sectionDataRequest, type InvokeInfoFetch,
 } from "../utils/infoFetchChain";
@@ -220,15 +222,16 @@ export const DEFAULT_INFO_TYPE_ORDER: Record<string, number> = {
 };
 
 export const DEFAULT_INFO_TYPE_PRIORITY: Record<string, Record<string, number>> = {
-  // "core:local-lyrics" (50, ahead of every web provider) is seeded by DB
-  // `ensure_builtin_rows` (db/mod.rs), not by this map — it has no manifest for the sync/reset
+  // "core:local-lyrics" (50, ahead of every web provider) and
+  // "core:server-lyrics" (60, the song's media server) are seeded by DB
+  // `ensure_builtin_rows` (db/mod.rs), not by this map — they have no manifest for the sync/reset
   // loops to walk. Listed here as documentation of the full default chain.
   // Keys are provider keys (utils/providerKey.ts): the bundled Lyrics plugin
   // offers LRCLIB and Lyrics.ovh as two providers of one type. The Community
   // plugin answers synced lyrics only, so it sits right after LRCLIB, the other
   // synced source. (A plain answer doesn't end the walk — isProvisionalAnswer —
   // so it is asked wherever it sits; the place decides which synced copy wins.)
-  lyrics: { "core:local-lyrics": 50, "lyrics/lrclib": 100, community: 150, genius: 200, "lyrics/lyrics-ovh": 300, google: 400 },
+  lyrics: { "core:local-lyrics": 50, "core:server-lyrics": 60, "lyrics/lrclib": 100, community: 150, genius: 200, "lyrics/lyrics-ovh": 300, google: 400 },
   artist_bio: { lastfm: 100, genius: 200 },
   album_wiki: { lastfm: 100, genius: 200 },
 };
@@ -478,6 +481,35 @@ export interface PluginHostCallbacks {
   /** The engine's length for the playing track (0 / null when unknown) —
    *  what `api.cues.set` checks a sheet against, as the control API does. */
   playbackDurationSecs?: () => number | null;
+}
+
+/** One `jellyfin_item_info` lookup per item, shared by the four Jellyfin
+ *  types a page asks for at once; kept a minute so a revisit is free. */
+const jellyfinInfoCache = new Map<string, { at: number; info: Promise<JellyfinItemInfo | null> }>();
+const JELLYFIN_INFO_CACHE_MS = 60_000;
+
+function jellyfinItemInfo(entity: InfoEntity): Promise<JellyfinItemInfo | null> {
+  const key = `${entity.path ?? ""}|${entity.name}|${entity.artistName ?? ""}`;
+  const now = Date.now();
+  const hit = jellyfinInfoCache.get(key);
+  if (hit && now - hit.at < JELLYFIN_INFO_CACHE_MS) return hit.info;
+  // Expired entries go as soon as anyone asks, so a long session doesn't keep
+  // every page it ever opened.
+  for (const [k, v] of jellyfinInfoCache) {
+    if (now - v.at >= JELLYFIN_INFO_CACHE_MS) jellyfinInfoCache.delete(k);
+  }
+  const info = invoke<JellyfinItemInfo | null>("jellyfin_item_info", {
+    path: entity.path ?? null,
+    title: entity.name,
+    artistName: entity.artistName ?? null,
+  });
+  jellyfinInfoCache.set(key, { at: Date.now(), info });
+  // A failed lookup isn't kept: the next ask tries again.
+  info.catch((e) => {
+    jellyfinInfoCache.delete(key);
+    console.error("Jellyfin item details lookup failed:", e);
+  });
+  return info;
 }
 
 export function usePlugins(
@@ -1774,6 +1806,22 @@ export function usePlugins(
               throw new Error("requestAdd needs an http(s) url");
             }
             open(pluginId, source);
+          },
+          async reportPlayback(path: string, report): Promise<"sent" | "ignored"> {
+            // The server, the token and the endpoint are chosen in Rust
+            // (`report_server_playback`): a plugin names the track and the
+            // event, never where they go or with what sign-in.
+            if (typeof path !== "string" || !report || typeof report.event !== "string") {
+              throw new Error('reportPlayback needs a track path and { event: "started" | "progress" | "stopped" | "played" }');
+            }
+            const position = typeof report.positionSecs === "number" && Number.isFinite(report.positionSecs)
+              ? report.positionSecs : null;
+            return invoke<"sent" | "ignored">("report_server_playback", {
+              path,
+              event: report.event,
+              positionSecs: position,
+              paused: report.paused === true,
+            });
           },
         },
 
@@ -3865,6 +3913,23 @@ export function usePlugins(
         const value = await fetchLocalLyrics(entity, entity.path);
         return value ? { status: "ok", value } : { status: "not_found" };
       }
+      // The built-in server-lyrics provider: the lyrics the Navidrome /
+      // Jellyfin server holding the song keeps (`get_server_lyrics`).
+      if (pluginId === CORE_SERVER_LYRICS_PROVIDER) {
+        const value = await fetchServerLyrics(entity);
+        return value ? { status: "ok", value } : { status: "not_found" };
+      }
+      // The built-in Jellyfin provider: what the server knows about a Jellyfin
+      // video. One lookup serves its four types for the page.
+      if (pluginId === CORE_JELLYFIN_PROVIDER) {
+        if (entity.kind !== "track") return { status: "not_found" };
+        try {
+          return jellyfinInfoValue(infoTypeId, await jellyfinItemInfo(entity));
+        } catch (e) {
+          console.error(`Jellyfin ${infoTypeId} lookup failed:`, e);
+          return { status: "error", message: String(e) };
+        }
+      }
       // `pluginId` is a provider row's key: a bare plugin id, or
       // `<pluginId>/<provider>` for a plugin offering several (providerKey.ts).
       const { pluginId: owner, provider } = parseProviderKey(pluginId);
@@ -4349,6 +4414,8 @@ export function usePlugins(
         // The built-in local-lyrics provider has no manifest to name it; without
         // this the fetch-progress line and the Retrieve modal show the raw id.
         [CORE_LOCAL_LYRICS_PROVIDER, "Local files"],
+        [CORE_SERVER_LYRICS_PROVIDER, "Your server"],
+        [CORE_JELLYFIN_PROVIDER, "Jellyfin"],
         // Plugin ids and provider keys alike: a provider row names the
         // provider ("Deezer"), not the plugin that hosts it ("Artwork").
         ...providerNames(pluginStates),

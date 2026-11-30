@@ -342,19 +342,23 @@ pub async fn add_collection(
 
 #[tauri::command]
 pub fn remove_collection(state: State<'_, AppState>, collection_id: i64) -> Result<(), String> {
-    // A Jellyfin collection's token is a live session on the server: end it
-    // (off this thread — it's a network call) before the row and the token go.
-    if let Ok(collection) = state.db.get_collection_by_id(collection_id) {
-        if collection.kind == "jellyfin" {
-            if let Ok(client) = super::jellyfin_client_for(&state.db, collection_id) {
-                std::thread::spawn(move || client.logout());
-            }
-        }
-    }
+    // A Jellyfin collection's token is a live session on the server. Read it
+    // before the row goes, end it only once the row is gone — a failed delete
+    // must leave the collection with a token that still works.
+    let jellyfin_session = state
+        .db
+        .get_collection_by_id(collection_id)
+        .ok()
+        .filter(|c| c.kind == "jellyfin")
+        .and_then(|_| super::jellyfin_client_for(&state.db, collection_id).ok());
     state
         .db
         .remove_collection(collection_id)
         .map_err(|e| e.to_string())?;
+    if let Some(client) = jellyfin_session {
+        // Off this thread: it's a network call.
+        std::thread::spawn(move || client.logout());
+    }
     let _ = state.db.rebuild_fts();
     let _ = state.db.recompute_counts();
     Ok(())
@@ -487,15 +491,6 @@ pub async fn update_server_connection(
                         (client, false)
                     }
                 };
-                // A new sign-in replaces the stored token: end the old session
-                // so it doesn't stay valid in the user's device list.
-                if signed_in_again {
-                    if let Some(old_user) = creds.salt.as_deref() {
-                        let old_url = collection.url.clone().unwrap_or_default();
-                        let old = crate::jellyfin::JellyfinClient::from_stored(&old_url, &creds.password_token, old_user);
-                        std::thread::spawn(move || old.logout());
-                    }
-                }
                 db.update_collection_connection(
                     collection_id,
                     &url,
@@ -505,6 +500,16 @@ pub async fn update_server_connection(
                     crate::jellyfin::AUTH_METHOD,
                 )
                 .map_err(|e| e.to_string())?;
+                // The new token is stored: end the old session so it doesn't stay
+                // valid in the user's device list. Only now — a failed write must
+                // leave the stored token working.
+                if signed_in_again {
+                    if let Some(old_user) = creds.salt.as_deref() {
+                        let old_url = collection.url.clone().unwrap_or_default();
+                        let old = crate::jellyfin::JellyfinClient::from_stored(&old_url, &creds.password_token, old_user);
+                        std::thread::spawn(move || old.logout());
+                    }
+                }
             }
         }
 
