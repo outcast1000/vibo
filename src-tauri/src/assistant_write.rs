@@ -1397,7 +1397,7 @@ fn retry_displace(
     Err(last)
 }
 
-/// Download a track's *own* source — `subsonic://` or a direct `http(s)://`
+/// Download a track's *own* source — `subsonic://` / `jellyfin://` or a direct `http(s)://`
 /// URL — into a local collection, then index the file so it becomes a library
 /// row. Source-faithful by rule: this never resolves through a download
 /// provider, never picks a different copy, and refuses every other scheme
@@ -1414,8 +1414,8 @@ pub fn download_track_source(
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<Value, String> {
     let track = db.get_track_by_id(track_id).map_err(|e| format!("track {}: {}", track_id, e))?;
-    let (url, ext) = if track.path.starts_with("subsonic://") {
-        let target = crate::commands::resolve_subsonic_download_target(db, &track.path, None)?;
+    let (url, ext) = if crate::commands::is_server_location(&track.path) {
+        let target = crate::commands::resolve_server_download_target(db, &track.path, None)?;
         (target.url, target.ext)
     } else if track.path.starts_with("http://") || track.path.starts_with("https://") {
         (track.path.clone(), crate::commands::ext_from_direct_url(&track.path))
@@ -1423,7 +1423,7 @@ pub fn download_track_source(
         return Err("this track is already a local file — nothing to download".to_string());
     } else {
         return Err(format!(
-            "only a track's own subsonic:// or http(s):// source can be downloaded here (source-faithful); \
+            "only a track's own subsonic://, jellyfin:// or http(s):// source can be downloaded here (source-faithful); \
              a {} track is downloaded via POST /v1/downloads/plugin through its owning plugin",
             track.path.split("://").next().unwrap_or("plugin")
         ));

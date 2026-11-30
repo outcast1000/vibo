@@ -356,26 +356,14 @@ pub fn file_exists(path: String) -> bool {
     std::path::Path::new(&path).exists()
 }
 
+/// The stream URL for a `subsonic://{host}/{id}` or `jellyfin://{host}/{id}`
+/// location (the engine fetches it itself). **Carries the credentials.**
 #[tauri::command]
-pub fn resolve_subsonic_location(
+pub async fn resolve_server_location(
     state: State<'_, AppState>,
     location: String,
 ) -> Result<String, String> {
-    // Parse: subsonic://{host}/{subsonic_id} -> (collection id, remote track id)
-    let (collection_id, track_id) = resolve_subsonic_location_parts(&state.db, &location)?;
-
-    let creds = state
-        .db
-        .get_collection_credentials(collection_id)
-        .map_err(|e| e.to_string())?;
-    let client = crate::subsonic::SubsonicClient::from_stored(
-        &creds.url,
-        &creds.username,
-        &creds.password_token,
-        creds.salt.as_deref(),
-        &creds.auth_method,
-    );
-    Ok(client.stream_url(&track_id))
+    with_db(&state, move |db| server_stream_url(db, &location)).await
 }
 
 #[tauri::command]

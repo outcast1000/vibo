@@ -1761,8 +1761,8 @@ export function usePlugins(
             const open = hostCallbacksRef?.current?.requestAddCollection;
             if (!open) throw new Error("This Vibo can't open the Add dialog for plugins yet");
             const kind = source?.kind;
-            if ((kind !== "subsonic" && kind !== "manifest") || typeof source.url !== "string") {
-              throw new Error('requestAdd needs { kind: "subsonic" | "manifest", url: string }');
+            if ((kind !== "subsonic" && kind !== "jellyfin" && kind !== "manifest") || typeof source.url !== "string") {
+              throw new Error('requestAdd needs { kind: "subsonic" | "jellyfin" | "manifest", url: string }');
             }
             let protocol = "";
             try {

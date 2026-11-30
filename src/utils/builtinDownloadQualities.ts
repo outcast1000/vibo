@@ -10,8 +10,9 @@ import type { DownloadQualityOption } from "../types/plugin";
 export function builtinQualityOptions(providerId: string): DownloadQualityOption[] | null {
   switch (providerId) {
     case "__builtin:subsonic":
-      // Subsonic downloads the original file untouched; the saved extension is
-      // the source's real suffix (resolved server-side).
+    case "__builtin:jellyfin":
+      // Subsonic and Jellyfin download the original file untouched; the saved
+      // extension is the source's real suffix (resolved server-side).
       return [{
         value: "original",
         label: "Audio · Source original",

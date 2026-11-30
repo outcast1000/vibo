@@ -231,8 +231,9 @@ fn run_full_export_in(
                     }
                 }
             }
-            Some(path) if path.starts_with("subsonic://") => {
-                match resolve_subsonic_download_target(db, path, Some(&format)) {
+            Some(path) if is_server_location(path) => {
+                let source_label = if path.starts_with("jellyfin://") { "jellyfin" } else { "subsonic" };
+                match resolve_server_download_target(db, path, Some(&format)) {
                     Ok(target) => {
                         // "auto" = original of unknown container; fall back to the
                         // requested format's extension, same as the download modal.
@@ -241,10 +242,10 @@ fn run_full_export_in(
                         } else {
                             target.ext
                         };
-                        download_export_source(progress, temp_dir, i, total, track, "subsonic", &target.url, &ext, cancel)
+                        download_export_source(progress, temp_dir, i, total, track, source_label, &target.url, &ext, cancel)
                     }
                     Err(e) => {
-                        log::error!("[mixtape-export] subsonic resolve failed for \"{}\": {}", track.title, e);
+                        log::error!("[mixtape-export] {} resolve failed for \"{}\": {}", source_label, track.title, e);
                         skip_reason = Some("download failed");
                         None
                     }

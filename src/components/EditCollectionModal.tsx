@@ -2,7 +2,8 @@ import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Collection } from "../types";
 import { collectionKindLabel, formatDurationCoarse } from "../utils";
-import type { SubsonicConnectionEdit } from "../hooks/useCollectionActions";
+import type { ServerConnectionEdit } from "../hooks/useCollectionActions";
+import { isMediaServerKind } from "../queueEntry";
 
 interface EditCollectionModalProps {
   collection: Collection;
@@ -13,7 +14,7 @@ interface EditCollectionModalProps {
     autoUpdate: boolean,
     autoUpdateIntervalMins: number,
     enabled: boolean,
-    connection?: SubsonicConnectionEdit,
+    connection?: ServerConnectionEdit,
   ) => Promise<void>;
   onClose: () => void;
 }
@@ -40,17 +41,17 @@ export function EditCollectionModal({ collection, onSave, onClose }: EditCollect
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
-  const isSubsonic = collection.kind === "subsonic";
+  const isServer = isMediaServerKind(collection.kind);
   const [url, setUrl] = useState(collection.url ?? "");
   const [username, setUsername] = useState(collection.username ?? "");
   const [password, setPassword] = useState("");
-  const connectionDirty = isSubsonic && (
+  const connectionDirty = isServer && (
     stripTrailingSlash(url.trim()) !== stripTrailingSlash(collection.url ?? "")
     || username.trim() !== (collection.username ?? "")
     || password !== ""
   );
 
-  const canTest = isSubsonic;
+  const canTest = isServer;
 
   async function handleTest() {
     if (!canTest) return;
@@ -107,7 +108,7 @@ export function EditCollectionModal({ collection, onSave, onClose }: EditCollect
           </div>
         )}
 
-        {isSubsonic ? (
+        {isServer ? (
           <>
             <div className="modal-field">
               <label>Server URL</label>

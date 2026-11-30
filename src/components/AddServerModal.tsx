@@ -1,11 +1,28 @@
 import { useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { track as trackTelemetry } from "../telemetry";
+import { MEDIA_SERVER_LABELS, type MediaServerKind } from "../queueEntry";
 
-interface SubsonicServerFormProps {
+const KIND_HINTS: Record<MediaServerKind, string> = {
+  subsonic: "Navidrome, Gonic, Airsonic, Ampache or any Subsonic-compatible server.",
+  jellyfin: "Your Jellyfin server's music libraries. Vibo stores a sign-in token, never the password.",
+};
+
+const KIND_TAB_LABELS: Record<MediaServerKind, string> = {
+  subsonic: "Subsonic / Navidrome",
+  jellyfin: "Jellyfin",
+};
+
+const TEST_COMMANDS: Record<MediaServerKind, string> = {
+  subsonic: "subsonic_test_connection",
+  jellyfin: "jellyfin_test_connection",
+};
+
+interface MediaServerFormProps {
   onAdded: () => void;
   /** Extra buttons rendered before Test/Connect (e.g. the modal's Cancel). */
   leadingActions?: ReactNode;
+  initialKind?: MediaServerKind;
   initialName?: string;
   initialUrl?: string;
   initialUsername?: string;
@@ -13,17 +30,19 @@ interface SubsonicServerFormProps {
 }
 
 /**
- * The Subsonic/Navidrome connect form (fields + test + connect), shared by
- * AddServerModal and the onboarding wizard's music-source step.
+ * The media-server connect form (server kind + fields + test + connect),
+ * shared by AddServerModal and the onboarding wizard's music-source step.
  */
-export function SubsonicServerForm({
+export function MediaServerForm({
   onAdded,
   leadingActions,
+  initialKind = "subsonic",
   initialName = "",
   initialUrl = "",
   initialUsername = "",
   initialPassword = "",
-}: SubsonicServerFormProps) {
+}: MediaServerFormProps) {
+  const [kind, setKind] = useState<MediaServerKind>(initialKind);
   const [name, setName] = useState(initialName);
   const [url, setUrl] = useState(initialUrl);
   const [username, setUsername] = useState(initialUsername);
@@ -32,21 +51,25 @@ export function SubsonicServerForm({
   const [connecting, setConnecting] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
 
-  const canTest = url.trim() && username.trim() && password.trim();
+  // Jellyfin lets an account have no password; Subsonic always needs one.
+  const canTest = !!(url.trim() && username.trim() && (kind === "jellyfin" || password.trim()));
+  // A Jellyfin password goes as typed — spaces can be part of it. (Subsonic's
+  // has always been trimmed; left as it was.)
+  const sentPassword = kind === "jellyfin" ? password : password.trim();
 
   async function handleTest() {
     if (!canTest) return;
     setTesting(true);
     setStatus(null);
     try {
-      await invoke<string>("subsonic_test_connection", {
+      await invoke<string>(TEST_COMMANDS[kind], {
         url: url.trim(),
         username: username.trim(),
-        password: password.trim(),
+        password: sentPassword,
       });
       setStatus("Connected successfully");
     } catch (e) {
-      console.error("Failed to test server connection:", e);
+      console.error(`Failed to test ${MEDIA_SERVER_LABELS[kind]} server connection:`, e);
       setStatus(`Failed: ${e}`);
     } finally {
       setTesting(false);
@@ -58,16 +81,16 @@ export function SubsonicServerForm({
     setConnecting(true);
     try {
       await invoke("add_collection", {
-        kind: "subsonic",
+        kind,
         name: name.trim() || url.trim(),
         url: url.trim(),
         username: username.trim(),
-        password: password.trim(),
+        password: sentPassword,
       });
-      trackTelemetry("collection_added", { kind: "subsonic" });
+      trackTelemetry("collection_added", { kind });
       onAdded();
     } catch (e) {
-      console.error("Failed to connect to Subsonic server:", e);
+      console.error(`Failed to connect to ${MEDIA_SERVER_LABELS[kind]} server:`, e);
       setStatus(`Failed: ${e}`);
     } finally {
       setConnecting(false);
@@ -80,6 +103,21 @@ export function SubsonicServerForm({
 
   return (
     <>
+      <div className="ds-tabs ds-tabs--compact" role="tablist" aria-label="Server type">
+        {(["subsonic", "jellyfin"] as const).map((k) => (
+          <button
+            key={k}
+            type="button"
+            role="tab"
+            aria-selected={kind === k}
+            className={`ds-tab${kind === k ? " active" : ""}`}
+            onClick={() => { setKind(k); clearStatus(); }}
+          >
+            {KIND_TAB_LABELS[k]}
+          </button>
+        ))}
+      </div>
+      <p className="modal-hint">{KIND_HINTS[kind]}</p>
       <div className="modal-field">
         <label>Display Name</label>
         <input
@@ -95,7 +133,7 @@ export function SubsonicServerForm({
         <input
           className="ds-input"
           type="text"
-          placeholder="https://music.example.com"
+          placeholder={kind === "jellyfin" ? "https://jellyfin.example.com" : "https://music.example.com"}
           value={url}
           onChange={(e) => { setUrl(e.target.value); clearStatus(); }}
         />
@@ -139,6 +177,7 @@ export function SubsonicServerForm({
 interface AddServerModalProps {
   onAdded: () => void;
   onClose: () => void;
+  initialKind?: MediaServerKind;
   initialName?: string;
   initialUrl?: string;
   initialUsername?: string;
@@ -149,8 +188,8 @@ export function AddServerModal({ onAdded, onClose, ...initial }: AddServerModalP
   return (
     <div className="ds-modal-overlay">
       <div className="ds-modal" onClick={(e) => e.stopPropagation()}>
-        <h2 className="ds-modal-title">Add Subsonic Server</h2>
-        <SubsonicServerForm
+        <h2 className="ds-modal-title">Add Music Server</h2>
+        <MediaServerForm
           onAdded={onAdded}
           leadingActions={
             <button className="ds-btn ds-btn--ghost" onClick={onClose}>

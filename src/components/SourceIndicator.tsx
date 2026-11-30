@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { QueueTrack, ResolvedSource } from "../types";
-import { effectiveLocalPath, isLocalTrack } from "../queueEntry";
+import { effectiveLocalPath, isLocalTrack, MEDIA_SERVER_LABELS, mediaServerOf } from "../queueEntry";
 import { resolutionShorthand } from "../hooks/useNowPlayingInfo";
 import { nativeEngine, type EngineMediaInfo } from "../playback/nativeEngine";
 
@@ -89,10 +89,10 @@ export function SourceIndicator({ track, resolvedSource, onShowInFolder }: Sourc
 
   const isLocal = isEffectivelyLocal(track, resolvedSource);
   const es = resolvedSource?.effectiveSource;
-  // Prefer the effective source for the local/subsonic cases (so a Library row
+  // Prefer the effective source for the local/media-server cases (so a Library row
   // that streams from Subsonic reads "Subsonic", not "Library").
   const sourceName = es?.kind === "local" ? "Local"
-    : es?.kind === "subsonic" ? "Subsonic"
+    : es?.kind === "subsonic" || es?.kind === "jellyfin" ? MEDIA_SERVER_LABELS[es.kind]
     : resolvedSource?.name && resolvedSource.name !== "Library" ? resolvedSource.name
     : isLocal ? "Local" : "Remote";
 
@@ -159,13 +159,13 @@ interface SourcePanelProps {
 
 function SourcePanel({ track, resolvedSource, audioProps, mediaInfo, anchor, onShowInFolder, onKeepOpen, onClose }: SourcePanelProps) {
   const path = track.path ?? "";
-  const isSubsonic = path.startsWith("subsonic://");
+  const server = mediaServerOf(path);
   const isLocal = isLocalTrack(track);
   const resolverName = resolvedSource?.name;
   const sourceUrl = resolvedSource?.sourceUrl ?? null;
 
   let pluginProtocol: string | null = null;
-  if (!isLocal && !isSubsonic && path.includes("://") && !path.startsWith("external://") && !path.startsWith("http://") && !path.startsWith("https://")) {
+  if (!isLocal && !server && path.includes("://") && !path.startsWith("external://") && !path.startsWith("http://") && !path.startsWith("https://")) {
     pluginProtocol = path.substring(0, path.indexOf("://"));
   }
 
@@ -176,10 +176,10 @@ function SourcePanel({ track, resolvedSource, audioProps, mediaInfo, anchor, onS
   // path-derived label.
   const es = resolvedSource?.effectiveSource;
   const sourceLabel = es?.kind === "local" ? "Local"
-    : es?.kind === "subsonic" ? "Subsonic"
+    : es?.kind === "subsonic" || es?.kind === "jellyfin" ? MEDIA_SERVER_LABELS[es.kind]
     : resolverName && resolverName !== "Library" ? resolverName
     : pluginProtocol ? pluginProtocol.charAt(0).toUpperCase() + pluginProtocol.slice(1)
-      : isSubsonic ? "Subsonic" : isLocal ? "Local" : (resolverName || "Unknown");
+      : server ? MEDIA_SERVER_LABELS[server] : isLocal ? "Local" : (resolverName || "Unknown");
 
   // The file on disk, whatever scheme the track's own path uses: a resolver
   // that reports a `file://` source is playing a real file. Generic on purpose
@@ -200,7 +200,7 @@ function SourcePanel({ track, resolvedSource, audioProps, mediaInfo, anchor, onS
   if (sourceUrl && (sourceUrl.startsWith("http://") || sourceUrl.startsWith("https://"))) {
     externalUrl = sourceUrl;
     externalLabel = sourceLabel && sourceLabel !== "Unknown" ? `Open on ${sourceLabel}` : "Open link";
-  } else if (isSubsonic && resolvedSource) {
+  } else if (server && resolvedSource) {
     try {
       const u = new URL(resolvedSource.url);
       externalUrl = `${u.protocol}//${u.host}`;

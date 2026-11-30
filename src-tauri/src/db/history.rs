@@ -115,7 +115,7 @@ fn history_album_sql(title_count: usize) -> String {
         "SELECT strip_diacritics(unicode_lower(t.title)), \
                 strip_diacritics(unicode_lower(COALESCE(ar.name, ''))), \
                 al.title, alar.name, \
-                CASE WHEN co.kind = 'local' THEN 0 WHEN co.kind = 'subsonic' THEN 1 ELSE 2 END, \
+                CASE WHEN co.kind = 'local' THEN 0 WHEN co.kind IN ('subsonic', 'jellyfin') THEN 1 ELSE 2 END, \
                 al.id, {PATH_EXPR}, t.id, t.duration_secs, t.format \
            FROM tracks t \
            LEFT JOIN artists ar ON t.artist_id = ar.id \

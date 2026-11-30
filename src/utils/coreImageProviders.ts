@@ -33,7 +33,7 @@ const CORE_NAMES: Record<string, string> = {
 const CORE_LONG_NAMES: Record<string, string> = {
   [CORE_FOLDER_PROVIDER]: "Folder image (next to the tracks)",
   [CORE_EMBEDDED_PROVIDER]: "Embedded artwork (audio file)",
-  [CORE_SERVER_PROVIDER]: "Your server (Subsonic / Navidrome cover)",
+  [CORE_SERVER_PROVIDER]: "Your server (Navidrome, Subsonic or Jellyfin cover)",
   [CORE_LOCAL_LYRICS_PROVIDER]: "Local files (embedded tag / .lrc)",
 };
 

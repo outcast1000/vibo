@@ -55,8 +55,8 @@ const LOW_CLOCK_SECS = 15;
 async function resolveQuizSource(track: Track): Promise<EngineSource> {
   const parsed = parseUrlScheme(track.path ?? "");
   if (parsed.scheme === "file") return { kind: "file", path: parsed.path };
-  if (parsed.scheme === "subsonic") {
-    const url = await invoke<string>("resolve_subsonic_location", { location: parsed.url });
+  if (parsed.scheme === "subsonic" || parsed.scheme === "jellyfin") {
+    const url = await invoke<string>("resolve_server_location", { location: parsed.url });
     return { kind: "http", url };
   }
   throw new Error(`Unsupported quiz source: ${track.path}`);

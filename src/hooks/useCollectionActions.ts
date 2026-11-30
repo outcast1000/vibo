@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Collection, QueueTrack } from "../types";
+import { isMediaServerKind } from "../queueEntry";
 
-/** New server settings for a subsonic collection. An empty password keeps the stored one. */
-export interface SubsonicConnectionEdit {
+/** New server settings for a media-server (Subsonic / Jellyfin) collection. An empty password keeps the stored one. */
+export interface ServerConnectionEdit {
   url: string;
   username: string;
   password: string;
@@ -108,11 +109,11 @@ export function useCollectionActions(deps: {
     autoUpdate: boolean,
     autoUpdateIntervalMins: number,
     enabled: boolean,
-    connection?: SubsonicConnectionEdit,
+    connection?: ServerConnectionEdit,
   ) {
     if (connection) {
       try {
-        const result = await invoke<{ oldPrefix: string; newPrefix: string }>("update_subsonic_connection", {
+        const result = await invoke<{ oldPrefix: string; newPrefix: string }>("update_server_connection", {
           collectionId: id,
           url: connection.url,
           username: connection.username,
@@ -148,8 +149,8 @@ export function useCollectionActions(deps: {
       const col = removeCollectionConfirm;
       const pathPrefix = col.kind === "local" && col.path
         ? `file://${col.path}`
-        : col.kind === "subsonic" && col.url
-        ? `subsonic://${col.url.replace(/^https?:\/\//, "").replace(/\/$/, "")}/`
+        : isMediaServerKind(col.kind) && col.url
+        ? `${col.kind}://${col.url.replace(/^https?:\/\//, "").replace(/\/$/, "")}/`
         : null;
       await invoke("remove_collection", { collectionId: col.id });
       if (pathPrefix && deps.playback.currentTrack?.path?.startsWith(pathPrefix)) {

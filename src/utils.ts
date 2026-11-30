@@ -116,6 +116,7 @@ export function collectionKindLabel(kind: string): string {
   switch (kind) {
     case "local": return "Local";
     case "subsonic": return "Server";
+    case "jellyfin": return "Jellyfin";
     case "manifest": return "Music source";
     case "seed": return "Test";
     default: return kind;

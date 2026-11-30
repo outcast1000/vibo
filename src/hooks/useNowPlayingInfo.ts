@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { QueueTrack } from "../types";
 import type { NowPlayingInfoResult, PluginTrack } from "../types/plugin";
 import type { InfoEntity, InfoFetchResult } from "../types/informationTypes";
-import { isLocalTrack, parseUrlScheme } from "../queueEntry";
+import { isLocalTrack, MEDIA_SERVER_LABELS, parseUrlScheme } from "../queueEntry";
 import { isVideoTrack } from "../utils";
 import { resolveTrackYear } from "../utils/contextImages";
 import { useLyrics } from "./useLyrics";
@@ -424,7 +424,7 @@ export function formatSource(path: string | null | undefined): string | null {
   if (!path) return null;
   const parsed = parseUrlScheme(path);
   if (parsed.scheme === "file") return "Local";
-  if (parsed.scheme === "subsonic") return "Subsonic";
+  if (parsed.scheme === "subsonic" || parsed.scheme === "jellyfin") return MEDIA_SERVER_LABELS[parsed.scheme];
   if (parsed.scheme === "mixtape") return "Mixtape";
   if (parsed.scheme === "external") return "External";
   const proto = parsed.protocol;

@@ -2,6 +2,7 @@ import type { Collection, CollectionStats } from "../types";
 import type { ResyncProgress, ResyncComplete } from "../hooks/useEventListeners";
 import { collectionKindLabel, formatDurationCoarse, formatFileSize, formatRelativeTime } from "../utils";
 import { fractionWidth, resyncFraction, resyncModeLabel, resyncStatusText } from "../utils/resyncProgress";
+import { isMediaServerKind } from "../queueEntry";
 import "./CollectionsView.css";
 
 function formatResyncStats(added: number, removed: number): string {
@@ -12,7 +13,7 @@ function formatResyncStats(added: number, removed: number): string {
 }
 
 function getConnectionStatus(c: Collection): "connected" | "error" | "unknown" | null {
-  if (c.kind !== "subsonic") return null;
+  if (!isMediaServerKind(c.kind)) return null;
   if (c.last_sync_error) return "error";
   if (c.last_synced_at !== null) return "connected";
   return "unknown";
@@ -182,7 +183,7 @@ export function CollectionsView({
                       Publish
                     </button>
                   )}
-                  {c.kind === "subsonic" && c.url && (
+                  {isMediaServerKind(c.kind) && c.url && (
                     <button
                       className="collections-view-action-btn"
                       onClick={() => onOpenUrl(c.url!)}
@@ -191,7 +192,7 @@ export function CollectionsView({
                       Go to Server
                     </button>
                   )}
-                  {(c.kind === "local" || c.kind === "subsonic" || c.kind === "manifest") && (
+                  {(c.kind === "local" || isMediaServerKind(c.kind) || c.kind === "manifest") && (
                     <button
                       className={`collections-view-action-btn ${resyncProgress?.collectionId === c.id || resyncComplete?.collectionId === c.id ? "collections-view-action-checking" : ""}`}
                       onClick={() => onResync(c.id)}
@@ -211,7 +212,7 @@ export function CollectionsView({
                       Full Rescan
                     </button>
                   )}
-                  {c.kind === "subsonic" && (
+                  {isMediaServerKind(c.kind) && (
                     <button
                       className={`collections-view-action-btn ${checkingConnectionId === c.id ? "collections-view-action-checking" : ""}`}
                       onClick={() => onCheckConnection(c.id)}

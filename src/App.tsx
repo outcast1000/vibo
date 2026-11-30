@@ -22,7 +22,7 @@ import { saveSongLyrics } from "./utils/localLyrics";
 import type { InfoEntity } from "./types/informationTypes";
 
 import { store } from "./store";
-import { parseUrlScheme, localTrackSource, trackToQueueTrack, nextQueueKey, isLocalTrack, effectiveLocalPath, pluginTrackToQueueTrack, trackRowToQueueTrack, trackSelection, queueTrackSelection, isPlayingSelection, isPlayingLibraryRow, withLibraryNames, indicesOfKeys } from "./queueEntry";
+import { parseUrlScheme, mediaServerOf, MEDIA_SERVER_LABELS, type MediaServerKind, localTrackSource, trackToQueueTrack, nextQueueKey, isLocalTrack, effectiveLocalPath, pluginTrackToQueueTrack, trackRowToQueueTrack, trackSelection, queueTrackSelection, isPlayingSelection, isPlayingLibraryRow, withLibraryNames, indicesOfKeys } from "./queueEntry";
 import { partitionTrackIds, buildDeleteConfirmPayload } from "./utils/deleteTracks";
 import { resolveLibraryIds } from "./utils/resolveLibraryIds";
 import { subscribeTrackEvents } from "./trackEvents";
@@ -557,8 +557,8 @@ function App() {
       if (!resolved.startsWith("http")) throw new Error(`Unplayable stream URL from the ${parsed.protocol} plugin`);
       return { src: resolved, engineSource: { kind: "http", url: resolved } };
     }
-    if (parsed.scheme !== "subsonic") throw new Error("Cannot play external track directly — requires stream resolver");
-    const streamUrl = await invoke<string>("resolve_subsonic_location", { location: parsed.url });
+    if (parsed.scheme !== "subsonic" && parsed.scheme !== "jellyfin") throw new Error("Cannot play external track directly — requires stream resolver");
+    const streamUrl = await invoke<string>("resolve_server_location", { location: parsed.url });
     return { src: streamUrl, engineSource: { kind: "http", url: streamUrl } };
   });
   const streamResolversRef = useRef<StreamResolver[]>([]);
@@ -1826,7 +1826,7 @@ function App() {
   } | null>(null);
   const [detailTrack, setDetailTrack] = useState<Track | null>(null);
   const [showAddServer, setShowAddServer] = useState(false);
-  const [deepLinkServer, setDeepLinkServer] = useState<{ name?: string; url: string; username: string; password: string } | null>(null);
+  const [deepLinkServer, setDeepLinkServer] = useState<{ kind?: MediaServerKind; name?: string; url: string; username: string; password: string } | null>(null);
   const [deepLinkInstall, setDeepLinkInstall] = useState<{ kind: "plugin" | "skin"; url: string } | null>(null);
   const [deepLinkMusicSource, setDeepLinkMusicSource] = useState<{ name: string; url: string } | null>(null);
   const [showAddMusicSource, setShowAddMusicSource] = useState(false);
@@ -2855,8 +2855,9 @@ function App() {
     // api.collections.requestAdd: the same prefilled dialogs a
     // viboplr://add-collection link opens — the user's click is the consent.
     requestAddCollection: (_pluginId, source) => {
-      if (source.kind === "subsonic") {
+      if (source.kind === "subsonic" || source.kind === "jellyfin") {
         setDeepLinkServer({
+          kind: source.kind,
           name: source.name ?? "",
           url: source.url,
           username: source.username ?? "",
@@ -3024,7 +3025,8 @@ function App() {
   useEffect(() => {
     if (playback.playbackError && playback.failedTrack) {
       const t = playback.failedTrack;
-      const src = t.path?.startsWith("subsonic://") ? "Subsonic" : isLocalTrack(t) ? "Local" : "Remote";
+      const server = mediaServerOf(t.path);
+      const src = server ? MEDIA_SERVER_LABELS[server] : isLocalTrack(t) ? "Local" : "Remote";
       console.debug(`Playback failed (${src}): ${t.artist_name ? t.artist_name + " — " : ""}${t.title}: ${playback.playbackError}`);
     }
   }, [playback.playbackError, playback.failedTrack]);
@@ -3631,8 +3633,9 @@ function App() {
           const params = new URLSearchParams(raw.split("?")[1]);
           const kind = params.get("kind") || "subsonic";
           const url = params.get("url");
-          if (kind === "subsonic" && url) {
+          if ((kind === "subsonic" || kind === "jellyfin") && url) {
             setDeepLinkServer({
+              kind,
               name: params.get("name") || "",
               url,
               username: params.get("username") || "",
@@ -5880,6 +5883,7 @@ function App() {
             library.loadLibrary();
           }}
           onClose={() => { setShowAddServer(false); setDeepLinkServer(null); }}
+          initialKind={deepLinkServer?.kind}
           initialName={deepLinkServer?.name}
           initialUrl={deepLinkServer?.url}
           initialUsername={deepLinkServer?.username}
@@ -6358,7 +6362,7 @@ function App() {
           {/* Collections view */}
           {view === "collections" && (
             <CollectionsView
-              collections={library.collections.filter(c => ["local", "subsonic", "seed", "manifest"].includes(c.kind))}
+              collections={library.collections.filter(c => ["local", "subsonic", "jellyfin", "seed", "manifest"].includes(c.kind))}
               onToggleEnabled={collectionActions.handleToggleCollectionEnabled}
               onCheckConnection={collectionActions.handleCheckConnection}
               onResync={collectionActions.handleResyncCollection}

@@ -1,5 +1,5 @@
 import type { Track } from "../types";
-import { isLocalTrack } from "../queueEntry";
+import { isLocalTrack, mediaServerOf } from "../queueEntry";
 import { formatMinSec } from "../utils";
 
 // Pure logic for the Song Quiz game — an arcade beat-the-clock round:
@@ -103,7 +103,7 @@ export function eligibleQuizTracks(tracks: Track[]): Track[] {
   return tracks.filter((t) => {
     if (t.id == null || !t.title?.trim() || !t.artist_name?.trim()) return false;
     if (t.duration_secs == null || t.duration_secs < 45) return false;
-    return isLocalTrack(t) || !!t.path?.startsWith("subsonic://");
+    return isLocalTrack(t) || mediaServerOf(t.path) !== null;
   });
 }
 

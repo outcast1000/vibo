@@ -86,7 +86,7 @@ export interface ProfilePreset {
 export const PROFILE_PRESETS: Record<OnboardingProfile, ProfilePreset> = {
   normal: {
     title: "My own music",
-    description: "Music and video files on this computer, or your own Subsonic / Navidrome server",
+    description: "Music and video files on this computer, or your own Navidrome, Subsonic or Jellyfin server",
     hasLocalMusic: true,
     pickLook: true,
     pluginsDesc:

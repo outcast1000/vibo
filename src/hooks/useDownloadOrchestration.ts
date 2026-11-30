@@ -4,7 +4,8 @@ import type { QueueTrack } from "../types";
 import type { DownloadProvider } from "../types/plugin";
 import { isVideoTrack } from "../utils";
 import { withResolverLog } from "../utils/resolverLog";
-import type { DownloadPlan } from "../utils/downloadPlan";
+import { BUILTIN_JELLYFIN_PROVIDER_ID, BUILTIN_SUBSONIC_PROVIDER_ID, type DownloadPlan } from "../utils/downloadPlan";
+import { MEDIA_SERVER_LABELS, mediaServerOf } from "../queueEntry";
 import { planDownloadModal, type DownloadModalState } from "../utils/downloadModalState";
 import { usePlugins } from "./usePlugins";
 
@@ -42,33 +43,37 @@ export function useDownloadOrchestration({
   const downloadProviders = useMemo(() => {
     const providers: DownloadProvider[] = [];
 
-    // Built-in subsonic provider
-    providers.push({
-      id: "__builtin:subsonic",
-      name: "Subsonic",
-      source: "__builtin",
-      // The backend's error is the reason ("no collection for host …", a
-      // refused sign-in): it propagates to the modal rather than collapsing
-      // into "could not resolve".
-      resolveByUri: (uri, format) =>
-        withResolverLog(
-          { kind: "download:uri", provider: "__builtin:subsonic", input: { uri, format } },
-          async () => {
-            if (!uri.startsWith("subsonic://")) return null;
-            // Subsonic paths are host-based (`subsonic://{host}/{id}`); the
-            // backend resolves the collection by host, so pass the URI through.
-            const target = await invoke<{ url: string; ext: string }>("resolve_subsonic_download_url", {
-              location: uri, format,
-            });
-            return { url: target.url, headers: null, metadata: null, ext: target.ext };
-          },
-        ),
-      resolveByMetadata: () =>
-        withResolverLog(
-          { kind: "download:metadata", provider: "__builtin:subsonic", input: {} },
-          async () => null,
-        ),
-    });
+    // Built-in media-server providers (Subsonic, Jellyfin): one each, so the
+    // modal names the server the track actually plays from.
+    for (const server of ["subsonic", "jellyfin"] as const) {
+      const id = server === "subsonic" ? BUILTIN_SUBSONIC_PROVIDER_ID : BUILTIN_JELLYFIN_PROVIDER_ID;
+      providers.push({
+        id,
+        name: MEDIA_SERVER_LABELS[server],
+        source: "__builtin",
+        // The backend's error is the reason ("no collection for host …", a
+        // refused sign-in): it propagates to the modal rather than collapsing
+        // into "could not resolve".
+        resolveByUri: (uri, format) =>
+          withResolverLog(
+            { kind: "download:uri", provider: id, input: { uri, format } },
+            async () => {
+              if (mediaServerOf(uri) !== server) return null;
+              // Server paths are host-based (`{server}://{host}/{id}`); the
+              // backend resolves the collection by host, so pass the URI through.
+              const target = await invoke<{ url: string; ext: string }>("resolve_server_download_url", {
+                location: uri, format,
+              });
+              return { url: target.url, headers: null, metadata: null, ext: target.ext };
+            },
+          ),
+        resolveByMetadata: () =>
+          withResolverLog(
+            { kind: "download:metadata", provider: id, input: {} },
+            async () => null,
+          ),
+      });
+    }
 
     // Plugin providers
     for (const ps of plugins.pluginStates) {

@@ -127,7 +127,7 @@ impl AlbumImageProvider for ServerArtProvider {
         artist_name: Option<&str>,
         dest_path: &Path,
     ) -> Result<String, String> {
-        let (collection_id, song_id) = self
+        let (collection_id, kind, song_id) = self
             .db
             .get_server_track_for_album(album_title, artist_name)
             .map_err(|e| format!("DB lookup failed: {}", e))?
@@ -139,21 +139,44 @@ impl AlbumImageProvider for ServerArtProvider {
             .db
             .get_collection_credentials(collection_id)
             .map_err(|e| format!("Failed to get collection credentials: {}", e))?;
-        let client = SubsonicClient::from_stored(
-            &creds.url,
-            &creds.username,
-            &creds.password_token,
-            creds.salt.as_deref(),
-            &creds.auth_method,
-        );
         let http = reqwest::blocking::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(REQUEST_TIMEOUT)
             .build()
             .map_err(|e| e.to_string())?;
 
+        let cover_url = if kind == "jellyfin" {
+            // Jellyfin names the album's image (or the song's own) on the item
+            // itself, and answers a missing one with 404 — no placeholder.
+            let user_id = creds.salt.as_deref().ok_or("Jellyfin collection has no signed-in user")?;
+            let client = crate::jellyfin::JellyfinClient::from_stored(&creds.url, &creds.password_token, user_id);
+            match client.cover_url_for_item(&song_id, COVER_SIZE, REQUEST_TIMEOUT) {
+                Ok(Some(url)) => url,
+                Ok(None) => return Err("server has no cover for it".into()),
+                Err(e) => {
+                    // Any failed lookup backs the collection off — unreachable,
+                    // a revoked token (401) or a server error alike. Each would
+                    // fail the same way for every album queued behind this one.
+                    self.offline_until
+                        .lock()
+                        .unwrap()
+                        .insert(collection_id, Instant::now() + OFFLINE_BACKOFF);
+                    return Err(format!("server lookup failed: {}", e));
+                }
+            }
+        } else {
+            SubsonicClient::from_stored(
+                &creds.url,
+                &creds.username,
+                &creds.password_token,
+                creds.salt.as_deref(),
+                &creds.auth_method,
+            )
+            .cover_art_url(&song_id, COVER_SIZE)
+        };
+
         let start = Instant::now();
-        let resp = match http.get(client.cover_art_url(&song_id, COVER_SIZE)).send() {
+        let resp = match http.get(cover_url).send() {
             Ok(r) => r,
             Err(e) => {
                 if e.is_connect() || e.is_timeout() {
@@ -175,7 +198,8 @@ impl AlbumImageProvider for ServerArtProvider {
         let cache_control = header(reqwest::header::CACHE_CONTROL);
         let body = resp.bytes().map_err(|e| format!("Failed to read cover: {}", e.without_url()))?;
         log::info!(
-            "HTTP GET subsonic/getCoverArt (collection {}) -> {} {} ({:.0}ms)",
+            "HTTP GET {} cover (collection {}) -> {} {} ({:.0}ms)",
+            kind,
             collection_id,
             status,
             content_type.as_deref().unwrap_or("-"),

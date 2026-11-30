@@ -7,7 +7,7 @@ import { subscribe, combineUnlisten } from "../utils/tauriEvents";
 import { useState, useEffect, useCallback } from "react";
 import { formatDuration, formatFileSize } from "../utils";
 import { MIXTAPE_FORMAT_LADDER, MIXTAPE_FORMAT_DEFAULT } from "../utils/mixtapeFormatLadder";
-import { isLocalBytesUri } from "../queueEntry";
+import { isLocalBytesUri, mediaServerOf } from "../queueEntry";
 import "./Mixtape.css";
 
 export interface ExportTrack {
@@ -42,14 +42,14 @@ interface MixtapeExportProgress {
 }
 
 /** What a full export can do with this track. Source-faithful only: a file is
- *  packed, Subsonic and direct http(s) sources are downloaded AS THEMSELVES,
+ *  packed, Subsonic / Jellyfin and direct http(s) sources are downloaded AS THEMSELVES,
  *  and anything else (a plugin scheme, a metadata-only entry) is not available
  *  offline — flagged here and skipped by the backend, never auto-downloaded
  *  through a provider. */
 function trackStatus(t: ExportTrack): "local" | "downloadable" | "unavailable" {
   if (!t.path) return "unavailable";
   if (isLocalBytesUri(t.path)) return "local";
-  if (t.path.startsWith("subsonic://") || t.path.startsWith("http://") || t.path.startsWith("https://")) return "downloadable";
+  if (mediaServerOf(t.path) || t.path.startsWith("http://") || t.path.startsWith("https://")) return "downloadable";
   return "unavailable";
 }
 
@@ -68,6 +68,7 @@ const RECOMMENDED_METADATA_KEYS = [
 
 const SOURCE_LABELS: Record<string, string> = {
   subsonic: "Subsonic",
+  jellyfin: "Jellyfin",
   web: "the web",
 };
 
@@ -455,7 +456,7 @@ export function MixtapeExportModal({ tracks, defaultTitle, defaultCoverPath, def
                       </span>
                     </div>
                     {exportMode === "full" && trackStatus(track) === "unavailable" && (
-                      <span className="mixtape-track-flag" title="This track's source can't be exported (not a file, Subsonic, or direct link) — it will be skipped">not available</span>
+                      <span className="mixtape-track-flag" title="This track's source can't be exported (not a file, a music server, or a direct link) — it will be skipped">not available</span>
                     )}
                     <span className="mixtape-track-duration">{formatDuration(track.durationSecs)}</span>
                   </div>

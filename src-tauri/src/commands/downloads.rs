@@ -9,69 +9,92 @@ use super::*;
 // see `commands/mixtapes.rs`; anything else is flagged and skipped, never
 // auto-resolved through a provider).
 
-/// Resolved Subsonic download target: the URL to fetch plus the file extension
-/// to save as. `ext` may be `"auto"` when the original file's container must be
-/// sniffed from the downloaded bytes (original of unknown format).
+/// Resolved media-server download target: the URL to fetch plus the file
+/// extension to save as. `ext` may be `"auto"` when the original file's
+/// container must be sniffed from the downloaded bytes (original of unknown
+/// format).
 #[derive(serde::Serialize)]
-pub struct SubsonicDownloadTarget {
+pub struct ServerDownloadTarget {
     pub url: String,
     pub ext: String,
 }
 
 #[tauri::command]
-pub fn resolve_subsonic_download_url(
+pub async fn resolve_server_download_url(
     state: State<'_, AppState>,
     location: String,
     format: Option<String>,
-) -> Result<SubsonicDownloadTarget, String> {
-    resolve_subsonic_download_target(&state.db, &location, format.as_deref())
+) -> Result<ServerDownloadTarget, String> {
+    with_db(&state, move |db| resolve_server_download_target(db, &location, format.as_deref())).await
 }
 
-/// Resolve a `subsonic://{host}/{id}` location to its download URL + extension.
-/// Shared by the `resolve_subsonic_download_url` command (the download modal's
-/// built-in provider) and mixtape export's source-faithful download path.
-pub(crate) fn resolve_subsonic_download_target(
+/// Resolve a `subsonic://{host}/{id}` or `jellyfin://{host}/{id}` location to
+/// its download URL + extension. Shared by the `resolve_server_download_url`
+/// command (the download modal's built-in providers), the assistant's
+/// source-faithful download and mixtape export.
+pub(crate) fn resolve_server_download_target(
     db: &crate::db::Database,
     location: &str,
     format: Option<&str>,
-) -> Result<SubsonicDownloadTarget, String> {
-    // Subsonic track paths are host-based (`subsonic://{host}/{id}`), so resolve
+) -> Result<ServerDownloadTarget, String> {
+    // Server track paths are host-based (`{scheme}://{host}/{id}`), so resolve
     // the collection by host here — same parse the streaming path uses.
-    let (collection_id, remote_track_id) =
-        resolve_subsonic_location_parts(db, location)?;
-
-    let creds = db.get_collection_credentials(collection_id)
-        .map_err(|e| format!("Failed to get collection credentials: {}", e))?;
-    let client = SubsonicClient::from_stored(
-        &creds.url,
-        &creds.username,
-        &creds.password_token,
-        creds.salt.as_deref(),
-        &creds.auth_method,
-    );
-
-    let dl_format = format
-        .and_then(|f| DownloadFormat::from_str(f).ok())
-        .unwrap_or(DownloadFormat::Flac);
+    let loc = resolve_server_location_parts(db, location)?;
+    let (collection_id, remote_track_id) = (loc.collection_id, loc.remote_id);
 
     // The track's stored source suffix (e.g. "mp3"/"flac") lets us name an
     // original download correctly without re-downloading to probe it.
     let source_suffix = db
         .get_track_format_by_remote(collection_id, &remote_track_id)
-        .unwrap_or(None);
+        .unwrap_or(None)
+        .map(|s| s.trim().trim_start_matches('.').to_ascii_lowercase())
+        .filter(|s| !s.is_empty());
+
+    if loc.kind == ServerKind::Jellyfin {
+        let client = jellyfin_client_for(db, collection_id)?;
+        let dl_format = format
+            .and_then(|f| DownloadFormat::from_str(f).ok())
+            .unwrap_or(DownloadFormat::Flac);
+        return Ok(match dl_format {
+            // Original (the download modal's one quality, like Subsonic's): the
+            // static stream returns the source file byte for byte and, unlike
+            // `/Items/{id}/Download`, needs no download permission on the user.
+            DownloadFormat::Flac => ServerDownloadTarget {
+                url: client.stream_url(&remote_track_id),
+                ext: source_suffix.unwrap_or_else(|| "auto".to_string()),
+            },
+            // A mixtape export's MP3 / AAC: the server transcodes. AAC as ADTS
+            // (`.aac`) — an M4A can't be streamed out of a transcoder unfragmented.
+            DownloadFormat::Mp3 => ServerDownloadTarget {
+                url: client.transcode_url(&remote_track_id, "mp3", "mp3", 320_000),
+                ext: "mp3".to_string(),
+            },
+            DownloadFormat::Aac => ServerDownloadTarget {
+                url: client.transcode_url(&remote_track_id, "aac", "aac", 256_000),
+                ext: "aac".to_string(),
+            },
+        });
+    }
+
+    let client = subsonic_client_for(db, collection_id)
+        .map_err(|e| format!("Failed to get collection credentials: {}", e))?;
+
+    let dl_format = format
+        .and_then(|f| DownloadFormat::from_str(f).ok())
+        .unwrap_or(DownloadFormat::Flac);
 
     let (transcode_param, ext) =
         crate::downloader::subsonic_download_target(dl_format, source_suffix.as_deref());
 
     match transcode_param {
         // AAC/MP3: ask the server to transcode via stream.view.
-        Some(param) => Ok(SubsonicDownloadTarget {
+        Some(param) => Ok(ServerDownloadTarget {
             url: client.stream_url_with_format(&remote_track_id, Some(param)),
             ext: ext.unwrap_or_else(|| dl_format.extension().to_string()),
         }),
         // FLAC/original: fetch the untouched source file via download.view.
         // Extension comes from the stored suffix, or "auto" to sniff post-download.
-        None => Ok(SubsonicDownloadTarget {
+        None => Ok(ServerDownloadTarget {
             url: client.download_url(&remote_track_id),
             ext: ext.unwrap_or_else(|| "auto".to_string()),
         }),

@@ -21,6 +21,7 @@ export type ParsedUrl =
   | { scheme: "file"; path: string }
   | { scheme: "plugin"; protocol: string; id: string }
   | { scheme: "subsonic"; url: string; id: string }
+  | { scheme: "jellyfin"; url: string; id: string }
   // A track inside a `.mixtape`, read in place: bytes offset..offset+length of
   // the archive at `path`. Minted by the backend (`mixtape::entry_uri`).
   | { scheme: "mixtape"; path: string; offset: number; length: number }
@@ -404,7 +405,7 @@ export function queueEntryToQueueTrack(entry: QueueEntry): QueueTrack {
  *
  * Supported schemes:
  * - file:// → { scheme: "file", path: string }
- * - subsonic:// → { scheme: "subsonic", url: string, id: string }
+ * - subsonic:// / jellyfin:// → { scheme: "subsonic" | "jellyfin", url: string, id: string }
  * - mixtape://<offset>+<length>@<path> → { scheme: "mixtape", path, offset, length }
  * - {protocol}:// → { scheme: "plugin", protocol, id: string }
  */
@@ -412,16 +413,41 @@ export function queueEntryToQueueTrack(entry: QueueEntry): QueueTrack {
 // whatever characters it holds.
 const MIXTAPE_ENTRY = /^mixtape:\/\/(\d+)\+(\d+)@(.+)$/s;
 
+/** The media-server collection kinds: a remote library synced into the
+ *  database, whose tracks are located `{kind}://{host}/{id}` and resolved to a
+ *  stream by the backend (`resolve_server_location`). */
+export type MediaServerKind = "subsonic" | "jellyfin";
+
+export const MEDIA_SERVER_LABELS: Record<MediaServerKind, string> = {
+  subsonic: "Subsonic",
+  jellyfin: "Jellyfin",
+};
+
+/** Whether a collection `kind` is a media server (connection, check, edit). */
+export function isMediaServerKind(kind: string): kind is MediaServerKind {
+  return kind === "subsonic" || kind === "jellyfin";
+}
+
+/** Which media server a location points at, or null for anything else. The
+ *  one prefix check — call this rather than testing `subsonic://` by hand. */
+export function mediaServerOf(uri: string | null | undefined): MediaServerKind | null {
+  if (!uri) return null;
+  if (uri.startsWith("subsonic://")) return "subsonic";
+  if (uri.startsWith("jellyfin://")) return "jellyfin";
+  return null;
+}
+
 export function parseUrlScheme(url: string): ParsedUrl {
   if (url.startsWith("file://")) {
     return { scheme: "file", path: url.substring(7) };
   }
 
-  if (url.startsWith("subsonic://")) {
-    const rest = url.substring(11);
+  const server = mediaServerOf(url);
+  if (server) {
+    const rest = url.substring(server.length + 3);
     const lastSlash = rest.lastIndexOf("/");
     const id = lastSlash >= 0 ? rest.substring(lastSlash + 1) : "";
-    return { scheme: "subsonic", url, id };
+    return { scheme: server, url, id };
   }
 
   if (url.startsWith("external://")) {
@@ -461,7 +487,7 @@ export function nativeResolverName(
   if (url.startsWith("http://") || url.startsWith("https://")) return "Direct URL";
   const parsed = parseUrlScheme(url);
   if (parsed.scheme === "file") return "Local";
-  if (parsed.scheme === "subsonic") return "Subsonic";
+  if (parsed.scheme === "subsonic" || parsed.scheme === "jellyfin") return MEDIA_SERVER_LABELS[parsed.scheme];
   if (parsed.scheme === "mixtape") return "Mixtape";
   if (parsed.scheme === "plugin") {
     return (
@@ -480,6 +506,7 @@ export function nativeResolverName(
  *
  * - `local`      — a file on disk (file://). Nothing to download.
  * - `subsonic`   — a Subsonic/Navidrome server stream. Downloads via the built-in provider.
+ * - `jellyfin`   — a Jellyfin server stream. Downloads via its built-in provider.
  * - `plugin`     — streamed by a plugin (stream resolver win, native plugin scheme,
  *                  or a plugin-collection library row). Downloads via that plugin's
  *                  download provider, if it contributes one. `uri` is set when a
@@ -491,6 +518,7 @@ export function nativeResolverName(
 export type EffectiveSource =
   | { kind: "local" }
   | { kind: "subsonic"; uri: string }
+  | { kind: "jellyfin"; uri: string }
   | { kind: "plugin"; pluginId: string; uri?: string }
   | { kind: "direct-url"; uri: string };
 
@@ -512,7 +540,8 @@ export function classifyEffectiveSource(
   // A mixtape track is bytes in a file on this disk: nothing to download.
   if (!uri.includes("://") || isLocalBytesUri(uri)) return { kind: "local" };
   if (uri.startsWith("http://") || uri.startsWith("https://")) return { kind: "direct-url", uri };
-  if (uri.startsWith("subsonic://")) return { kind: "subsonic", uri };
+  const server = mediaServerOf(uri);
+  if (server) return { kind: server, uri };
   const scheme = uri.substring(0, uri.indexOf("://"));
   return { kind: "plugin", pluginId: getSchemeOwner(scheme) ?? scheme, uri };
 }

@@ -106,6 +106,7 @@ pub fn loose_title_key(s: &str) -> String {
 ///
 /// Local collections:   file://{collection.path}/{track.path}
 /// Subsonic collections: subsonic://{host}/{track.path}
+/// Jellyfin collections: jellyfin://{host}/{track.path} (the item id)
 /// Fallback:            track.path as-is
 pub(crate) const PATH_EXPR: &str =
     "CASE \
@@ -113,6 +114,8 @@ pub(crate) const PATH_EXPR: &str =
          THEN 'file://' || co.path || '/' || t.path \
        WHEN co.kind = 'subsonic' AND co.url IS NOT NULL \
          THEN 'subsonic://' || REPLACE(REPLACE(RTRIM(co.url, '/'), 'https://', ''), 'http://', '') || '/' || t.path \
+       WHEN co.kind = 'jellyfin' AND co.url IS NOT NULL \
+         THEN 'jellyfin://' || REPLACE(REPLACE(RTRIM(co.url, '/'), 'https://', ''), 'http://', '') || '/' || t.path \
        ELSE t.path \
      END";
 
@@ -126,6 +129,8 @@ const TRACK_SELECT: &str = concat!(
          THEN 'file://' || co.path || '/' || t.path \
        WHEN co.kind = 'subsonic' AND co.url IS NOT NULL \
          THEN 'subsonic://' || REPLACE(REPLACE(RTRIM(co.url, '/'), 'https://', ''), 'http://', '') || '/' || t.path \
+       WHEN co.kind = 'jellyfin' AND co.url IS NOT NULL \
+         THEN 'jellyfin://' || REPLACE(REPLACE(RTRIM(co.url, '/'), 'https://', ''), 'http://', '') || '/' || t.path \
        ELSE t.path \
      END",
     ", \

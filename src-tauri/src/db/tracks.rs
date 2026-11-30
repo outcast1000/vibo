@@ -675,7 +675,7 @@ impl Database {
         // ("Intro") can match a row per album.
         let order_clause = "ORDER BY CASE \
             WHEN co.kind = 'local' THEN 0 \
-            WHEN co.kind = 'subsonic' THEN 1 \
+            WHEN co.kind IN ('subsonic', 'jellyfin') THEN 1 \
             ELSE 2 \
         END LIMIT 10";
 
@@ -772,7 +772,7 @@ impl Database {
             }
             let sql = format!(
                 "{} WHERE t.id IN ({}) ORDER BY CASE WHEN co.kind = 'local' THEN 0 \
-                 WHEN co.kind = 'subsonic' THEN 1 ELSE 2 END, t.id",
+                 WHEN co.kind IN ('subsonic', 'jellyfin') THEN 1 ELSE 2 END, t.id",
                 TRACK_SELECT, placeholders(ids.len())
             );
             let mut found: Vec<Track> = {
@@ -1204,23 +1204,24 @@ impl Database {
         .optional()
     }
 
-    /// One track of the album on an enabled Subsonic/Navidrome collection, as
-    /// `(collection_id, remote_song_id)` — server tracks store the song id as
-    /// their path. Album artist OR track artist, same reasoning as
+    /// One track of the album on an enabled media-server collection
+    /// (Subsonic/Navidrome or Jellyfin), as `(collection_id, kind,
+    /// remote_item_id)` — server tracks store the remote id as their path.
+    /// Album artist OR track artist, same reasoning as
     /// `get_track_path_for_album`.
     pub fn get_server_track_for_album(
         &self,
         album_title: &str,
         artist_name: Option<&str>,
-    ) -> SqlResult<Option<(i64, String)>> {
+    ) -> SqlResult<Option<(i64, String, String)>> {
         let conn = self.conn.lock().unwrap();
-        let base = "SELECT co.id, t.path FROM tracks t \
+        let base = "SELECT co.id, co.kind, t.path FROM tracks t \
                     JOIN albums a ON t.album_id = a.id \
                     LEFT JOIN artists ar ON t.artist_id = ar.id \
                     LEFT JOIN artists aar ON a.artist_id = aar.id \
                     JOIN collections co ON t.collection_id = co.id \
-                    WHERE a.title = ?1 AND co.kind = 'subsonic' AND co.enabled = 1";
-        let map = |row: &rusqlite::Row| Ok((row.get(0)?, row.get(1)?));
+                    WHERE a.title = ?1 AND co.kind IN ('subsonic', 'jellyfin') AND co.enabled = 1";
+        let map = |row: &rusqlite::Row| Ok((row.get(0)?, row.get(1)?, row.get(2)?));
         match artist_name {
             Some(artist) => conn.query_row(
                 &format!("{base} AND (ar.name = ?2 OR aar.name = ?2) LIMIT 1"),

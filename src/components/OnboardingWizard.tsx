@@ -10,7 +10,7 @@ import type { GalleryPluginEntry, PluginViewData } from "../types/plugin";
 import type { SkinInfo } from "../types/skin";
 import type { DependencyInfo, InstallProgress } from "../hooks/useDependencies";
 import { PluginViewRenderer } from "./PluginViewRenderer";
-import { SubsonicServerForm } from "./AddServerModal";
+import { MediaServerForm } from "./AddServerModal";
 import { getPlatform, getPlatformLabel, formatBytes } from "./DependencyModal";
 import { computeInitialSelection, computeInstallEntries, filterOnboardingEntries, onboardingPluginRows } from "./firstRunSelection";
 import {
@@ -356,8 +356,8 @@ function ProfileStep({
   return (
     <>
       <p className="onboarding-step-desc">
-        Vibo is built for the music you own: your folders and your Subsonic or
-        Navidrome server, in one library. Let's set things up — it only takes a
+        Vibo is built for the music you own: your folders and your own music server
+        (Navidrome, Subsonic or Jellyfin), in one library. Let's set things up — it only takes a
         minute. Do you have music of your own? Your pick only tailors the next
         steps: every feature stays available either way, and you can add a
         folder or plugins any time.
@@ -461,8 +461,8 @@ function MusicStep({
     <div className="onboarding-option">
       <div className="onboarding-option-header">
         <div>
-          <div className="onboarding-option-title">Subsonic / Navidrome server</div>
-          <div className="onboarding-option-desc">Stream from your own music server</div>
+          <div className="onboarding-option-title">Music server</div>
+          <div className="onboarding-option-desc">Stream from your own Navidrome, Subsonic or Jellyfin server</div>
         </div>
         <button
           className="ds-btn ds-btn--secondary ds-btn--sm"
@@ -473,7 +473,7 @@ function MusicStep({
       </div>
       {expanded === "subsonic" && (
         <div className="onboarding-option-body">
-          <SubsonicServerForm
+          <MediaServerForm
             onAdded={() => {
               setExpanded(null);
               onCollectionAdded();

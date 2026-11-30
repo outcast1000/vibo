@@ -445,8 +445,8 @@ export function useStreamResolution({
             .then(inner => (r.sourceUrl ? { ...inner, sourceUrl: r.sourceUrl } : inner));
         });
       }
-      if (parsed.scheme === "subsonic") {
-        return invoke<string>("resolve_subsonic_location", { location: url })
+      if (parsed.scheme === "subsonic" || parsed.scheme === "jellyfin") {
+        return invoke<string>("resolve_server_location", { location: url })
           .then(streamUrl => ({ src: streamUrl, engineSource: { kind: "http" as const, url: streamUrl } }));
       }
       return Promise.reject(new Error(`Unplayable URL scheme: ${url}`));

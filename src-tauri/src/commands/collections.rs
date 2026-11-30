@@ -215,6 +215,40 @@ pub async fn add_collection(
 
             Ok(collection)
         }
+        "jellyfin" => {
+            let server_url = crate::user_url::normalize_user_url(
+                url.as_deref().ok_or("URL is required for Jellyfin collections")?,
+            );
+            let user = username.as_deref().map(str::trim).filter(|u| !u.is_empty())
+                .ok_or("Username is required for Jellyfin collections")?;
+            // Jellyfin allows an empty password; send what was typed.
+            let pass = password.as_deref().unwrap_or("");
+
+            // Sign in first: a wrong URL or password fails here and nothing is
+            // created. Only the access token is stored, never the password.
+            let client = crate::jellyfin::JellyfinClient::authenticate(&server_url, user, pass)
+                .map_err(|e| format!("Failed to connect: {}", e))?;
+
+            let collection = db
+                .add_collection(
+                    "jellyfin",
+                    &name,
+                    None,
+                    Some(&server_url),
+                    Some(user),
+                    Some(client.token()),
+                    Some(client.user_id()),
+                    Some(crate::jellyfin::AUTH_METHOD),
+                )
+                .map_err(|e| e.to_string())?;
+            let collection_id = collection.id;
+            let collection_name = collection.name.clone();
+            let sync_db = db.clone();
+            thread::spawn(move || {
+                super::run_jellyfin_sync(&sync_db, &app, &client, collection_id, &collection_name);
+            });
+            Ok(collection)
+        }
         "manifest" => {
             // Scheme only: the trailing slash decides how relative track refs resolve.
             let manifest_url = crate::user_url::assume_scheme(
@@ -308,6 +342,15 @@ pub async fn add_collection(
 
 #[tauri::command]
 pub fn remove_collection(state: State<'_, AppState>, collection_id: i64) -> Result<(), String> {
+    // A Jellyfin collection's token is a live session on the server: end it
+    // (off this thread — it's a network call) before the row and the token go.
+    if let Ok(collection) = state.db.get_collection_by_id(collection_id) {
+        if collection.kind == "jellyfin" {
+            if let Ok(client) = super::jellyfin_client_for(&state.db, collection_id) {
+                std::thread::spawn(move || client.logout());
+            }
+        }
+    }
     state
         .db
         .remove_collection(collection_id)
@@ -344,37 +387,40 @@ pub fn update_collection(
     state.db.recompute_counts().map_err(|e| e.to_string())
 }
 
-/// Result of `update_subsonic_connection`: the saved collection, plus the
+/// Result of `update_server_connection`: the saved collection, plus the
 /// location prefixes it moved between (equal when only credentials changed) so
 /// the frontend can re-point queue entries, which live outside the database.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SubsonicConnectionUpdate {
+pub struct ServerConnectionUpdate {
     pub collection: Collection,
     pub old_prefix: String,
     pub new_prefix: String,
     pub playlist_entries_moved: usize,
 }
 
-/// Change a subsonic collection's server URL / username / password. The new
-/// settings are verified against the server before anything is saved, so a
-/// typo can't leave the collection pointing nowhere. `password: None` (or
-/// empty) keeps the stored credential — a token is md5(password + salt), so it
-/// stays valid under a new URL or username as long as the password is the same.
+/// Change a media-server collection's (Subsonic or Jellyfin) server URL /
+/// username / password. The new settings are verified against the server
+/// before anything is saved, so a typo can't leave the collection pointing
+/// nowhere. `password: None` (or empty) keeps the stored credential: a Subsonic
+/// token is md5(password + salt), so it stays valid under a new URL or username
+/// as long as the password is the same; a Jellyfin access token stays valid
+/// under a new URL for the same server, but belongs to one user — changing the
+/// Jellyfin username needs the password.
 #[tauri::command]
-pub async fn update_subsonic_connection(
+pub async fn update_server_connection(
     state: State<'_, AppState>,
     collection_id: i64,
     url: String,
     username: String,
     password: Option<String>,
-) -> Result<SubsonicConnectionUpdate, String> {
+) -> Result<ServerConnectionUpdate, String> {
     // async + spawn_blocking: verifying pings the server.
     with_db(&state, move |db| -> Result<_, String> {
         let collection = db.get_collection_by_id(collection_id).map_err(|e| e.to_string())?;
-        if collection.kind != "subsonic" {
-            return Err(format!("Connection settings are not editable for '{}' collections", collection.kind));
-        }
+        let kind = super::ServerKind::of_kind(&collection.kind).ok_or_else(|| {
+            format!("Connection settings are not editable for '{}' collections", collection.kind)
+        })?;
         let url = crate::user_url::normalize_user_url(&url);
         let username = username.trim().to_string();
         if !(url.starts_with("http://") || url.starts_with("https://")) {
@@ -383,49 +429,98 @@ pub async fn update_subsonic_connection(
         if username.is_empty() {
             return Err("Username is required".to_string());
         }
+        let new_password = password.as_deref().filter(|p| !p.is_empty());
 
-        let client = match password.as_deref().filter(|p| !p.is_empty()) {
-            Some(pass) => SubsonicClient::new(&url, &username, pass)
-                .map_err(|e| format!("Failed to connect: {}", e))?,
-            None => {
-                let creds = db.get_collection_credentials(collection_id).map_err(|e| e.to_string())?;
-                let client = SubsonicClient::from_stored(
+        match kind {
+            super::ServerKind::Subsonic => {
+                let client = match new_password {
+                    Some(pass) => SubsonicClient::new(&url, &username, pass)
+                        .map_err(|e| format!("Failed to connect: {}", e))?,
+                    None => {
+                        let creds = db.get_collection_credentials(collection_id).map_err(|e| e.to_string())?;
+                        let client = SubsonicClient::from_stored(
+                            &url,
+                            &username,
+                            &creds.password_token,
+                            creds.salt.as_deref(),
+                            &creds.auth_method,
+                        );
+                        client.ping().map_err(|e| {
+                            format!("Failed to connect with the saved password: {} — enter the password to re-authenticate", e)
+                        })?;
+                        client
+                    }
+                };
+                db.update_collection_connection(
+                    collection_id,
                     &url,
                     &username,
-                    &creds.password_token,
-                    creds.salt.as_deref(),
-                    &creds.auth_method,
-                );
-                client.ping().map_err(|e| {
-                    format!("Failed to connect with the saved password: {} — enter the password to re-authenticate", e)
-                })?;
-                client
+                    &client.password_token,
+                    client.salt.as_deref(),
+                    &client.auth_method,
+                )
+                .map_err(|e| e.to_string())?;
             }
-        };
+            super::ServerKind::Jellyfin => {
+                let creds = db.get_collection_credentials(collection_id).map_err(|e| e.to_string())?;
+                let same_user = collection.username.as_deref() == Some(username.as_str());
+                let (client, signed_in_again) = match new_password {
+                    Some(pass) => (
+                        crate::jellyfin::JellyfinClient::authenticate(&url, &username, pass)
+                            .map_err(|e| format!("Failed to connect: {}", e))?,
+                        true,
+                    ),
+                    // Another user with no password typed: a Jellyfin account may
+                    // have none, so try the empty one before asking for it.
+                    None if !same_user => (
+                        crate::jellyfin::JellyfinClient::authenticate(&url, &username, "").map_err(|e| {
+                            format!("Enter the password to sign in as a different Jellyfin user ({})", e)
+                        })?,
+                        true,
+                    ),
+                    None => {
+                        let user_id = creds.salt.as_deref().ok_or("Enter the password to sign in again")?;
+                        let client = crate::jellyfin::JellyfinClient::from_stored(&url, &creds.password_token, user_id);
+                        client.ping().map_err(|e| {
+                            format!("Failed to connect with the saved sign-in: {} — enter the password to sign in again", e)
+                        })?;
+                        (client, false)
+                    }
+                };
+                // A new sign-in replaces the stored token: end the old session
+                // so it doesn't stay valid in the user's device list.
+                if signed_in_again {
+                    if let Some(old_user) = creds.salt.as_deref() {
+                        let old_url = collection.url.clone().unwrap_or_default();
+                        let old = crate::jellyfin::JellyfinClient::from_stored(&old_url, &creds.password_token, old_user);
+                        std::thread::spawn(move || old.logout());
+                    }
+                }
+                db.update_collection_connection(
+                    collection_id,
+                    &url,
+                    &username,
+                    client.token(),
+                    Some(client.user_id()),
+                    crate::jellyfin::AUTH_METHOD,
+                )
+                .map_err(|e| e.to_string())?;
+            }
+        }
 
-        db.update_collection_connection(
-            collection_id,
-            &url,
-            &username,
-            &client.password_token,
-            client.salt.as_deref(),
-            &client.auth_method,
-        )
-        .map_err(|e| e.to_string())?;
-
-        let old_prefix = format!("subsonic://{}/", super::subsonic_host(collection.url.as_deref().unwrap_or_default()));
-        let new_prefix = format!("subsonic://{}/", super::subsonic_host(&url));
+        let old_prefix = kind.location_prefix(collection.url.as_deref().unwrap_or_default());
+        let new_prefix = kind.location_prefix(&url);
         let playlist_entries_moved = if old_prefix != new_prefix {
             db.rewrite_playlist_source_prefix(&old_prefix, &new_prefix).map_err(|e| e.to_string())?
         } else {
             0
         };
         log::info!(
-            "subsonic collection {} connection updated ({} -> {}, {} playlist entries moved)",
-            collection_id, old_prefix, new_prefix, playlist_entries_moved
+            "{} collection {} connection updated ({} -> {}, {} playlist entries moved)",
+            kind.kind(), collection_id, old_prefix, new_prefix, playlist_entries_moved
         );
 
-        Ok(SubsonicConnectionUpdate {
+        Ok(ServerConnectionUpdate {
             collection: db.get_collection_by_id(collection_id).map_err(|e| e.to_string())?,
             old_prefix,
             new_prefix,
@@ -447,7 +542,7 @@ pub fn resync_collection(
         .get_collection_by_id(collection_id)
         .map_err(|e| e.to_string())?;
 
-    if !matches!(collection.kind.as_str(), "local" | "subsonic" | "manifest") {
+    if !matches!(collection.kind.as_str(), "local" | "subsonic" | "jellyfin" | "manifest") {
         return Err(format!("Resync not supported for '{}' collections", collection.kind));
     }
 
@@ -490,6 +585,12 @@ pub async fn test_collection_connection(
                 client.ping().map_err(|e| format!("{}", e))?;
                 Ok("Connected successfully".to_string())
             }
+            "jellyfin" => {
+                super::jellyfin_client_for(db, collection_id)?
+                    .ping()
+                    .map_err(|e| format!("{}", e))?;
+                Ok("Connected successfully".to_string())
+            }
             _ => Err(format!("Connection test not supported for '{}' collections", collection.kind)),
         };
 
@@ -514,6 +615,29 @@ pub async fn subsonic_test_connection(
     run_blocking(move || -> Result<_, String> {
         SubsonicClient::new(&crate::user_url::normalize_user_url(&url), &username, &password)
             .map_err(|e| format!("{}", e))?;
+        Ok("Connected successfully".to_string())
+    })
+    .await
+}
+
+/// Check a Jellyfin URL + sign-in before adding it (the Add Server dialog's
+/// Test button). Signs in for real — Jellyfin has no credential check that
+/// doesn't — and drops the token; `add_collection` signs in again.
+#[tauri::command]
+pub async fn jellyfin_test_connection(
+    url: String,
+    username: String,
+    password: String,
+) -> Result<String, String> {
+    run_blocking(move || -> Result<_, String> {
+        let client = crate::jellyfin::JellyfinClient::authenticate(
+            &crate::user_url::normalize_user_url(&url),
+            username.trim(),
+            &password,
+        )
+        .map_err(|e| format!("{}", e))?;
+        // The test's token is never used: end its session at once.
+        client.logout();
         Ok("Connected successfully".to_string())
     })
     .await

@@ -26,6 +26,7 @@ mod placeholder_names;
 mod plugins;
 mod skins;
 mod subsonic;
+mod jellyfin;
 mod sync;
 mod manifest_sync;
 mod bundle_ref;
@@ -96,7 +97,7 @@ macro_rules! invoke_handler {
             commands::add_collection,
             commands::remove_collection,
             commands::update_collection,
-            commands::update_subsonic_connection,
+            commands::update_server_connection,
             commands::get_collections,
             commands::get_collection_stats,
             commands::resync_collection,
@@ -130,7 +131,7 @@ macro_rules! invoke_handler {
             commands::resolve_dropped_paths,
             commands::get_tracks_by_artist,
             commands::file_exists,
-            commands::resolve_subsonic_location,
+            commands::resolve_server_location,
             commands::set_entity_like_state,
             commands::cue_sheet_get,
             commands::cue_sheet_list,
@@ -222,6 +223,7 @@ macro_rules! invoke_handler {
             commands::record_frontend_startup_timings,
             commands::test_collection_connection,
             commands::subsonic_test_connection,
+            commands::jellyfin_test_connection,
             commands::check_dependencies,
             commands::dependency_install,
             commands::dependency_auto_install,
@@ -252,7 +254,7 @@ macro_rules! invoke_handler {
             commands::get_file_size,
             commands::queue_entry_file_size,
             commands::get_track_extra_tags,
-            commands::resolve_subsonic_download_url,
+            commands::resolve_server_download_url,
             commands::download_preview,
             commands::confirm_track_upgrade,
             commands::cancel_track_upgrade,

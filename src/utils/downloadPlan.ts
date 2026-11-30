@@ -11,6 +11,9 @@ import type {
 /** The built-in Subsonic download provider id (see `useDownloadOrchestration`). */
 export const BUILTIN_SUBSONIC_PROVIDER_ID = "__builtin:subsonic";
 
+/** The built-in Jellyfin download provider id (see `useDownloadOrchestration`). */
+export const BUILTIN_JELLYFIN_PROVIDER_ID = "__builtin:jellyfin";
+
 /** The self-contained direct-URL plan id. Not a registered provider — a raw
  *  http(s) source needs no resolver, the bytes ARE the URL. */
 export const BUILTIN_DIRECT_PROVIDER_ID = "__builtin:direct";
@@ -79,7 +82,7 @@ type PlanTrack = Pick<QueueTrack, "title" | "artist_name" | "album_title" | "dur
  * - `local`                           → null (already a file on disk)
  * - `direct-url`                      → self-contained plan ("Source"): the URL
  *                                        itself is the download, no provider
- * - `subsonic`                        → built-in Subsonic provider, by URI
+ * - `subsonic` / `jellyfin`           → that server's built-in provider, by URI
  * - `plugin` with a matching provider → that plugin's provider; by URI if a native
  *                                        URI is known, else by metadata
  * - `plugin` with no matching provider → null (hide — "downloader follows resolver")
@@ -105,8 +108,9 @@ export function decideDownload(
     };
   }
 
-  if (source.kind === "subsonic") {
-    const p = providers.find((pr) => pr.id === BUILTIN_SUBSONIC_PROVIDER_ID);
+  if (source.kind === "subsonic" || source.kind === "jellyfin") {
+    const id = source.kind === "subsonic" ? BUILTIN_SUBSONIC_PROVIDER_ID : BUILTIN_JELLYFIN_PROVIDER_ID;
+    const p = providers.find((pr) => pr.id === id);
     if (!p) return null;
     return uriPlan(p, source.uri, track);
   }

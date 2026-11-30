@@ -8,6 +8,8 @@
 // the network for a remote track, the disk for a local one — so the error the
 // user sees names the actual problem.
 
+import { mediaServerOf } from "../queueEntry";
+
 export type NetworkStatus = "ok" | "offline" | "unreachable";
 
 export const OFFLINE_PLAYBACK_ERROR =
@@ -17,7 +19,7 @@ export const UNREACHABLE_PLAYBACK_ERROR =
 export const FILE_NOT_FOUND_PLAYBACK_ERROR =
   "File not found — it may have been moved or deleted";
 export const FORMAT_PLAYBACK_ERROR = "This file’s format can’t be played";
-// A Subsonic server answers a failed stream with a JSON error body, which mpv
+// A media server (Subsonic, Jellyfin) answers a failed stream with an error body, which mpv
 // also reports as an unrecognized format — most often the song's id is gone
 // because the server rescanned and gave its songs new ids.
 export const SUBSONIC_FORMAT_PLAYBACK_ERROR =
@@ -47,11 +49,11 @@ export const VIDEO_UNAVAILABLE_ERROR = "Video playback isn’t available on this
 export const UNPLAYABLE_SOURCE_ERROR = "This track’s source can’t be played";
 
 /** A user-facing sentence for the engine's own error text. `path` is the
- *  track's own URI (a Subsonic format failure gets its own sentence). */
+ *  track's own URI (a media-server format failure gets its own sentence). */
 export function engineErrorMessage(message: string | null | undefined, path?: string | null): string {
   const text = (message ?? "").toLowerCase();
   if (text.includes("unrecognized file format") || text.includes("no audio or video data")) {
-    return path?.startsWith("subsonic://") ? SUBSONIC_FORMAT_PLAYBACK_ERROR : FORMAT_PLAYBACK_ERROR;
+    return mediaServerOf(path) ? SUBSONIC_FORMAT_PLAYBACK_ERROR : FORMAT_PLAYBACK_ERROR;
   }
   if (isAudioOutputFailure(text)) return AUDIO_OUTPUT_PLAYBACK_ERROR;
   if (text.includes("loading failed")) return LOAD_PLAYBACK_ERROR;

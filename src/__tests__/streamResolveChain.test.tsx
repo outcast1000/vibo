@@ -73,7 +73,7 @@ function mountChain(opts: Opts = {}) {
   invoke.mockImplementation((cmd: string) => {
     if (cmd === "find_tracks_by_metadata") return Promise.resolve(libraryMatches);
     if (cmd === "file_exists") return Promise.resolve(fileOnDisk);
-    if (cmd === "resolve_subsonic_location") return Promise.resolve(SUBSONIC_STREAM_URL);
+    if (cmd === "resolve_server_location") return Promise.resolve(SUBSONIC_STREAM_URL);
     return Promise.reject(new Error(`unexpected command: ${cmd}`));
   });
 

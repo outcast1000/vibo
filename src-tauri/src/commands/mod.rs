@@ -377,6 +377,22 @@ pub fn run_collection_resync(
                 }
             });
         }
+        "jellyfin" => {
+            let client = match jellyfin_client_for(&db, collection_id) {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = db.update_collection_sync_error(collection_id, &e);
+                    let _ = app.emit("sync-error", serde_json::json!({ "collectionId": collection_id, "error": e }));
+                    resyncing.lock().unwrap().remove(&collection_id);
+                    return;
+                }
+            };
+            let collection_name = collection.name.clone();
+            thread::spawn(move || {
+                let _guard = ResyncGuard { id: collection_id, set: resyncing };
+                run_jellyfin_sync(&db, &app, &client, collection_id, &collection_name);
+            });
+        }
         "manifest" => {
             let manifest_url = match collection.url {
                 Some(u) => u,
@@ -571,49 +587,172 @@ pub struct EntityLikePayload {
 
 
 
-/// Resolves a `subsonic://{host}/{track_id}` location to its owning collection
-/// id and the remote track id, matching the host against each subsonic
-/// collection's stored server URL (scheme + trailing slash normalized away).
-///
-/// Subsonic track paths are host-based, not collection-id-based — see the
-/// path-building SQL in `db/mod.rs`. Shared by the streaming
-/// (`resolve_subsonic_location`) and download (`resolve_subsonic_download_url`)
-/// paths so both parse the URI identically.
-/// The `{host}` part of a subsonic collection's track locations: its server URL
-/// with the scheme and trailing slash removed. Mirrors `PATH_EXPR` in `db/mod.rs`.
+/// The media-server collection kinds: a remote library synced into the
+/// database whose tracks store the server's item id as `tracks.path`, located
+/// as `{scheme}://{host}/{id}` (`PATH_EXPR` in `db/mod.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ServerKind {
+    Subsonic,
+    Jellyfin,
+}
+
+impl ServerKind {
+    pub(crate) const ALL: [ServerKind; 2] = [ServerKind::Subsonic, ServerKind::Jellyfin];
+
+    /// The `collections.kind` value.
+    pub(crate) fn kind(self) -> &'static str {
+        match self {
+            ServerKind::Subsonic => "subsonic",
+            ServerKind::Jellyfin => "jellyfin",
+        }
+    }
+
+    pub(crate) fn of_kind(kind: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.kind() == kind)
+    }
+
+    /// The location prefix, e.g. `subsonic://`.
+    pub(crate) fn scheme(self) -> String {
+        format!("{}://", self.kind())
+    }
+
+    /// The location prefix for a collection on `server_url`
+    /// (`subsonic://{host}/`) — the part every one of its tracks shares.
+    pub(crate) fn location_prefix(self, server_url: &str) -> String {
+        format!("{}{}/", self.scheme(), subsonic_host(server_url))
+    }
+}
+
+/// The `{host}` part of a server collection's track locations: its server URL
+/// with the scheme and trailing slash removed. Mirrors `PATH_EXPR` in
+/// `db/mod.rs`. (Named for Subsonic, which came first; Jellyfin uses it too.)
 pub(crate) fn subsonic_host(url: &str) -> &str {
     url.trim_start_matches("https://")
         .trim_start_matches("http://")
         .trim_end_matches('/')
 }
 
-fn resolve_subsonic_location_parts(
+/// Whether `path` is a media-server location (`subsonic://` / `jellyfin://`).
+pub(crate) fn is_server_location(path: &str) -> bool {
+    ServerKind::ALL.into_iter().any(|k| path.starts_with(k.scheme().as_str()))
+}
+
+/// A parsed `{scheme}://{host}/{id}` media-server location.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ServerLocation {
+    pub kind: ServerKind,
+    pub collection_id: i64,
+    pub remote_id: String,
+}
+
+/// Resolves a `subsonic://{host}/{id}` or `jellyfin://{host}/{id}` location to
+/// its owning collection and the remote item id, matching the host against
+/// each collection of that kind's stored server URL (scheme + trailing slash
+/// normalized away).
+///
+/// Server track paths are host-based, not collection-id-based — see the
+/// path-building SQL in `db/mod.rs`. Shared by streaming
+/// (`resolve_server_location`), downloads (`resolve_server_download_url`) and
+/// mixtape export so every path parses the URI identically.
+pub(crate) fn resolve_server_location_parts(
     db: &Database,
     location: &str,
-) -> Result<(i64, String), String> {
-    let without_scheme = location
-        .strip_prefix("subsonic://")
-        .ok_or("Invalid subsonic location: missing subsonic:// prefix")?;
+) -> Result<ServerLocation, String> {
+    let (kind, without_scheme) = ServerKind::ALL
+        .into_iter()
+        .find_map(|k| location.strip_prefix(k.scheme().as_str()).map(|rest| (k, rest)))
+        .ok_or("Invalid server location: not a subsonic:// or jellyfin:// location")?;
     let last_slash = without_scheme
         .rfind('/')
-        .ok_or("Invalid subsonic location: missing track id")?;
+        .ok_or_else(|| format!("Invalid {} location: missing track id", kind.kind()))?;
     let host = &without_scheme[..last_slash];
-    let track_id = &without_scheme[last_slash + 1..];
+    let remote_id = &without_scheme[last_slash + 1..];
 
-    if track_id.is_empty() {
-        return Err("Invalid subsonic location: empty track id".to_string());
+    if remote_id.is_empty() {
+        return Err(format!("Invalid {} location: empty track id", kind.kind()));
     }
 
     let collections = db.get_collections().map_err(|e| e.to_string())?;
     let collection = collections
         .iter()
         .find(|c| {
-            c.kind == "subsonic"
+            c.kind == kind.kind()
                 && c.url.as_deref().map_or(false, |u| subsonic_host(u) == host)
         })
-        .ok_or_else(|| format!("No subsonic collection found matching host: {}", host))?;
+        .ok_or_else(|| format!("No {} collection found matching host: {}", kind.kind(), host))?;
 
-    Ok((collection.id, track_id.to_string()))
+    Ok(ServerLocation { kind, collection_id: collection.id, remote_id: remote_id.to_string() })
+}
+
+/// The stored Jellyfin client for a collection (token + user id; no network).
+pub(crate) fn jellyfin_client_for(db: &Database, collection_id: i64) -> Result<crate::jellyfin::JellyfinClient, String> {
+    let creds = db.get_collection_credentials(collection_id).map_err(|e| e.to_string())?;
+    let user_id = creds
+        .salt
+        .as_deref()
+        .ok_or("This Jellyfin collection has no signed-in user — edit it and sign in again")?;
+    Ok(crate::jellyfin::JellyfinClient::from_stored(&creds.url, &creds.password_token, user_id))
+}
+
+/// The stored Subsonic client for a collection (no network).
+pub(crate) fn subsonic_client_for(db: &Database, collection_id: i64) -> Result<SubsonicClient, String> {
+    let creds = db.get_collection_credentials(collection_id).map_err(|e| e.to_string())?;
+    Ok(SubsonicClient::from_stored(
+        &creds.url,
+        &creds.username,
+        &creds.password_token,
+        creds.salt.as_deref(),
+        &creds.auth_method,
+    ))
+}
+
+/// Sync a Jellyfin collection on the calling thread, reporting through the
+/// same `sync-progress` / `sync-complete` / `sync-error` events Subsonic uses,
+/// so the frontend's sync UI needs nothing new. Shared by the first sync
+/// (`add_collection`) and every resync.
+pub(crate) fn run_jellyfin_sync(
+    db: &Arc<Database>,
+    app: &AppHandle,
+    client: &crate::jellyfin::JellyfinClient,
+    collection_id: i64,
+    collection_name: &str,
+) {
+    let track_count_before = db.get_track_count_for_collection(collection_id).unwrap_or(0);
+    let progress = |synced: u64, total: u64| {
+        let _ = app.emit(
+            "sync-progress",
+            SyncProgress { collection: collection_name.to_string(), synced, total, collection_id },
+        );
+    };
+    progress(0, 0);
+    match crate::jellyfin::sync_collection(db, client, collection_id, progress) {
+        Ok(removed_tracks) => {
+            let track_count_after = db.get_track_count_for_collection(collection_id).unwrap_or(0);
+            let _ = app.emit(
+                "sync-complete",
+                serde_json::json!({
+                    "collectionId": collection_id,
+                    "newTracks": (track_count_after - track_count_before).max(0),
+                    "removedTracks": removed_tracks,
+                }),
+            );
+        }
+        Err(e) => {
+            log::error!("Sync failed for Jellyfin collection {}: {}", collection_id, e);
+            let _ = db.update_collection_sync_error(collection_id, &e);
+            let _ = app.emit("sync-error", serde_json::json!({ "collectionId": collection_id, "error": e }));
+        }
+    }
+}
+
+/// The URL the engine streams a media-server location from. **Carries the
+/// credentials** — never log it.
+pub(crate) fn server_stream_url(db: &Database, location: &str) -> Result<String, String> {
+    let loc = resolve_server_location_parts(db, location)?;
+    match loc.kind {
+        ServerKind::Subsonic => Ok(subsonic_client_for(db, loc.collection_id)?.stream_url(&loc.remote_id)),
+        ServerKind::Jellyfin => Ok(jellyfin_client_for(db, loc.collection_id)?.stream_url(&loc.remote_id)),
+    }
 }
 
 // --- Direct download commands ---
@@ -1063,7 +1202,7 @@ pub fn is_collection_due_for_auto_update(collection: &Collection, now_secs: i64)
     if !collection.enabled || !collection.auto_update {
         return false;
     }
-    if !matches!(collection.kind.as_str(), "local" | "subsonic" | "manifest") {
+    if !matches!(collection.kind.as_str(), "local" | "subsonic" | "jellyfin" | "manifest") {
         return false;
     }
     let interval_secs = collection.auto_update_interval_mins * 60;
@@ -1146,7 +1285,7 @@ mod tests {
 
     #[test]
     fn test_sync_commands_touching_the_db_are_capped() {
-        const CAP: usize = 66;
+        const CAP: usize = 63;
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/commands");
         let mut offenders = Vec::new();
         let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).collect();
@@ -1279,11 +1418,32 @@ mod tests").next().unwrap();
             .unwrap();
 
         // The exact URI shape that regressed: host (with dots) + opaque track id.
-        let (cid, track_id) =
-            resolve_subsonic_location_parts(&db, "subsonic://navidrome.j-15.com/e8s3c5JBsLvr9ZKhMoTrp8")
+        let loc =
+            resolve_server_location_parts(&db, "subsonic://navidrome.j-15.com/e8s3c5JBsLvr9ZKhMoTrp8")
                 .unwrap();
-        assert_eq!(cid, col.id);
-        assert_eq!(track_id, "e8s3c5JBsLvr9ZKhMoTrp8");
+        assert_eq!(loc.kind, ServerKind::Subsonic);
+        assert_eq!(loc.collection_id, col.id);
+        assert_eq!(loc.remote_id, "e8s3c5JBsLvr9ZKhMoTrp8");
+    }
+
+    #[test]
+    fn test_resolve_server_location_parts_keeps_kinds_apart() {
+        let db = Database::new_in_memory().unwrap();
+        // One host serving both: each scheme must find its own kind's collection.
+        let sub = db
+            .add_collection("subsonic", "Navidrome", None, Some("https://music.example.com"), Some("u"), Some("t"), Some("s"), Some("token"))
+            .unwrap();
+        let jf = db
+            .add_collection("jellyfin", "Jellyfin", None, Some("http://music.example.com/"), Some("u"), Some("tok"), Some("uid"), Some("jellyfin"))
+            .unwrap();
+        let loc = resolve_server_location_parts(&db, "jellyfin://music.example.com/0f3a9b").unwrap();
+        assert_eq!((loc.kind, loc.collection_id, loc.remote_id.as_str()), (ServerKind::Jellyfin, jf.id, "0f3a9b"));
+        let loc = resolve_server_location_parts(&db, "subsonic://music.example.com/xyz").unwrap();
+        assert_eq!((loc.kind, loc.collection_id), (ServerKind::Subsonic, sub.id));
+        assert_eq!(
+            server_stream_url(&db, "jellyfin://music.example.com/0f3a9b").unwrap(),
+            "http://music.example.com/Audio/0f3a9b/stream?static=true&ApiKey=tok"
+        );
     }
 
     #[test]
@@ -1296,11 +1456,13 @@ mod tests").next().unwrap();
         .unwrap();
 
         // Unknown host -> no collection match (rather than the old NaN parse throw).
-        assert!(resolve_subsonic_location_parts(&db, "subsonic://other.example.com/abc").is_err());
+        assert!(resolve_server_location_parts(&db, "subsonic://other.example.com/abc").is_err());
         // Empty track id is rejected.
-        assert!(resolve_subsonic_location_parts(&db, "subsonic://navidrome.j-15.com/").is_err());
+        assert!(resolve_server_location_parts(&db, "subsonic://navidrome.j-15.com/").is_err());
         // Missing scheme is rejected.
-        assert!(resolve_subsonic_location_parts(&db, "navidrome.j-15.com/abc").is_err());
+        assert!(resolve_server_location_parts(&db, "navidrome.j-15.com/abc").is_err());
+        // The right host under the other server kind is no match.
+        assert!(resolve_server_location_parts(&db, "jellyfin://navidrome.j-15.com/abc").is_err());
     }
 
     #[test]
