@@ -501,7 +501,11 @@ function activate(api) {
   // The item id stays "scrobbles": users' persisted selection/order key on it.
   // kind "stat": the host styles it like its other play counts (and Spotify's).
   // Older hosts ignore the field, and style this item by its id anyway.
-  api.nowPlayingInfo.registerItem({ id: "scrobbles", label: "Plays (Last.fm)", priority: 100, defaultEnabled: true, kind: "stat" });
+  // The Last.fm "as" mark, drawn as a stroked 24x24 path (Viboplr outlines
+  // these icons, so the filled logo would read double-lined). Older hosts
+  // ignore `icon`.
+  var LASTFM_ICON = "M11.2 12.5a4.2 4.2 0 1 1-8.4 0 4.2 4.2 0 0 1 8.4 0zM11.2 8.3v6.2c0 1.3.7 2.2 1.8 2.2M21.6 9.3c-.7-.9-1.6-1.4-2.7-1.4-1.6 0-2.7.9-2.7 2.2 0 2.9 5.8 1.8 5.8 4.7 0 1.4-1.2 2.4-2.9 2.4-1.2 0-2.3-.5-3.1-1.4";
+  api.nowPlayingInfo.registerItem({ id: "scrobbles", label: "Plays (Last.fm)", priority: 100, defaultEnabled: true, kind: "stat", icon: LASTFM_ICON });
   api.nowPlayingInfo.onFetch("scrobbles", function (track) {
     var artistName = track && track.artist_name;
     var title = track && track.title;
