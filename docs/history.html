@@ -46,6 +46,50 @@
       <div class="timeline" id="timeline">
         <div class="timeline-entry reveal">
         <div class="timeline-header">
+          <span class="timeline-version">Viboplr v1.0.125</span>
+          <span class="timeline-date">November 30, 2026</span>
+        </div>
+        <div class="timeline-body">
+          <h4>Features</h4>
+          <ul>
+          <li><strong>ui</strong>: right-click outline on every row list</li>
+          <li><strong>ui</strong>: row states — solid selection, Playing badge, menu-target outline</li>
+          <li><strong>telemetry</strong>: report a plugin view's declared tabs as their own pages</li>
+          <li><strong>telemetry</strong>: report screens as Umami pageviews and name the webview engine</li>
+          <li><strong>telemetry</strong>: send app usage events to the self-hosted Umami instead of Aptabase</li>
+          <li><strong>edit-properties</strong>: manual lyrics, clear lyrics, text menu, sync lead</li>
+          <li><strong>plugins</strong>: scatter-map view kind for 2D point maps</li>
+          <li><strong>home</strong>: liked shelves play the library copy; track rows get a menu</li>
+          <li><strong>detail</strong>: like or dislike tracks that aren't in the library</li>
+          </ul>
+          <h4>Bug Fixes</h4>
+          <ul>
+          <li><strong>selection</strong>: keep the Shift anchor, survive paging and queue appends</li>
+          <li><strong>telemetry</strong>: count every plugin install, cap repeating failure events</li>
+          <li><strong>telemetry</strong>: count a play when audio starts, and never send a plugin's play source</li>
+          <li><strong>windows</strong>: build again with windows 0.62 — IAsyncOperation::get is now join</li>
+          <li><strong>window</strong>: double-clicking the caption bar zooms again on macOS</li>
+          <li><strong>queue</strong>: rows keep their height while resolving or failed</li>
+          </ul>
+          <h4>Chores</h4>
+          <ul>
+          <li><strong>telemetry</strong>: remove the one-off Aptabase teardown workflow (it has run)</li>
+          <li><strong>telemetry</strong>: teardown finds Aptabase data by compose project</li>
+          <li><strong>telemetry</strong>: remove the retired Aptabase server setup</li>
+          <li><strong>deps</strong>: windows 0.61 -&gt; 0.62</li>
+          <li><strong>deps</strong>: cargo update + matching @tauri-apps JS packages</li>
+          <li><strong>deps</strong>: fix Dependabot alerts — zip 9, updater 2.14.1, eslint/minimatch, zod</li>
+          <li><strong>umami</strong>: enable the MCP endpoint</li>
+          </ul>
+        </div>
+        <div class="timeline-assets">
+            <a href="https://github.com/outcast1000/vibo/releases/download/v1.0.125/Viboplr_1.0.125_aarch64.dmg" class="timeline-asset-link"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> Viboplr_1.0.125_aarch64.dmg</a>
+            <a href="https://github.com/outcast1000/vibo/releases/download/v1.0.125/Viboplr_1.0.125_x64-setup.exe" class="timeline-asset-link"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> Viboplr_1.0.125_x64-setup.exe</a>
+        </div>
+      </div>
+      
+        <div class="timeline-entry reveal">
+        <div class="timeline-header">
           <span class="timeline-version">Viboplr v1.0.124</span>
           <span class="timeline-date">November 26, 2026</span>
         </div>
