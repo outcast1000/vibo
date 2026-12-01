@@ -331,7 +331,7 @@ impl Database {
     pub fn get_collection_credentials(&self, collection_id: i64) -> SqlResult<CollectionCredentials> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
-            "SELECT url, username, password_token, salt, auth_method FROM collections WHERE id = ?1",
+            "SELECT url, username, password_token, salt, auth_method, server_flavor FROM collections WHERE id = ?1",
             params![collection_id],
             |row| {
                 Ok(CollectionCredentials {
@@ -340,9 +340,21 @@ impl Database {
                     password_token: row.get(2)?,
                     salt: row.get(3)?,
                     auth_method: row.get::<_, Option<String>>(4)?.unwrap_or_else(|| "token".to_string()),
+                    server_flavor: row.get(5)?,
                 })
             },
         )
+    }
+
+    /// Save which server a Jellyfin collection is (`jellyfin::ServerFlavor`
+    /// as text). Only ever written from a successful probe.
+    pub fn set_collection_server_flavor(&self, collection_id: i64, flavor: &str) -> SqlResult<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE collections SET server_flavor = ?2 WHERE id = ?1 AND server_flavor IS NOT ?2",
+            params![collection_id, flavor],
+        )?;
+        Ok(())
     }
 
     pub fn update_collection(

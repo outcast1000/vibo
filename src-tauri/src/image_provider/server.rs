@@ -193,7 +193,8 @@ impl ServerArtProvider {
             // Jellyfin names the image on the item itself, and answers a
             // missing one with 404 — no placeholder.
             let user_id = creds.salt.as_deref().ok_or("Jellyfin collection has no signed-in user")?;
-            let client = crate::jellyfin::JellyfinClient::from_stored(&creds.url, &creds.password_token, user_id);
+            let client = crate::jellyfin::JellyfinClient::from_stored(&creds.url, &creds.password_token, user_id)
+                .with_saved_flavor(creds.server_flavor.as_deref());
             let lookup = match wanted {
                 Wanted::AlbumCover => client.cover_url_for_item(song_id, COVER_SIZE, REQUEST_TIMEOUT),
                 Wanted::ArtistPicture(name) => client.artist_image_url(song_id, name, COVER_SIZE, REQUEST_TIMEOUT),

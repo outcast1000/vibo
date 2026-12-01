@@ -338,6 +338,9 @@ pub struct CollectionCredentials {
     pub password_token: String,
     pub salt: Option<String>,
     pub auth_method: String,
+    /// Jellyfin collections only: "jellyfin" / "emby" once known
+    /// (`jellyfin::ServerFlavor`), else `None`.
+    pub server_flavor: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

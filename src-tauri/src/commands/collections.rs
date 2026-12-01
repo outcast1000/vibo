@@ -485,6 +485,8 @@ fn verify_server_connection(
                     let creds = db.get_collection_credentials(collection.id).map_err(|e| e.to_string())?;
                     let user_id = creds.salt.as_deref().ok_or("Enter the password to sign in again")?;
                     let client = crate::jellyfin::JellyfinClient::from_stored(&url, &creds.password_token, user_id);
+                    // It answered: re-ask what it is (the address may be new).
+                    client.refresh_flavor();
                     client.ping().map_err(|e| {
                         // A sign-in belongs to one server: a new address that is
                         // a different server refuses it like a wrong password.
@@ -540,6 +542,8 @@ pub async fn update_server_connection(
                     crate::jellyfin::AUTH_METHOD,
                 )
                 .map_err(|e| e.to_string())?;
+                // The sign-in or ping just asked what the server is: save it.
+                crate::jellyfin::remember_server_flavor(db, collection_id, &client);
                 // The new token is stored: end the old session so it doesn't stay
                 // valid in the user's device list. Only now — a failed write must
                 // leave the stored token working.

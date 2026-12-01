@@ -686,14 +686,23 @@ pub(crate) fn resolve_server_location_parts(
     Ok(ServerLocation { kind, collection_id: collection.id, remote_id: remote_id.to_string() })
 }
 
-/// The stored Jellyfin client for a collection (token + user id; no network).
+/// The stored Jellyfin client for a collection (token + user id + the saved
+/// server type; no network here — a URL builder may probe once when the type
+/// was never saved, see `JellyfinClient::flavor`).
 pub(crate) fn jellyfin_client_for(db: &Database, collection_id: i64) -> Result<crate::jellyfin::JellyfinClient, String> {
     let creds = db.get_collection_credentials(collection_id).map_err(|e| e.to_string())?;
     let user_id = creds
         .salt
         .as_deref()
         .ok_or("This Jellyfin collection has no signed-in user — edit it and sign in again")?;
-    Ok(crate::jellyfin::JellyfinClient::from_stored(&creds.url, &creds.password_token, user_id))
+    let client = crate::jellyfin::JellyfinClient::from_stored(&creds.url, &creds.password_token, user_id)
+        .with_saved_flavor(creds.server_flavor.as_deref());
+    // A collection from before the type was saved: keep what this run's probe
+    // learnt, so the next run doesn't depend on its probe answering.
+    if creds.server_flavor.is_none() {
+        crate::jellyfin::remember_server_flavor(db, collection_id, &client);
+    }
+    Ok(client)
 }
 
 /// The stored Subsonic client for a collection (no network).

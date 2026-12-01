@@ -694,7 +694,8 @@ impl Database {
                 auto_update_interval_mins INTEGER NOT NULL DEFAULT 60,
                 enabled                   INTEGER NOT NULL DEFAULT 1,
                 last_sync_duration_secs   REAL,
-                last_sync_error           TEXT
+                last_sync_error           TEXT,
+                server_flavor             TEXT
             );
 
             CREATE TABLE IF NOT EXISTS tracks (
@@ -1045,6 +1046,20 @@ impl Database {
                      UPDATE tracks SET media_type = {};",
                     media_type_from_format_sql("format")
                 ))?;
+            }
+        }
+
+        // `collections.server_flavor`: which server a Jellyfin collection
+        // really is ("jellyfin" / "emby", `jellyfin::ServerFlavor`), saved at
+        // sign-in and sync so a failed probe can fall back to it. NULL =
+        // not known yet. Schema-presence detected.
+        {
+            let conn = self.conn.lock().unwrap();
+            let has: bool = conn
+                .prepare("SELECT 1 FROM pragma_table_info('collections') WHERE name = 'server_flavor'")?
+                .exists([])?;
+            if !has {
+                conn.execute_batch("ALTER TABLE collections ADD COLUMN server_flavor TEXT;")?;
             }
         }
 

@@ -19,12 +19,18 @@
 //! URLs and cannot set a header, so those carry the token as the `ApiKey` query
 //! parameter, the non-legacy spelling. **Those URLs carry the credential**:
 //! never log one (`without_url` on reqwest errors).
+//!
+//! **Emby.** The same client serves Emby, which Jellyfin forked from: the API
+//! and the `Authorization` header are shared, but Emby answers a URL's
+//! `ApiKey` with 401 and knows only `api_key`. Which one a URL uses is decided
+//! per server by `ServerFlavor` — the public `/System/Info/Public` (no
+//! credential) names Jellyfin in `ProductName`; Emby's carries none.
 
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use crate::db::Database;
 use crate::placeholder_names::{real_album_title, real_artist_name};
@@ -77,6 +83,205 @@ fn http() -> Result<&'static reqwest::blocking::Client, JellyfinError> {
         })
         .as_ref()
         .map_err(|e| JellyfinError(format!("HTTP client error: {}", e)))
+}
+
+/// Which server is behind a URL — decides the query parameter a tokened URL
+/// (stream, image, transcode) carries. Everything else is the same API.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServerFlavor {
+    Jellyfin,
+    Emby,
+}
+
+impl ServerFlavor {
+    /// The query parameter this server reads the token from. Jellyfin 12
+    /// refuses the legacy `api_key`; Emby refuses `ApiKey` (401).
+    fn token_param(self) -> &'static str {
+        match self {
+            ServerFlavor::Jellyfin => "ApiKey",
+            ServerFlavor::Emby => "api_key",
+        }
+    }
+}
+
+/// The flavor a `/System/Info/Public` answer describes, or `None` when the
+/// answer isn't one (not that server's JSON at all). Jellyfin has named itself
+/// in `ProductName` ("Jellyfin Server") since 10.x; Emby 4.x sends no
+/// `ProductName` — and any product name that isn't Jellyfin's is Emby's.
+fn flavor_from_public_info(json: &Value) -> Option<ServerFlavor> {
+    if !json.is_object() || json.get("Id").is_none() {
+        return None;
+    }
+    Some(match json["ProductName"].as_str() {
+        Some(p) if p.to_ascii_lowercase().contains("jellyfin") => ServerFlavor::Jellyfin,
+        _ => ServerFlavor::Emby,
+    })
+}
+
+impl ServerFlavor {
+    /// How it is saved in `collections.server_flavor`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ServerFlavor::Jellyfin => "jellyfin",
+            ServerFlavor::Emby => "emby",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "jellyfin" => Some(ServerFlavor::Jellyfin),
+            "emby" => Some(ServerFlavor::Emby),
+            _ => None,
+        }
+    }
+}
+
+/// How long the public-info probe may take.
+const FLAVOR_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+/// A failed probe (server down) is not retried for this long, so a dead server
+/// doesn't put a probe in front of every image request.
+const FLAVOR_RETRY_AFTER: Duration = Duration::from_secs(60);
+
+/// What this run knows about a server, by base URL.
+enum FlavorEntry {
+    Known(ServerFlavor),
+    /// A probe is running; other callers wait for it (`FlavorCache::ready`).
+    Probing,
+    Failed(Instant),
+}
+
+struct FlavorCache {
+    map: Mutex<HashMap<String, FlavorEntry>>,
+    ready: Condvar,
+}
+
+fn flavor_cache() -> &'static FlavorCache {
+    static CACHE: OnceLock<FlavorCache> = OnceLock::new();
+    CACHE.get_or_init(|| FlavorCache { map: Mutex::new(HashMap::new()), ready: Condvar::new() })
+}
+
+fn lock_flavors() -> std::sync::MutexGuard<'static, HashMap<String, FlavorEntry>> {
+    flavor_cache().map.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What this run has learnt about `base_url` from a probe, if anything.
+fn known_flavor(base_url: &str) -> Option<ServerFlavor> {
+    match lock_flavors().get(base_url) {
+        Some(FlavorEntry::Known(f)) => Some(*f),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+fn remember_flavor(base_url: &str, flavor: ServerFlavor) {
+    lock_flavors().insert(base_url.to_string(), FlavorEntry::Known(flavor));
+}
+
+/// Record a probe's answer and wake whoever waits on it. A failed probe never
+/// replaces what an earlier one learnt.
+fn record_probe(base_url: &str, answer: Option<ServerFlavor>) {
+    let mut map = lock_flavors();
+    match answer {
+        Some(f) => {
+            map.insert(base_url.to_string(), FlavorEntry::Known(f));
+        }
+        None => {
+            if !matches!(map.get(base_url), Some(FlavorEntry::Known(_))) {
+                map.insert(base_url.to_string(), FlavorEntry::Failed(Instant::now()));
+            }
+        }
+    }
+    flavor_cache().ready.notify_all();
+}
+
+/// The flavor of the server at `base_url` as far as this run can tell:
+/// learnt, else probed — **one probe at a time per server**; a caller arriving
+/// while one runs waits for its answer. `None` when the probe failed (or one
+/// failed under `FLAVOR_RETRY_AFTER` ago): the caller then falls back to what
+/// was saved, else to Jellyfin.
+fn probe_once(base_url: &str) -> Option<ServerFlavor> {
+    let deadline = Instant::now() + FLAVOR_PROBE_TIMEOUT + Duration::from_secs(1);
+    let mut map = lock_flavors();
+    loop {
+        match map.get(base_url) {
+            Some(FlavorEntry::Known(f)) => return Some(*f),
+            Some(FlavorEntry::Failed(at)) if at.elapsed() < FLAVOR_RETRY_AFTER => return None,
+            Some(FlavorEntry::Probing) => {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return None;
+                }
+                map = flavor_cache().ready.wait_timeout(map, left).unwrap_or_else(|e| e.into_inner()).0;
+            }
+            _ => break,
+        }
+    }
+    map.insert(base_url.to_string(), FlavorEntry::Probing);
+    drop(map);
+    let answer = probe_flavor(base_url);
+    record_probe(base_url, answer);
+    answer
+}
+
+/// Ask the server now, whatever this run already knows — a sign-in or a sync
+/// has just reached it, and the server behind a URL can change.
+fn refresh_flavor(base_url: &str) -> Option<ServerFlavor> {
+    let answer = probe_flavor(base_url);
+    record_probe(base_url, answer);
+    answer
+}
+
+/// Tests never touch the network: a probe answers what the test scripted for
+/// that URL (`script_probe`, consumed in order), else fails.
+#[cfg(test)]
+static SCRIPTED_PROBES: Mutex<Vec<(String, Option<ServerFlavor>, Duration)>> = Mutex::new(Vec::new());
+
+#[cfg(test)]
+fn script_probe(base_url: &str, answer: Option<ServerFlavor>, takes: Duration) {
+    SCRIPTED_PROBES.lock().unwrap().push((base_url.to_string(), answer, takes));
+}
+
+#[cfg(test)]
+fn probe_flavor(base_url: &str) -> Option<ServerFlavor> {
+    let (answer, takes) = {
+        let mut scripted = SCRIPTED_PROBES.lock().unwrap();
+        let i = scripted.iter().position(|(u, _, _)| u == base_url)?;
+        let (_, answer, takes) = scripted.remove(i);
+        (answer, takes)
+    };
+    std::thread::sleep(takes);
+    answer
+}
+
+#[cfg(not(test))]
+fn probe_flavor(base_url: &str) -> Option<ServerFlavor> {
+    let start = Instant::now();
+    let resp = http()
+        .ok()?
+        .get(format!("{}/System/Info/Public", base_url))
+        .header(reqwest::header::ACCEPT, "application/json")
+        .timeout(FLAVOR_PROBE_TIMEOUT)
+        .send();
+    let resp = match resp {
+        Ok(r) => r,
+        Err(e) => {
+            log::warn!("jellyfin: server type probe failed: {}", crate::error_chain::err_chain(&e.without_url()));
+            return None;
+        }
+    };
+    let status = resp.status();
+    let flavor = if status.is_success() {
+        resp.json::<Value>().ok().as_ref().and_then(flavor_from_public_info)
+    } else {
+        None
+    };
+    log::info!(
+        "HTTP GET jellyfin/System/Info/Public -> {} ({:.0}ms): {:?}",
+        status,
+        start.elapsed().as_secs_f64() * 1000.0,
+        flavor
+    );
+    flavor
 }
 
 #[derive(Debug)]
@@ -148,6 +353,9 @@ pub struct JellyfinClient {
     base_url: String,
     token: String,
     user_id: String,
+    /// The server type saved on the collection (`collections.server_flavor`),
+    /// when known — what `flavor` answers without a probe.
+    saved_flavor: Option<ServerFlavor>,
 }
 
 /// One audio item from `/Items`, reduced to what the sync stores.
@@ -519,20 +727,69 @@ impl JellyfinClient {
             .as_str()
             .filter(|t| !t.is_empty())
             .ok_or_else(|| JellyfinError("The server signed in but sent no user id".into()))?;
-        Ok(Self { base_url, token: token.to_string(), user_id: user_id.to_string() })
+        let client = Self { base_url, token: token.to_string(), user_id: user_id.to_string(), saved_flavor: None };
+        // Ask what the server is now — it just answered, and a sign-in is the
+        // moment it may have changed (Emby replaced by Jellyfin at one URL).
+        // Overrides what this run knew; the caller saves `learnt_flavor`.
+        refresh_flavor(&client.base_url);
+        Ok(client)
     }
 
-    /// A client from a stored token + user id. No network.
+    /// A client from a stored token + user id, with no saved server type.
+    /// No network here; see `flavor` for when a URL builder may probe.
     pub fn from_stored(url: &str, token: &str, user_id: &str) -> Self {
         Self {
             base_url: url.trim_end_matches('/').to_string(),
             token: token.to_string(),
             user_id: user_id.to_string(),
+            saved_flavor: None,
         }
+    }
+
+    /// The collection's saved server type (`collections.server_flavor` text);
+    /// unknown text counts as none.
+    pub fn with_saved_flavor(mut self, saved: Option<&str>) -> Self {
+        self.saved_flavor = saved.and_then(ServerFlavor::parse);
+        self
     }
 
     pub fn token(&self) -> &str {
         &self.token
+    }
+
+    /// Which server this is, cheapest answer first: what this run learnt from
+    /// a probe (a sign-in or sync re-asks, so it is the freshest), then the
+    /// type saved on the collection, and only when neither exists a probe —
+    /// one per server at a time, up to `FLAVOR_PROBE_TIMEOUT`. A failed probe
+    /// with nothing saved answers Jellyfin. **So a URL builder may block on
+    /// the network** the first time a collection with no saved type is used;
+    /// call it off the main thread and outside async code, like every other
+    /// method here.
+    pub fn flavor(&self) -> ServerFlavor {
+        known_flavor(&self.base_url)
+            .or(self.saved_flavor)
+            .or_else(|| probe_once(&self.base_url))
+            .unwrap_or(ServerFlavor::Jellyfin)
+    }
+
+    /// What a probe in this run found, to be saved on the collection
+    /// (`remember_server_flavor`). `None` when no probe has answered.
+    pub fn learnt_flavor(&self) -> Option<ServerFlavor> {
+        known_flavor(&self.base_url)
+    }
+
+    /// Re-ask the server (sync start), whatever is known; `None` on failure.
+    pub fn refresh_flavor(&self) -> Option<ServerFlavor> {
+        refresh_flavor(&self.base_url)
+    }
+
+    /// `ApiKey=<token>` for Jellyfin, `api_key=<token>` for Emby — the query
+    /// part every tokened URL ends with. **Carries the credential**, and goes
+    /// through `flavor`, so every URL builder that uses it (`stream_url_for`,
+    /// `transcode_url`, the cover / artist-image URLs, `get_image`) can block
+    /// on one probe when the server type is unknown.
+    fn token_query(&self) -> String {
+        format!("{}={}", self.flavor().token_param(), urlencoding::encode(&self.token))
     }
 
     pub fn user_id(&self) -> &str {
@@ -622,12 +879,12 @@ impl JellyfinClient {
         };
         Ok(cover_item(item).map(|(id, tag)| {
             format!(
-                "{}/Items/{}/Images/Primary?maxWidth={}&quality=90&tag={}&ApiKey={}",
+                "{}/Items/{}/Images/Primary?maxWidth={}&quality=90&tag={}&{}",
                 self.base_url,
                 urlencoding::encode(&id),
                 max_width,
                 urlencoding::encode(&tag),
-                urlencoding::encode(&self.token)
+                self.token_query()
             )
         }))
     }
@@ -644,17 +901,17 @@ impl JellyfinClient {
         Ok(json["Items"].as_array().and_then(|a| a.first()).cloned())
     }
 
-    /// GET an image (`path` + `query`, `ApiKey` added) and return its bytes;
+    /// GET an image (`path` + `query`, the token added — `token_query`) and return its bytes;
     /// anything but an image answer is an error. The URL carries the token, so
     /// nothing here logs it.
     fn get_image(&self, path: &str, query: &str, timeout: Duration) -> Result<Vec<u8>, JellyfinError> {
         let url = format!(
-            "{}{}?{}{}ApiKey={}",
+            "{}{}?{}{}{}",
             self.base_url,
             path,
             query,
             if query.is_empty() { "" } else { "&" },
-            urlencoding::encode(&self.token)
+            self.token_query()
         );
         let start = std::time::Instant::now();
         let resp = http()?
@@ -756,13 +1013,13 @@ impl JellyfinClient {
     /// Jellyfin names the output container by. **Carries the credential.**
     pub fn transcode_url(&self, item_id: &str, container: &str, codec: &str, bitrate: u32) -> String {
         format!(
-            "{}/Audio/{}/stream.{}?audioCodec={}&audioBitRate={}&ApiKey={}",
+            "{}/Audio/{}/stream.{}?audioCodec={}&audioBitRate={}&{}",
             self.base_url,
             urlencoding::encode(item_id),
             container,
             codec,
             bitrate,
-            urlencoding::encode(&self.token)
+            self.token_query()
         )
     }
 
@@ -789,12 +1046,12 @@ impl JellyfinClient {
         };
         Ok(str_field(&artist["ImageTags"], "Primary").map(|tag| {
             format!(
-                "{}/Items/{}/Images/Primary?maxWidth={}&quality=90&tag={}&ApiKey={}",
+                "{}/Items/{}/Images/Primary?maxWidth={}&quality=90&tag={}&{}",
                 self.base_url,
                 urlencoding::encode(&artist_id),
                 max_width,
                 urlencoding::encode(&tag),
-                urlencoding::encode(&self.token)
+                self.token_query()
             )
         }))
     }
@@ -926,21 +1183,21 @@ impl JellyfinClient {
 
     /// The untouched original of a song (`/Audio/`) or a video (`/Videos/`).
     /// Jellyfin serves each kind only from its own endpoint. **Carries the
-    /// credential.**
+    /// credential.** Not pure: may probe the server once (`token_query`).
     pub fn stream_url_for(&self, item_id: &str, video: bool) -> String {
         if video {
             return format!(
-                "{}/Videos/{}/stream?static=true&ApiKey={}",
+                "{}/Videos/{}/stream?static=true&{}",
                 self.base_url,
                 urlencoding::encode(item_id),
-                urlencoding::encode(&self.token)
+                self.token_query()
             );
         }
         format!(
-            "{}/Audio/{}/stream?static=true&ApiKey={}",
+            "{}/Audio/{}/stream?static=true&{}",
             self.base_url,
             urlencoding::encode(item_id),
-            urlencoding::encode(&self.token)
+            self.token_query()
         )
     }
 }
@@ -948,6 +1205,18 @@ impl JellyfinClient {
 /// Mirror the user's Jellyfin audio library into `collection_id`: upsert every
 /// item, then prune rows the server no longer has. Returns the number pruned.
 /// `progress_callback(synced, total)` counts tracks.
+/// Save on the collection what a probe in this run found the server to be, so
+/// a later run whose probe fails still builds URLs the server accepts. Nothing
+/// is written when no probe has answered. Best-effort: a failed write only
+/// costs that fallback.
+pub fn remember_server_flavor(db: &Database, collection_id: i64, client: &JellyfinClient) {
+    if let Some(f) = client.learnt_flavor() {
+        if let Err(e) = db.set_collection_server_flavor(collection_id, f.as_str()) {
+            log::warn!("jellyfin: couldn't save the server type of collection {collection_id}: {e}");
+        }
+    }
+}
+
 pub fn sync_collection(
     db: &Arc<Database>,
     client: &JellyfinClient,
@@ -955,6 +1224,10 @@ pub fn sync_collection(
     progress_callback: impl Fn(u64, u64) + Send,
 ) -> Result<u64, String> {
     let start = std::time::Instant::now();
+    // A sync reaches the server anyway: re-ask what it is (it can change behind
+    // one URL) and save the answer.
+    client.refresh_flavor();
+    remember_server_flavor(db, collection_id, client);
     let existing_paths: HashSet<String> = db
         .get_track_paths_for_collection(collection_id)
         .map_err(|e| e.to_string())?
@@ -1273,6 +1546,113 @@ mod tests {
         let url = c.stream_url("item1");
         assert_eq!(url, "https://jf.example.com/Audio/item1/stream?static=true&ApiKey=tok%20en");
         assert!(!url.contains("api_key"), "the legacy spelling is refused by Jellyfin 12");
+    }
+
+    #[test]
+    fn test_public_info_tells_jellyfin_from_emby() {
+        // Jellyfin 10.x names itself.
+        let jf = json!({ "ServerName": "box", "Version": "10.10.7", "ProductName": "Jellyfin Server", "Id": "a1" });
+        assert_eq!(flavor_from_public_info(&jf), Some(ServerFlavor::Jellyfin));
+        // Emby 4.9.5's answer, verbatim shape: no ProductName at all.
+        let emby = json!({ "LocalAddresses": [], "RemoteAddresses": [], "ServerName": "NONAS", "Version": "4.9.5.0", "Id": "a9fc" });
+        assert_eq!(flavor_from_public_info(&emby), Some(ServerFlavor::Emby));
+        assert_eq!(flavor_from_public_info(&json!({ "ProductName": "Emby Server", "Id": "x" })), Some(ServerFlavor::Emby));
+        // Not that server's answer: unknown, so nothing is cached as known.
+        assert_eq!(flavor_from_public_info(&json!({ "error": "nope" })), None);
+        assert_eq!(flavor_from_public_info(&json!("html")), None);
+    }
+
+    #[test]
+    fn test_emby_urls_carry_the_token_as_api_key() {
+        let base = "http://emby-test.invalid:8096";
+        remember_flavor(base, ServerFlavor::Emby);
+        let c = JellyfinClient::from_stored(base, "tok en", "u1");
+        assert_eq!(c.stream_url_for("m1", true), format!("{base}/Videos/m1/stream?static=true&api_key=tok%20en"));
+        assert_eq!(c.stream_url_for("s1", false), format!("{base}/Audio/s1/stream?static=true&api_key=tok%20en"));
+        let t = c.transcode_url("s1", "mp3", "mp3", 320000);
+        assert!(t.ends_with("&api_key=tok%20en") && !t.contains("ApiKey"), "{t}");
+    }
+
+    #[test]
+    fn test_an_unprobed_server_keeps_the_jellyfin_spelling() {
+        // A probe that can't answer (here: tests never touch the network)
+        // falls back to Jellyfin's form, the client's native one.
+        let c = JellyfinClient::from_stored("http://unprobed.invalid:8096", "tok", "u1");
+        assert_eq!(c.flavor(), ServerFlavor::Jellyfin);
+        assert!(c.stream_url("x").ends_with("&ApiKey=tok"));
+    }
+
+    fn scripted_left(base: &str) -> usize {
+        SCRIPTED_PROBES.lock().unwrap().iter().filter(|(u, _, _)| u == base).count()
+    }
+
+    #[test]
+    fn test_a_saved_type_answers_without_a_probe_and_survives_a_failed_one() {
+        // Saved Emby, nothing learnt this run: no probe runs at all.
+        let base = "http://saved-emby.invalid:8096";
+        script_probe(base, Some(ServerFlavor::Jellyfin), Duration::ZERO);
+        let c = JellyfinClient::from_stored(base, "tok", "u1").with_saved_flavor(Some("emby"));
+        assert!(c.stream_url_for("m", true).ends_with("&api_key=tok"));
+        assert_eq!(scripted_left(base), 1, "the saved type is used without probing");
+        SCRIPTED_PROBES.lock().unwrap().retain(|(u, _, _)| u != base);
+
+        // Saved Emby, and this run's probe failed (a NAS still waking up):
+        // the saved type stands — this is what the 401 window was.
+        let base = "http://saved-emby-down.invalid:8096";
+        let c = JellyfinClient::from_stored(base, "tok", "u1").with_saved_flavor(Some("emby"));
+        assert_eq!(c.refresh_flavor(), None);
+        assert_eq!(c.flavor(), ServerFlavor::Emby);
+        assert_eq!(JellyfinClient::from_stored(base, "t", "u").with_saved_flavor(Some("bogus")).flavor(), ServerFlavor::Jellyfin);
+    }
+
+    #[test]
+    fn test_a_new_probe_overrides_what_was_known_and_a_failed_one_keeps_it() {
+        // Emby replaced by Jellyfin at the same URL: the sign-in's re-ask wins
+        // over both this run's earlier answer and the saved type.
+        let base = "http://switched.invalid:8096";
+        remember_flavor(base, ServerFlavor::Emby);
+        script_probe(base, Some(ServerFlavor::Jellyfin), Duration::ZERO);
+        let c = JellyfinClient::from_stored(base, "tok", "u1").with_saved_flavor(Some("emby"));
+        assert_eq!(c.refresh_flavor(), Some(ServerFlavor::Jellyfin));
+        assert_eq!(c.flavor(), ServerFlavor::Jellyfin);
+        assert_eq!(c.learnt_flavor(), Some(ServerFlavor::Jellyfin));
+        // A re-ask that fails forgets nothing.
+        assert_eq!(c.refresh_flavor(), None);
+        assert_eq!(c.flavor(), ServerFlavor::Jellyfin);
+    }
+
+    #[test]
+    fn test_concurrent_first_uses_share_one_probe() {
+        let base = "http://single-flight.invalid:8096";
+        // One scripted answer: a second probe would find none and fail.
+        script_probe(base, Some(ServerFlavor::Emby), Duration::from_millis(200));
+        let answers: Vec<ServerFlavor> = std::thread::scope(|s| {
+            let handles: Vec<_> = (0..6)
+                .map(|_| s.spawn(|| JellyfinClient::from_stored(base, "tok", "u1").flavor()))
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        assert!(answers.iter().all(|f| *f == ServerFlavor::Emby), "{answers:?}");
+    }
+
+    #[test]
+    fn test_the_learnt_type_is_saved_on_the_collection() {
+        let db = Database::new_in_memory().unwrap();
+        let base = "http://saved-on-row.invalid:8096";
+        let col = db
+            .add_collection("jellyfin", "Emby", None, Some(base), Some("alice"), Some("tok"), Some("u1"), Some(AUTH_METHOD))
+            .unwrap();
+        assert_eq!(db.get_collection_credentials(col.id).unwrap().server_flavor, None);
+        // Nothing learnt yet: nothing written.
+        let c = JellyfinClient::from_stored(base, "tok", "u1");
+        remember_server_flavor(&db, col.id, &c);
+        assert_eq!(db.get_collection_credentials(col.id).unwrap().server_flavor, None);
+        remember_flavor(base, ServerFlavor::Emby);
+        remember_server_flavor(&db, col.id, &c);
+        assert_eq!(db.get_collection_credentials(col.id).unwrap().server_flavor.as_deref(), Some("emby"));
+        // And the stored client reads it back.
+        let read = crate::commands::jellyfin_client_for(&db, col.id).unwrap();
+        assert_eq!(read.saved_flavor, Some(ServerFlavor::Emby));
     }
 
     #[test]
