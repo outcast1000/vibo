@@ -2,16 +2,17 @@ import { useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { track as trackTelemetry } from "../telemetry";
 import { MEDIA_SERVER_LABELS, type MediaServerKind } from "../queueEntry";
+import { ServerConnectProgress } from "./ServerConnectProgress";
 
 const KIND_HINTS: Record<MediaServerKind, string> = {
   subsonic: "Navidrome, Gonic, Airsonic, Ampache or any Subsonic-compatible server.",
   jellyfin: "Your Jellyfin or Emby server's music libraries. Vibo stores a sign-in token, never the password.",
 };
 
-/** Under every server URL field: what to type, and what happens without a
- *  scheme (mirrors Rust's `user_url::normalize_server_url`). */
+/** Under every server URL field: what to type (mirrors Rust's
+ *  `user_url::resolve_server_url`, which finds the scheme). */
 export const SERVER_URL_HINT =
-  "Address and port, e.g. nas:8096. Without http:// or https://, a server on your network uses http://, anything else https://.";
+  "Address and port, e.g. nas:8096 — no need for http:// or https://: Vibo tries https first, and http only once it has checked the server is there.";
 
 const KIND_TAB_LABELS: Record<MediaServerKind, string> = {
   subsonic: "Subsonic / Navidrome",
@@ -55,6 +56,8 @@ export function MediaServerForm({
   const [testing, setTesting] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
+  // When the running Test / Connect started (null = none): drives the progress line.
+  const [busySince, setBusySince] = useState<number | null>(null);
 
   // Jellyfin lets an account have no password; Subsonic always needs one.
   const canTest = !!(url.trim() && username.trim() && (kind === "jellyfin" || password.trim()));
@@ -66,24 +69,29 @@ export function MediaServerForm({
     if (!canTest) return;
     setTesting(true);
     setStatus(null);
+    setBusySince(Date.now());
     try {
-      await invoke<string>(TEST_COMMANDS[kind], {
+      // "Connected successfully to <url>" — names the scheme Vibo found.
+      const result = await invoke<string>(TEST_COMMANDS[kind], {
         url: url.trim(),
         username: username.trim(),
         password: sentPassword,
       });
-      setStatus("Connected successfully");
+      setStatus(result);
     } catch (e) {
       console.error(`Failed to test ${MEDIA_SERVER_LABELS[kind]} server connection:`, e);
       setStatus(`Failed: ${e}`);
     } finally {
       setTesting(false);
+      setBusySince(null);
     }
   }
 
   async function handleConnect() {
     if (!canTest) return;
     setConnecting(true);
+    setStatus(null);
+    setBusySince(Date.now());
     try {
       await invoke("add_collection", {
         kind,
@@ -99,6 +107,7 @@ export function MediaServerForm({
       setStatus(`Failed: ${e}`);
     } finally {
       setConnecting(false);
+      setBusySince(null);
     }
   }
 
@@ -162,7 +171,8 @@ export function MediaServerForm({
           onChange={(e) => { setPassword(e.target.value); clearStatus(); }}
         />
       </div>
-      {status && (
+      <ServerConnectProgress startedAt={busySince} />
+      {status && busySince === null && (
         <div className={`modal-status ${status.startsWith("Connected") ? "modal-status-ok" : "modal-status-err"}`}>
           {status}
         </div>

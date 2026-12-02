@@ -5,6 +5,7 @@ import { collectionKindLabel, formatDurationCoarse } from "../utils";
 import type { ServerConnectionEdit } from "../hooks/useCollectionActions";
 import { isMediaServerKind } from "../queueEntry";
 import { SERVER_URL_HINT } from "./AddServerModal";
+import { ServerConnectProgress } from "./ServerConnectProgress";
 
 interface EditCollectionModalProps {
   collection: Collection;
@@ -41,6 +42,8 @@ export function EditCollectionModal({ collection, onSave, onClose }: EditCollect
   const [testStatus, setTestStatus] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  // When a running Test / connecting Save started (null = none): drives the progress line.
+  const [busySince, setBusySince] = useState<number | null>(null);
 
   const isServer = isMediaServerKind(collection.kind);
   const [url, setUrl] = useState(collection.url ?? "");
@@ -58,6 +61,7 @@ export function EditCollectionModal({ collection, onSave, onClose }: EditCollect
     if (!canTest) return;
     setTesting(true);
     setTestStatus(null);
+    setBusySince(Date.now());
     try {
       // Edited settings are tested as typed (nothing is saved); otherwise the
       // saved ones.
@@ -70,6 +74,7 @@ export function EditCollectionModal({ collection, onSave, onClose }: EditCollect
       setTestStatus(`Failed: ${e}`);
     } finally {
       setTesting(false);
+      setBusySince(null);
     }
   }
 
@@ -81,6 +86,7 @@ export function EditCollectionModal({ collection, onSave, onClose }: EditCollect
     }
     setSaving(true);
     setSaveError(null);
+    if (connectionDirty) setBusySince(Date.now());
     try {
       await onSave(
         collection.id, name.trim(), autoUpdate, intervalMins, enabled,
@@ -91,6 +97,7 @@ export function EditCollectionModal({ collection, onSave, onClose }: EditCollect
       setSaveError(String(e));
     } finally {
       setSaving(false);
+      setBusySince(null);
     }
   }
 
@@ -225,10 +232,11 @@ export function EditCollectionModal({ collection, onSave, onClose }: EditCollect
           </div>
         )}
 
-        {saveError && (
+        <ServerConnectProgress startedAt={busySince} />
+        {saveError && busySince === null && (
           <div className="modal-status modal-status-err">{saveError}</div>
         )}
-        {testStatus && !saveError && (
+        {testStatus && !saveError && busySince === null && (
           <div className={`modal-status ${testStatus.startsWith("Connected") ? "modal-status-ok" : "modal-status-err"}`}>
             {testStatus}
           </div>

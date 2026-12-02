@@ -126,12 +126,13 @@ pub async fn add_collection(
             Ok(collection)
         }
         "subsonic" => {
-            let server_url = crate::user_url::normalize_server_url(
-                url.as_deref().ok_or("URL is required for subsonic collections")?,
-            );
-            let server_url = server_url.as_str();
+            // Fields first: finding the server can take seconds.
+            let typed_url = url.as_deref().ok_or("URL is required for subsonic collections")?;
             let user = username.as_deref().ok_or("Username is required for subsonic collections")?;
             let pass = password.as_deref().ok_or("Password is required for subsonic collections")?;
+            let server_url =
+                resolve_server_url_announced(&app, typed_url, crate::user_url::ServerApi::Subsonic);
+            let server_url = server_url.as_str();
 
             // Test connection and determine auth method
             let client = SubsonicClient::new(server_url, user, pass)
@@ -216,13 +217,14 @@ pub async fn add_collection(
             Ok(collection)
         }
         "jellyfin" => {
-            let server_url = crate::user_url::normalize_server_url(
-                url.as_deref().ok_or("URL is required for Jellyfin collections")?,
-            );
+            // Fields first: finding the server can take seconds.
+            let typed_url = url.as_deref().ok_or("URL is required for Jellyfin collections")?;
             let user = username.as_deref().map(str::trim).filter(|u| !u.is_empty())
                 .ok_or("Username is required for Jellyfin collections")?;
             // Jellyfin allows an empty password; send what was typed.
             let pass = password.as_deref().unwrap_or("");
+            let server_url =
+                resolve_server_url_announced(&app, typed_url, crate::user_url::ServerApi::Jellyfin);
 
             // Sign in first: a wrong URL or password fails here and nothing is
             // created. Only the access token is stored, never the password.
@@ -411,6 +413,24 @@ pub struct ServerConnectionUpdate {
 /// as long as the password is the same; a Jellyfin access token stays valid
 /// under a new URL for the same server, but belongs to one user — changing the
 /// Jellyfin username needs the password.
+/// [`crate::user_url::resolve_server_url`], telling the connect dialog what it
+/// waits on through `server-connect-step` events: `{ step: "probe", url }`
+/// before each address is asked (one that doesn't answer costs up to 8s),
+/// then `{ step: "sign-in", url }` with the address the sign-in will use. The
+/// url carries no `user:pass@`. Presentation only — the dialog listens while
+/// it is busy.
+fn resolve_server_url_announced(app: &AppHandle, url: &str, api: crate::user_url::ServerApi) -> String {
+    let emit = |step: &str, url: &str| {
+        let _ = app.emit(
+            "server-connect-step",
+            serde_json::json!({ "step": step, "url": crate::user_url::without_userinfo(url) }),
+        );
+    };
+    let resolved = crate::user_url::resolve_server_url(url, api, |candidate| emit("probe", candidate));
+    emit("sign-in", &resolved);
+    resolved
+}
+
 /// A server connection that answered: the client to store (or drop).
 enum VerifiedConnection {
     Subsonic(SubsonicClient),
@@ -424,6 +444,7 @@ enum VerifiedConnection {
 /// password, or the stored credential when none was typed. Shared by Save
 /// (`update_server_connection`) and the edit dialog's Test.
 fn verify_server_connection(
+    app: &AppHandle,
     db: &crate::db::Database,
     collection: &crate::models::Collection,
     url: &str,
@@ -433,13 +454,20 @@ fn verify_server_connection(
     let kind = super::ServerKind::of_kind(&collection.kind).ok_or_else(|| {
         format!("Connection settings are not editable for '{}' collections", collection.kind)
     })?;
-    let url = crate::user_url::normalize_server_url(url);
+    // Fields first: finding the server can take seconds.
     let username = username.trim().to_string();
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
-        return Err("Server URL must start with http:// or https://".to_string());
+    if url.trim().is_empty() {
+        return Err("Server URL is required".to_string());
     }
     if username.is_empty() {
         return Err("Username is required".to_string());
+    }
+    let url = resolve_server_url_announced(app, url, match kind {
+        super::ServerKind::Subsonic => crate::user_url::ServerApi::Subsonic,
+        super::ServerKind::Jellyfin => crate::user_url::ServerApi::Jellyfin,
+    });
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err("Server URL must start with http:// or https://".to_string());
     }
     let new_password = password.filter(|p| !p.is_empty());
 
@@ -507,6 +535,7 @@ fn verify_server_connection(
 
 #[tauri::command]
 pub async fn update_server_connection(
+    app: AppHandle,
     state: State<'_, AppState>,
     collection_id: i64,
     url: String,
@@ -517,7 +546,7 @@ pub async fn update_server_connection(
     with_db(&state, move |db| -> Result<_, String> {
         let collection = db.get_collection_by_id(collection_id).map_err(|e| e.to_string())?;
         let (kind, url, username, verified) =
-            verify_server_connection(db, &collection, &url, &username, password.as_deref())?;
+            verify_server_connection(&app, db, &collection, &url, &username, password.as_deref())?;
         let creds = db.get_collection_credentials(collection_id).map_err(|e| e.to_string())?;
 
         match verified {
@@ -613,6 +642,7 @@ pub fn resync_collection(
 /// saved settings, recording the outcome as the collection's sync status.
 #[tauri::command]
 pub async fn test_collection_connection(
+    app: AppHandle,
     state: State<'_, AppState>,
     collection_id: i64,
     url: Option<String>,
@@ -629,7 +659,7 @@ pub async fn test_collection_connection(
         if let Some(url) = url {
             let username = username.unwrap_or_default();
             let (_, url, _, verified) =
-                verify_server_connection(db, &collection, &url, &username, password.as_deref())?;
+                verify_server_connection(&app, db, &collection, &url, &username, password.as_deref())?;
             // A test sign-in's token is never stored: end its session at once.
             if let VerifiedConnection::Jellyfin { client, signed_in_again: true } = verified {
                 client.logout();
@@ -673,6 +703,7 @@ pub async fn test_collection_connection(
 
 #[tauri::command]
 pub async fn subsonic_test_connection(
+    app: AppHandle,
     url: String,
     username: String,
     password: String,
@@ -680,9 +711,9 @@ pub async fn subsonic_test_connection(
     log::info!("subsonic_test_connection called with url: {}", url);
     // async + spawn_blocking: SubsonicClient::new probes the server inline.
     run_blocking(move || -> Result<_, String> {
-        SubsonicClient::new(&crate::user_url::normalize_server_url(&url), &username, &password)
-            .map_err(|e| format!("{}", e))?;
-        Ok("Connected successfully".to_string())
+        let url = resolve_server_url_announced(&app, &url, crate::user_url::ServerApi::Subsonic);
+        SubsonicClient::new(&url, &username, &password).map_err(|e| format!("{}", e))?;
+        Ok(format!("Connected successfully to {}", url))
     })
     .await
 }
@@ -692,20 +723,18 @@ pub async fn subsonic_test_connection(
 /// doesn't — and drops the token; `add_collection` signs in again.
 #[tauri::command]
 pub async fn jellyfin_test_connection(
+    app: AppHandle,
     url: String,
     username: String,
     password: String,
 ) -> Result<String, String> {
     run_blocking(move || -> Result<_, String> {
-        let client = crate::jellyfin::JellyfinClient::authenticate(
-            &crate::user_url::normalize_server_url(&url),
-            username.trim(),
-            &password,
-        )
-        .map_err(|e| format!("{}", e))?;
+        let url = resolve_server_url_announced(&app, &url, crate::user_url::ServerApi::Jellyfin);
+        let client = crate::jellyfin::JellyfinClient::authenticate(&url, username.trim(), &password)
+            .map_err(|e| format!("{}", e))?;
         // The test's token is never used: end its session at once.
         client.logout();
-        Ok("Connected successfully".to_string())
+        Ok(format!("Connected successfully to {}", url))
     })
     .await
 }
