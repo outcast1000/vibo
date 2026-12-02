@@ -15,6 +15,7 @@ import {
   fetchInfoValue,
   saveInfoValue,
   resolveInfoEntityId,
+  resolveInfoEntityFacts,
   InfoFetchRequestError,
   describeInfoFailures,
   type InfoTypeRow,
@@ -288,6 +289,48 @@ describe("resolveInfoEntityId", () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
     invoke.mockImplementation(async () => { throw new Error("db closed"); });
     expect(await resolveInfoEntityId({ kind: "track", name: "x" })).toBe(0);
+    spy.mockRestore();
+  });
+});
+
+describe("resolveInfoEntityFacts", () => {
+  const row = (id: number, duration_secs: number | null) => async (cmd: string) => {
+    if (cmd === "find_track_by_metadata") return { id, duration_secs };
+    throw new Error(`unexpected invoke ${cmd}`);
+  };
+  const song = { kind: "track" as const, name: "Karma Police", artistName: "Radiohead" };
+
+  it("takes the library row's length when the caller sent none", async () => {
+    invoke.mockImplementation(row(9, 264));
+    expect(await resolveInfoEntityFacts(song)).toEqual({ id: 9, durationSecs: 264 });
+  });
+
+  it("prefers the player's measured length when this is the song playing", async () => {
+    invoke.mockImplementation(row(9, 264));
+    const playing = { track: { title: "karma police", artist_name: "RADIOHEAD", duration_secs: 260 }, durationSecs: 301.4 };
+    expect(await resolveInfoEntityFacts(song, playing)).toEqual({ id: 9, durationSecs: 301.4 });
+    // Not measured yet: the playing entry's own length.
+    expect(await resolveInfoEntityFacts(song, { ...playing, durationSecs: 0 })).toEqual({ id: 9, durationSecs: 260 });
+  });
+
+  it("ignores the player for another song, and keeps the caller's own length", async () => {
+    invoke.mockImplementation(row(9, 264));
+    const other = { track: { title: "Airbag", artist_name: "Radiohead", duration_secs: 284 }, durationSecs: 284 };
+    expect(await resolveInfoEntityFacts(song, other)).toEqual({ id: 9, durationSecs: 264 });
+    expect(await resolveInfoEntityFacts({ ...song, durationSecs: 250 }, other)).toEqual({ id: 9, durationSecs: 250 });
+  });
+
+  it("asks nothing when the caller sent both id and length", async () => {
+    invoke.mockImplementation(async () => { throw new Error("should not be called"); });
+    expect(await resolveInfoEntityFacts({ ...song, id: 3, durationSecs: 250 })).toEqual({ id: 3, durationSecs: 250 });
+  });
+
+  it("leaves the length out when nothing knows it, and never throws", async () => {
+    invoke.mockImplementation(row(0, null));
+    expect(await resolveInfoEntityFacts(song)).toEqual({ id: 0, durationSecs: undefined });
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    invoke.mockImplementation(async () => { throw new Error("db closed"); });
+    expect(await resolveInfoEntityFacts(song)).toEqual({ id: 0, durationSecs: undefined });
     spy.mockRestore();
   });
 });

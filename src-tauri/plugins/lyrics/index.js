@@ -69,14 +69,6 @@ function activate(api) {
     return null;
   }
 
-  // A row's words without timing: its plain lyrics, else its synced ones with
-  // the [mm:ss.xx] stamps taken off.
-  function lrclibPlainValue(data) {
-    var text = data.plainLyrics && data.plainLyrics.trim() ? data.plainLyrics
-      : (data.syncedLyrics || "").replace(/^\s*(\[\d+:\d+(?:[.:]\d+)?\]\s*)+/gm, "");
-    return text.trim() ? { text: text, kind: "plain", source: lrclibSource(data), _meta: LRCLIB_META } : null;
-  }
-
   function knownDuration(entity) {
     var d = entity.durationSecs;
     return typeof d === "number" && isFinite(d) && d > 0 ? d : null;
@@ -141,19 +133,20 @@ function activate(api) {
       .trim();
   }
 
-  // Synced beats plain (only with a known length — without one, a search hit
-  // is plain anyway); then a row carrying our title as written; then the
-  // closest length.
+  // With a known length: synced beats plain, then a row carrying our title as
+  // written, then the closest length. Without one nothing can tell the cuts
+  // apart, so the title as written comes first — "Song" should not take
+  // "Song (Live)"'s timing just because that row is synced — then synced.
   function pickSearchMatch(rows, entity, duration) {
     var wantTitle = normalize(entity.name);
     if (!wantTitle || !normalize(entity.artistName)) return null;
     var literal = fold(entity.name);
     function rank(row) {
-      return [
-        duration != null && lrclibValue(row).kind === "synced" ? 1 : 0,
-        fold(row.trackName) === literal ? 1 : 0,
-        duration != null ? -Math.abs(row.duration - duration) : 0,
-      ];
+      var synced = lrclibValue(row).kind === "synced" ? 1 : 0;
+      var asWritten = fold(row.trackName) === literal ? 1 : 0;
+      return duration != null
+        ? [synced, asWritten, -Math.abs(row.duration - duration)]
+        : [asWritten, synced, 0];
     }
     function better(a, b) {
       for (var k = 0; k < a.length; k++) if (a[k] !== b[k]) return a[k] > b[k];
@@ -200,9 +193,10 @@ function activate(api) {
         if (!match) return { status: "not_found", via: "search" };
         return {
           status: "ok",
-          // Without our length nothing says the row is our cut, and synced
-          // lyrics never expire — so take only its words.
-          value: duration != null ? lrclibValue(match) : lrclibPlainValue(match),
+          // Without our length nothing says the row is our cut, but it is
+          // the same song by the same artist: take what it has (owner
+          // decision, 2026-12-02 — no length means accept what exists).
+          value: lrclibValue(match),
           via: "search",
           matched: { name: match.trackName, artistName: match.artistName },
         };

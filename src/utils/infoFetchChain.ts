@@ -10,6 +10,7 @@ import type { InfoEntity, InfoFetchResult, FetchProgressEntry } from "../types/i
 import { emitInfoValueChanged } from "./infoValueEvents";
 import { announceLyrics } from "./lyricsEvents";
 import { matchesProviderRef, parseProviderKey } from "./providerKey";
+import { sameCueSong } from "./cueSheet";
 
 export const ERROR_TTL = 3600; // 1 hour in seconds
 
@@ -346,11 +347,7 @@ function parseStoredValue(raw: string): unknown {
 export async function resolveInfoEntityId(entity: Omit<InfoEntity, "id">): Promise<number> {
   const { kind, name, artistName, albumTitle } = entity;
   try {
-    if (kind === "track") {
-      return (await invoke<{ id: number } | null>("find_track_by_metadata", {
-        title: name, artistName: artistName ?? null, albumName: albumTitle ?? null,
-      }))?.id ?? 0;
-    }
+    if (kind === "track") return (await findTrackRow(name, artistName, albumTitle))?.id ?? 0;
     if (kind === "artist") {
       return (await invoke<{ id: number } | null>("find_artist_by_name", { name }))?.id ?? 0;
     }
@@ -364,6 +361,67 @@ export async function resolveInfoEntityId(entity: Omit<InfoEntity, "id">): Promi
     console.error("Info entity id lookup failed:", e);
     return 0;
   }
+}
+
+function findTrackRow(
+  title: string, artistName: string | undefined, albumTitle: string | undefined,
+): Promise<{ id: number; duration_secs: number | null } | null> {
+  return invoke<{ id: number; duration_secs: number | null } | null>("find_track_by_metadata", {
+    title, artistName: artistName ?? null, albumName: albumTitle ?? null,
+  });
+}
+
+/** The song the player is on, for `resolveInfoEntityFacts`. */
+export interface PlayingSong {
+  track: { title: string; artist_name?: string | null; duration_secs?: number | null } | null;
+  /** What the player measured; 0 / null while it hasn't yet. */
+  durationSecs: number | null;
+}
+
+function positiveSecs(v: unknown): number | undefined {
+  return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined;
+}
+
+/**
+ * The library id and, for a track, the length an entity built from metadata
+ * should carry — for callers that name a song by title and artist alone (the
+ * control API, a plugin's `api.informationTypes.fetch`). The length is what
+ * tells one recording from another cut of the same song (LRCLIB matches on
+ * it, so studio lyrics aren't timed against a live take), so it is filled in
+ * wherever the app knows it — first known wins:
+ *
+ *  1. the caller's own `durationSecs`;
+ *  2. the player's, when this is the song playing — what is decoding, then
+ *     the entry's own length;
+ *  3. the library row's.
+ *
+ * Unknown stays absent. Never throws: a failed lookup is id 0, no length.
+ */
+export async function resolveInfoEntityFacts(
+  entity: Omit<InfoEntity, "id"> & { id?: number },
+  playing?: PlayingSong,
+): Promise<{ id: number; durationSecs?: number }> {
+  const knownId = typeof entity.id === "number" && entity.id > 0 ? entity.id : 0;
+  if (entity.kind !== "track") {
+    return { id: knownId || await resolveInfoEntityId(entity) };
+  }
+  let durationSecs = positiveSecs(entity.durationSecs);
+  const current = playing?.track;
+  if (durationSecs == null && current
+    && sameCueSong({ title: current.title, artistName: current.artist_name }, { title: entity.name, artistName: entity.artistName })) {
+    durationSecs = positiveSecs(playing?.durationSecs) ?? positiveSecs(current.duration_secs);
+  }
+  if (knownId && durationSecs != null) return { id: knownId, durationSecs };
+  let row: { id: number; duration_secs: number | null } | null = null;
+  try {
+    row = await findTrackRow(entity.name, entity.artistName, entity.albumTitle);
+  } catch (e) {
+    console.error("Info entity lookup failed:", e);
+  }
+  return {
+    id: knownId || row?.id || 0,
+    durationSecs: durationSecs ?? positiveSecs(row?.duration_secs),
+  };
 }
 
 /**

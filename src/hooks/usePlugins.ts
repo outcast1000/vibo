@@ -98,7 +98,7 @@ import { buildEntityKey } from "../types/informationTypes";
 import { CORE_JELLYFIN_PROVIDER, jellyfinInfoValue, type JellyfinItemInfo } from "../utils/jellyfinInfo";
 import { CORE_SERVER_LYRICS_PROVIDER, fetchServerLyrics } from "../utils/serverLyrics";
 import {
-  CORE_LOCAL_LYRICS_PROVIDER, fetchInfoValue, resolveInfoEntityId, saveInfoValue, saveOwnInfoValue, sectionDataRequest, type InvokeInfoFetch,
+  CORE_LOCAL_LYRICS_PROVIDER, fetchInfoValue, resolveInfoEntityFacts, saveInfoValue, saveOwnInfoValue, sectionDataRequest, type InvokeInfoFetch,
 } from "../utils/infoFetchChain";
 import { MAX_LYRICS_CHARS } from "../utils/lyricsEditor";
 import { announceLyrics, onLyricsChanged } from "../utils/lyricsEvents";
@@ -2076,13 +2076,17 @@ export function usePlugins(
             }
             // Plugins build entities from metadata; resolve the library id
             // best-effort when they didn't (0 = not in library, tolerated by
-            // every provider), so handlers keyed on `entity.id` still work.
-            const id = typeof entity.id === "number" && entity.id > 0
-              ? entity.id
-              : await resolveInfoEntityId(entity);
+            // every provider), so handlers keyed on `entity.id` still work —
+            // and a track's length when they sent none (the player's for the
+            // playing song, else the library row's), so a length-matching
+            // provider can tell this cut from another (LRCLIB lyrics).
+            const { id, durationSecs } = await resolveInfoEntityFacts(entity, {
+              track: currentTrackRef.current,
+              durationSecs: hostCallbacksRef?.current?.playbackDurationSecs?.() ?? null,
+            });
             return fetchInfoValue({
               typeId,
-              entity: { ...entity, id },
+              entity: durationSecs != null ? { ...entity, id, durationSecs } : { ...entity, id },
               pluginId: opts?.pluginId,
               force: opts?.force,
               invokeInfoFetch: infoFetch,

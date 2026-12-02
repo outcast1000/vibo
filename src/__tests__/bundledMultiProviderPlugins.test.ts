@@ -296,16 +296,17 @@ describe("LRCLIB lookup", () => {
     expect(answer.value).toMatchObject({ kind: "synced", text: "[00:01.00] found" });
   });
 
-  it("without a known length, takes only the words of a search hit", async () => {
-    const { fetch } = lrclib(null, [{ trackName: "Song (Live)", artistName: "Band", duration: 260, syncedLyrics: "[00:01.00] a", plainLyrics: "a" }]);
-    expect((await fetch({ name: "Song", artistName: "Band" })).value).toMatchObject({ kind: "plain", text: "a" });
+  it("without a known length, takes a search hit as it is, synced included", async () => {
+    const { fetch } = lrclib(null, [{ trackName: "Song", artistName: "Band", duration: 200, syncedLyrics: "[00:01.00] one", plainLyrics: "one" }]);
+    expect((await fetch({ name: "Song", artistName: "Band" })).value).toMatchObject({ kind: "synced", text: "[00:01.00] one" });
   });
 
-  it("without a known length, strips the timing off a synced-only search hit", async () => {
-    const { fetch } = lrclib(null, [{ trackName: "Song", artistName: "Band", duration: 200, syncedLyrics: "[00:01.00] one\n[00:02.50][00:09.00] two\n", plainLyrics: null }]);
-    const answer = await fetch({ name: "Song", artistName: "Band" });
-    expect(answer.value).toMatchObject({ kind: "plain" });
-    expect(answer.value!.text.trim()).toBe("one\ntwo");
+  it("without a known length, prefers our title as written over a synced row for another cut", async () => {
+    const { fetch } = lrclib(null, [
+      { trackName: "Song (Live)", artistName: "Band", duration: 260, syncedLyrics: "[00:01.00] live" },
+      { trackName: "Song", artistName: "Band", duration: 200, plainLyrics: "studio" },
+    ]);
+    expect((await fetch({ name: "Song", artistName: "Band" })).value).toMatchObject({ kind: "plain", text: "studio" });
   });
 
   it("prefers the row carrying our title as written over a closer length", async () => {

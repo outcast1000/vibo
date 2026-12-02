@@ -44,7 +44,7 @@ import type { AssistantInstallOutcome, AssistantInstallTarget } from "./useAssis
 import type { InfoEntity } from "../types/informationTypes";
 import { buildEntityKey } from "../types/informationTypes";
 import {
-  cacheTtlForRow, decideCacheAction, fetchInfoValue, resolveInfoEntityId, InfoFetchRequestError,
+  cacheTtlForRow, decideCacheAction, fetchInfoValue, resolveInfoEntityFacts, InfoFetchRequestError, type PlayingSong,
   type InvokeInfoFetch, type InfoTypeRow, type InfoValueRow,
 } from "../utils/infoFetchChain";
 import { saveSongLyrics } from "../utils/localLyrics";
@@ -402,8 +402,10 @@ async function resolveQueueItems(
 }
 
 /** Build an InfoEntity from verb payload fields, resolving the library id
- *  best-effort via the shared `resolveInfoEntityId` (0 = not in library). */
-async function resolveInfoEntity(payload: Record<string, unknown>): Promise<InfoEntity> {
+ *  best-effort (0 = not in library) and, for a track, its length — the
+ *  player's when it is the song playing, else the library row's — via the
+ *  shared `resolveInfoEntityFacts`. */
+async function resolveInfoEntity(payload: Record<string, unknown>, playing?: PlayingSong): Promise<InfoEntity> {
   const kind = payload.kind;
   if (kind !== "track" && kind !== "artist" && kind !== "album" && kind !== "tag") {
     bad('kind must be "track", "artist", "album" or "tag"');
@@ -412,8 +414,10 @@ async function resolveInfoEntity(payload: Record<string, unknown>): Promise<Info
     ?? bad("name (or title) is required");
   const artistName = optionalString(payload.artistName);
   const albumTitle = optionalString(payload.albumTitle);
-  const id = await resolveInfoEntityId({ kind, name, artistName, albumTitle });
-  return { kind, name, id, artistName, albumTitle };
+  const { id, durationSecs } = await resolveInfoEntityFacts({ kind, name, artistName, albumTitle }, playing);
+  return durationSecs != null
+    ? { kind, name, id, artistName, albumTitle, durationSecs }
+    : { kind, name, id, artistName, albumTitle };
 }
 
 function parseInfoValue(raw: string): unknown {
@@ -881,7 +885,9 @@ export function useControlApi(deps: ControlApiDeps) {
         // bypasses the fresh-cache serve); see FetchInfoValueOpts.
         const typeId = optionalString(payload.typeId)
           ?? bad("typeId is required (GET /v1/info/entity lists the registered types)");
-        const entity = await resolveInfoEntity(payload);
+        const entity = await resolveInfoEntity(payload, {
+          track: d.playback.currentTrack, durationSecs: d.playback.durationSecs,
+        });
         try {
           return await fetchInfoValue({
             typeId,
@@ -949,7 +955,10 @@ export function useControlApi(deps: ControlApiDeps) {
             ? { title: playing.title, artistName: playing.artist_name ?? artistName, albumTitle: playing.album_title ?? undefined }
             : { title, artistName, albumTitle: optionalString(payload.albumTitle) };
         // The playing entry's path covers a queue file outside the library.
-        const entity = { ...(await resolveInfoEntity({ kind: "track", ...song })), path: playing?.path ?? row?.path ?? undefined };
+        const entity = {
+          ...(await resolveInfoEntity({ kind: "track", ...song }, { track: playing, durationSecs: playing ? d.playback.durationSecs : null })),
+          path: playing?.path ?? row?.path ?? undefined,
+        };
         const saved = await saveSongLyrics(entity, text, check.kind, "assistant");
         return {
           saved: true,
