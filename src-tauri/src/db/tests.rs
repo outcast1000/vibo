@@ -3816,6 +3816,89 @@ fn test_build_radio_video_seed_excludes_audio() {
     assert!(!ids.contains(&audio_sibling), "audio sibling must be excluded from a video station, got {:?}", ids);
 }
 
+#[test]
+fn test_build_radio_from_an_artistless_video_draws_on_its_own_tags() {
+    // An untagged MKV is scanned with no artist, only its filename's bracket
+    // keywords as tags. With the tag pool built from the artist alone, radio
+    // from it was the seed and nothing else; its own tags must reach the
+    // videos that share them.
+    let db = test_db();
+    let cid = test_collection(&db);
+    let live = db.get_or_create_tag("Live").unwrap();
+    let acoustic = db.get_or_create_tag("Acoustic").unwrap();
+
+    let seed = db.upsert_track("file://lithium.mkv", "Nirvana - Lithium (Live) [1080p]", None, None, None, Some(240.0), Some("mkv"), Some(1024), None, Some(cid), None).unwrap();
+    db.add_track_tag(seed, live).unwrap();
+    let shares_tag = db.upsert_track("file://alive.mkv", "Pearl Jam - Alive (Live) [720p]", None, None, None, Some(300.0), Some("mkv"), Some(1024), None, Some(cid), None).unwrap();
+    db.add_track_tag(shares_tag, live).unwrap();
+    let other_tag = db.upsert_track("file://everlong.mkv", "Foo Fighters - Everlong (Acoustic)", None, None, None, Some(250.0), Some("mkv"), Some(1024), None, Some(cid), None).unwrap();
+    db.add_track_tag(other_tag, acoustic).unwrap();
+    // Same tag, but audio: a video station stays video.
+    let audio_artist = db.get_or_create_artist("Live Band").unwrap();
+    let audio = db.upsert_track("file://live.mp3", "Live Song", Some(audio_artist), None, None, Some(200.0), Some("mp3"), Some(1024), None, Some(cid), None).unwrap();
+    db.add_track_tag(audio, live).unwrap();
+    // No tags at all.
+    let untagged = db.upsert_track("file://clip.mkv", "clip", None, None, None, Some(60.0), Some("mkv"), Some(1024), None, Some(cid), None).unwrap();
+
+    let opts = RadioOptions::default();
+    let station = db.build_radio_station("Nirvana - Lithium (Live) [1080p]", None, 30, &opts).unwrap();
+    assert!(station.seed_in_library);
+    let ids: Vec<i64> = station.tracks.iter().map(|t| t.id).collect();
+    assert_eq!(&ids[..2], &[seed, shares_tag], "the seed, then the video sharing its tag, ahead of any filler");
+    assert!(!ids.contains(&audio), "a video station stays video");
+    assert_eq!(ids.len(), 4, "the video filler takes the rest: {ids:?}");
+    assert!(ids.contains(&other_tag) && ids.contains(&untagged));
+}
+
+#[test]
+fn test_radio_title_words_keep_the_words_that_name_something() {
+    use crate::db::history::radio_title_words;
+    assert_eq!(radio_title_words("Nirvana - Lithium (Live) [1080p]"), vec!["nirvana", "lithium", "live"]);
+    // Noise, stopwords, bare numbers and short words go; accents fold; each word once.
+    assert_eq!(
+        radio_title_words("Björk - Jóga (Official Video) [4K] x264 1997 HD of Björk"),
+        vec!["bjork", "joga"],
+    );
+    assert!(radio_title_words("01 - [720p]").is_empty());
+}
+
+#[test]
+fn test_video_radio_follows_title_words_then_fills_with_any_video() {
+    // Untagged, artist-less MKVs: the title is all there is. A video station
+    // takes the videos sharing the seed's title words first, then any video;
+    // never audio. An audio station keeps to its two pools.
+    use std::collections::HashSet;
+    let db = test_db();
+    let cid = test_collection(&db);
+    let mkv = |path: &str, title: &str| db.upsert_track(path, title, None, None, None, Some(240.0), Some("mkv"), Some(1024), None, Some(cid), None).unwrap();
+    let seed = mkv("file://lithium.mkv", "Nirvana - Lithium (Live) [1080p]");
+    let unplugged = mkv("file://cayr.mkv", "Nirvana - Come As You Are (MTV Unplugged)");
+    let in_bloom = mkv("file://bloom.mkv", "Nirvana - In Bloom");
+    let alive = mkv("file://alive.mkv", "Pearl Jam - Alive (Live) [720p]");
+    let unrelated = mkv("file://funk.mkv", "Daft Punk - Da Funk");
+    let audio = db.upsert_track("file://lithium.mp3", "Nirvana - Lithium", None, None, None, Some(240.0), Some("mp3"), Some(1024), None, Some(cid), None).unwrap();
+    // `upsert_track` doesn't index titles; a scan's ingest does.
+    db.rebuild_fts().unwrap();
+
+    let opts = RadioOptions::default();
+    // Random order inside each pool, so check it on several draws.
+    for _ in 0..10 {
+        let ids: Vec<i64> = db.build_radio_station("Nirvana - Lithium (Live) [1080p]", None, 30, &opts).unwrap()
+            .tracks.iter().map(|t| t.id).collect();
+        assert_eq!(ids[0], seed);
+        let matches: HashSet<i64> = ids[1..4].iter().copied().collect();
+        assert_eq!(matches, HashSet::from([unplugged, in_bloom, alive]), "title-word matches come first: {ids:?}");
+        assert_eq!(ids[4], unrelated, "then the filler: {ids:?}");
+        assert_eq!(ids.len(), 5);
+        assert!(!ids.contains(&audio));
+    }
+
+    // Audio radio doesn't match title words: an artist-less song with no
+    // tags is still a station of one.
+    let audio_station = db.build_radio_station("Nirvana - Lithium", None, 30, &opts).unwrap();
+    assert_eq!(audio_station.tracks.iter().map(|t| t.id).collect::<Vec<_>>(), vec![audio]);
+}
+
 // --- build_radio_for_track options (Settings → Playback → Radio) ---
 
 /// A seed artist with `own` other tracks and `others` neighbour artists with

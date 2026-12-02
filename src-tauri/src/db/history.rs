@@ -61,6 +61,53 @@ const RADIO_DISCOVERY_UNPLAYED_WEIGHT: f64 = 4.0;
 /// The most names `build_radio_from_hints` reads from each hint list.
 const RADIO_HINT_NAME_CAP: usize = 50;
 
+/// A video station's title-word pool: at most this many words of the seed's
+/// title are searched for.
+const RADIO_TITLE_WORD_CAP: usize = 12;
+/// A title word in more than this share of the library's videos (percent)…
+const RADIO_TITLE_WORD_COMMON_PCT: i64 = 5;
+/// …and in more than this many of them is too common to say anything
+/// ("live" in a concert collection). The floor keeps a small library's words.
+const RADIO_TITLE_WORD_COMMON_FLOOR: i64 = 10;
+/// Words that name nothing about a video, on top of the scanner's filename
+/// noise list (resolutions, codecs, rip sources).
+const RADIO_TITLE_STOPWORDS: &[&str] = &[
+    "the", "and", "for", "with", "from", "feat", "featuring", "official", "video",
+    "music", "lyric", "lyrics", "audio", "version", "remaster", "remastered", "full", "clip",
+];
+
+/// The words of a video's title worth matching other titles on: folded
+/// (lowercase, no accents), split on anything not a letter or digit, at least
+/// three letters, not a bare number, not noise. In order, each once.
+/// `Nirvana - Lithium (Live) [1080p]` → nirvana, lithium, live.
+pub(crate) fn radio_title_words(title: &str) -> Vec<String> {
+    let folded = strip_diacritics(&title.to_lowercase());
+    let mut words: Vec<String> = Vec::new();
+    for w in folded.split(|c: char| !c.is_alphanumeric()) {
+        if w.chars().count() < 3
+            || w.chars().all(|c| c.is_ascii_digit())
+            || RADIO_TITLE_STOPWORDS.contains(&w)
+            || crate::scanner::VIDEO_TAG_NOISE.contains(w)
+            || words.iter().any(|x| x == w)
+        {
+            continue;
+        }
+        words.push(w.to_string());
+        if words.len() == RADIO_TITLE_WORD_CAP {
+            break;
+        }
+    }
+    words
+}
+
+/// An FTS5 query matching any of `words` in the title column. The words come
+/// from `radio_title_words` (letters and digits only), and each is quoted, so
+/// none can read as query syntax (`OR`, `NOT`, `*`).
+fn title_match(words: &[String]) -> String {
+    let terms: Vec<String> = words.iter().map(|w| format!("\"{}\"", w.replace('"', ""))).collect();
+    format!("title : ({})", terms.join(" OR "))
+}
+
 /// Row ids as an inline SQL list. Integers only, so nothing a caller sends
 /// can reach the statement text.
 fn id_list(ids: &[i64]) -> String {
@@ -617,7 +664,7 @@ impl Database {
 
         // Every tag ever applied to any track by this artist, not just the
         // seed's own — a seed with no tags still reaches its neighbourhood.
-        let tag_pool: Vec<i64> = match seed_artist_id {
+        let mut tag_pool: Vec<i64> = match seed_artist_id {
             Some(aid) => {
                 let mut stmt = conn.prepare(
                     "SELECT DISTINCT tt.tag_id FROM track_tags tt \
@@ -629,6 +676,20 @@ impl Database {
             }
             None => Vec::new(),
         };
+        // Plus the seed's own tags. For a seed with an artist they are already
+        // in (it is one of that artist's tracks); for one with none — an
+        // untagged video named only by its file, a Jellyfin film filed under
+        // its people as tags — they are the only neighbourhood it has, and
+        // without them the station was the seed alone.
+        if seed_id > 0 {
+            let mut stmt = conn.prepare("SELECT tag_id FROM track_tags WHERE track_id = ?1")?;
+            for tag in stmt.query_map(params![seed_id], |row| row.get::<_, i64>(0))? {
+                let tag = tag?;
+                if !tag_pool.contains(&tag) {
+                    tag_pool.push(tag);
+                }
+            }
+        }
 
         // Keep the station coherent with the seed's media type — mirror
         // auto-continue's same-format behavior so an audio seed never queues
@@ -646,11 +707,25 @@ impl Database {
         // The spread cap skips candidates, so over-fetch to keep the station
         // full when one artist dominates the neighbourhood.
         let tag_limit = if opts.spread_artists { slots * 3 } else { slots };
-        let neighbour_pool: Vec<Track> = if tag_pool.is_empty() {
+        let mut neighbour_pool: Vec<Track> = if tag_pool.is_empty() {
             Vec::new()
         } else {
             Self::radio_neighbour_pool(&conn, seed_id, seed_artist_id, &tag_pool, format_clause, opts.taste, tag_limit)?
         };
+        // A video station doesn't stop when tags run out: videos are often
+        // named only by their file (no artist, no tags), so it goes on to
+        // videos whose titles share the seed's words, then to any video. Both
+        // follow the tag matches in the same pool, so the coin and the spread
+        // cap treat them alike, and `mix_radio_pools` skips repeats. Audio
+        // stations are untouched — a shared word in a song title ("Love",
+        // "Intro") says nothing.
+        if let (true, Some(seed_track)) = (seed_is_video, seed.as_ref()) {
+            let words = Self::radio_distinctive_words(&conn, &radio_title_words(&seed_track.title))?;
+            if !words.is_empty() {
+                neighbour_pool.extend(Self::radio_title_word_pool(&conn, seed_id, seed_artist_id, &words, tag_limit)?);
+            }
+            neighbour_pool.extend(Self::radio_random_video_pool(&conn, seed_id, seed_artist_id, opts.taste, tag_limit)?);
+        }
         // One SQLite RANDOM() seeds the coin flips; no extra crate.
         let rng_seed: i64 = conn.query_row("SELECT RANDOM()", [], |row| row.get(0))?;
         drop(conn);
@@ -949,6 +1024,69 @@ impl Database {
              ) {group} {order} LIMIT ?3",
             select = TRACK_SELECT, join = join, enabled = ENABLED_COLLECTION_FILTER, format = format_clause,
             tags = id_list(tag_pool), group = group, order = order,
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params![seed_id, seed_artist_id, limit], |row| track_from_row(row))?;
+        rows.collect()
+    }
+
+    /// `words` minus the ones too common among the library's videos to tell
+    /// anything apart (`RADIO_TITLE_WORD_COMMON_PCT` / `_FLOOR`).
+    fn radio_distinctive_words(conn: &Connection, words: &[String]) -> SqlResult<Vec<String>> {
+        if words.is_empty() {
+            return Ok(Vec::new());
+        }
+        let videos: i64 = conn.query_row(
+            &format!("SELECT COUNT(*) FROM tracks t WHERE 1=1{}", VIDEO_FORMAT_CLAUSE.as_str()),
+            [],
+            |row| row.get(0),
+        )?;
+        let limit = (videos * RADIO_TITLE_WORD_COMMON_PCT / 100).max(RADIO_TITLE_WORD_COMMON_FLOOR);
+        let sql = format!(
+            "SELECT COUNT(*) FROM tracks_fts JOIN tracks t ON t.id = tracks_fts.rowid \
+             WHERE tracks_fts MATCH ?1{}",
+            VIDEO_FORMAT_CLAUSE.as_str()
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let mut kept = Vec::new();
+        for w in words {
+            let n: i64 = stmt.query_row(params![title_match(std::slice::from_ref(w))], |row| row.get(0))?;
+            if n <= limit {
+                kept.push(w.clone());
+            }
+        }
+        Ok(kept)
+    }
+
+    /// Up to `limit` videos whose titles share any of `words`, by artists
+    /// other than the seed's (the artist pool has those). A weighted random
+    /// sample: the weight is the full-text relevance, so a title sharing a
+    /// rare word (the artist's name in "Nirvana - …") or several words usually
+    /// comes first, but the order differs every time.
+    fn radio_title_word_pool(conn: &Connection, seed_id: i64, seed_artist_id: Option<i64>, words: &[String], limit: i64) -> SqlResult<Vec<Track>> {
+        let sql = format!(
+            "{select} JOIN tracks_fts ON tracks_fts.rowid = t.id \
+             WHERE tracks_fts MATCH ?1 AND t.id != ?2 AND t.liked != -1 \
+             AND (t.artist_id IS NULL OR ?3 IS NULL OR t.artist_id != ?3) \
+             {enabled}{format} \
+             ORDER BY weighted_sample_key(RANDOM(), MAX(-bm25(tracks_fts), 0.000001)) LIMIT ?4",
+            select = TRACK_SELECT, enabled = ENABLED_COLLECTION_FILTER, format = VIDEO_FORMAT_CLAUSE.as_str(),
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params![title_match(words), seed_id, seed_artist_id, limit], |row| track_from_row(row))?;
+        rows.collect()
+    }
+
+    /// Up to `limit` videos at all, by artists other than the seed's, in the
+    /// station's taste order — what a video station falls back to last.
+    fn radio_random_video_pool(conn: &Connection, seed_id: i64, seed_artist_id: Option<i64>, taste: RadioTaste, limit: i64) -> SqlResult<Vec<Track>> {
+        let (join, group, order) = Self::radio_pool_order(taste);
+        let sql = format!(
+            "{select} {join} WHERE t.id != ?1 AND t.liked != -1 \
+             AND (t.artist_id IS NULL OR ?2 IS NULL OR t.artist_id != ?2) \
+             {enabled}{format} {group} {order} LIMIT ?3",
+            select = TRACK_SELECT, join = join, enabled = ENABLED_COLLECTION_FILTER,
+            format = VIDEO_FORMAT_CLAUSE.as_str(), group = group, order = order,
         );
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(params![seed_id, seed_artist_id, limit], |row| track_from_row(row))?;

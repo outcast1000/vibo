@@ -410,7 +410,7 @@ fn fallback_from_filename(path: &Path, duration_secs: Option<f64>) -> ParsedTags
 }
 
 /// Noise terms to filter out of video filename tags (case-insensitive).
-static VIDEO_TAG_NOISE: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
+pub(crate) static VIDEO_TAG_NOISE: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
     HashSet::from([
         // Resolutions
         "1080p", "720p", "4k", "2160p", "uhd", "hd", "fhd", "qhd", "480p", "360p",
