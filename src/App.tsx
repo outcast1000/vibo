@@ -1226,6 +1226,7 @@ function App() {
     cyclerVisible: mini.miniMode
       || (nowPlayingInfoInBar && !audioFullscreen && !playback.nativeFullscreen && !playback.icyTitle),
     lyricsOffsetSecs,
+    playerDurationSecs: playback.durationSecs,
   });
   // The single per-item control in Settings: a time-of-persistence multiplier
   // (which also enables the item), or null to turn it off.
@@ -5017,6 +5018,9 @@ function App() {
       (!!playback.currentTrack && isVideoTrack(playback.currentTrack)),
     invokeInfoFetch: plugins.invokeInfoFetch,
     pluginNames: plugins.pluginNames,
+    // A stream's length arrives from the engine; the lookup waits for it so
+    // LRCLIB can match this cut (see useLyrics).
+    playerDurationSecs: playback.durationSecs,
   });
   // About panel prose — fetched only while "Show info" is on and the Artwork
   // pick is on a surface that shows it (the audio Now Playing view, in-grid or

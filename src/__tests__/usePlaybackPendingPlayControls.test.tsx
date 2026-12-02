@@ -166,3 +166,25 @@ describe("usePlayback: transport while a play is still resolving", () => {
     expect(nativeEngine.setPaused).toHaveBeenCalledWith(true);
   });
 });
+
+describe("usePlayback: loadPaused", () => {
+  it("cues another track with its own length, never the previous one's", async () => {
+    // The length is the seek bar's and the lyrics lookup's (a different cut's
+    // timing otherwise) — Back / Forward while paused land here.
+    const { result } = mountPlayback();
+    await act(async () => { await result.current.handlePlay(first); });
+    expect(result.current.durationSecs).toBe(200);
+    const stream: QueueTrack = { ...second, key: "q:3", duration_secs: null };
+    act(() => { result.current.loadPaused(stream, 0); });
+    expect(result.current.currentTrack?.key).toBe("q:3");
+    expect(result.current.durationSecs).toBe(0);
+  });
+
+  it("keeps the measured length when it cues the same track again", async () => {
+    const { result } = mountPlayback();
+    await act(async () => { await result.current.handlePlay(first); });
+    act(() => { result.current.setDurationSecs(201.3); });
+    act(() => { result.current.loadPaused(first, 42); });
+    expect(result.current.durationSecs).toBe(201.3);
+  });
+});

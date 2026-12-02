@@ -1164,6 +1164,11 @@ export function usePlayback(
     // cued. Launch already agrees: a restored track sits in exactly this
     // loaded-but-never-played state with `stopped` false.
     setStopped(false);
+    // Another track gets its own length: the previous one's would sit on the
+    // seek bar and be handed to the lyrics lookup as this song's (a different
+    // cut's timing). The same track — a file swap resuming paused — keeps the
+    // length the engine measured.
+    if (currentTrackRef.current?.key !== track.key) setDurationSecs(track.duration_secs ?? 0);
     setCurrentTrack(track);
     setCurrentAssetUrl(null);
     setPendingSeek(Math.max(0, positionSecs));

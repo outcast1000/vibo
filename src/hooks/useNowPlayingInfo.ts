@@ -826,6 +826,9 @@ interface UseNowPlayingInfoArgs {
    *  line has to honour it too, or the same track reads one line here and a
    *  different one on the Now Playing view. See `lyricPosition`. */
   lyricsOffsetSecs?: number;
+  /** The player's length for `currentTrack`, for the synced-lyrics lookup
+   *  when the entry has none (see useLyrics). */
+  playerDurationSecs?: number | null;
 }
 
 export function useNowPlayingInfo({
@@ -845,6 +848,7 @@ export function useNowPlayingInfo({
   pluginsLoaded,
   cyclerVisible,
   lyricsOffsetSecs = 0,
+  playerDurationSecs,
 }: UseNowPlayingInfoArgs): {
   availableItems: NowPlayingInfoDescriptor[];
   resolvedItems: NowPlayingInfoResolved[];
@@ -877,6 +881,7 @@ export function useNowPlayingInfo({
     enabled: pluginsLoaded && syncedEnabled,
     invokeInfoFetch,
     pluginNames,
+    playerDurationSecs,
   });
 
   const syncedLines = useMemo(
