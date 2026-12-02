@@ -205,7 +205,7 @@ impl SubsonicClient {
                     let reached = !e.0.starts_with("HTTP error:") && !e.0.starts_with("Subsonic error:");
                     if let Some(product) = reached.then(|| media_browser_product(&client.base_url)).flatten() {
                         return Err(SubsonicError(format!(
-                            "This is {} server, not a Subsonic one — add it on the Jellyfin / Emby tab",
+                            "This is {} server, not a Subsonic one — choose Jellyfin / Emby as the server type",
                             product
                         )));
                     }

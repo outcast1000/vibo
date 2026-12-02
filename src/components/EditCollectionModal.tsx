@@ -108,7 +108,7 @@ export function EditCollectionModal({ collection, onSave, onClose }: EditCollect
 
         <div className="modal-field">
           <label>Type</label>
-          <div className="modal-field-static">{collectionKindLabel(collection.kind)}</div>
+          <div className="modal-field-static">{collectionKindLabel(collection.kind, collection.server_flavor)}</div>
         </div>
 
         {collection.path && (

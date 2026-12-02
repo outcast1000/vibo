@@ -123,11 +123,14 @@ export function parseSubsonicUrl(raw: string): { serverUrl: string; username: st
   }
 }
 
-export function collectionKindLabel(kind: string): string {
+/** The collection's kind as the user knows it. One `jellyfin` kind serves
+ *  both Jellyfin and Emby; `serverFlavor` (saved once the server answered)
+ *  says which, so an Emby server isn't labelled Jellyfin. */
+export function collectionKindLabel(kind: string, serverFlavor?: string | null): string {
   switch (kind) {
     case "local": return "Local";
     case "subsonic": return "Server";
-    case "jellyfin": return "Jellyfin";
+    case "jellyfin": return serverFlavor === "emby" ? "Emby" : "Jellyfin";
     case "manifest": return "Music source";
     case "seed": return "Test";
     default: return kind;

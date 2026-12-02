@@ -89,6 +89,12 @@ describe("collectionKindLabel", () => {
     expect(collectionKindLabel("seed")).toBe("Test");
   });
 
+  it("names an Emby server by its saved flavor", () => {
+    expect(collectionKindLabel("jellyfin", "emby")).toBe("Emby");
+    expect(collectionKindLabel("jellyfin", "jellyfin")).toBe("Jellyfin");
+    expect(collectionKindLabel("jellyfin", null)).toBe("Jellyfin");
+  });
+
   it("returns raw kind for unknown", () => {
     expect(collectionKindLabel("unknown")).toBe("unknown");
   });

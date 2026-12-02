@@ -718,6 +718,13 @@ pub async fn subsonic_test_connection(
     .await
 }
 
+/// What kind of server is at `url` (the Add Server dialog's auto-detection).
+/// Asks without credentials — see `server_detect.rs`.
+#[tauri::command]
+pub async fn detect_media_server(url: String) -> Result<crate::server_detect::DetectedServer, String> {
+    run_blocking(move || crate::server_detect::detect_typed(&url)).await
+}
+
 /// Check a Jellyfin URL + sign-in before adding it (the Add Server dialog's
 /// Test button). Signs in for real — Jellyfin has no credential check that
 /// doesn't — and drops the token; `add_collection` signs in again.

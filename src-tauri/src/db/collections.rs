@@ -211,6 +211,7 @@ impl Database {
             enabled: true,
             last_sync_duration_secs: None,
             last_sync_error: None,
+            server_flavor: None,
         })
     }
 
@@ -230,7 +231,7 @@ impl Database {
     pub fn get_collections(&self) -> SqlResult<Vec<Collection>> {
         let conn = self.reader();
         let mut stmt = conn.prepare(
-            "SELECT id, kind, name, path, url, username, last_synced_at, auto_update, auto_update_interval_mins, enabled, last_sync_duration_secs, last_sync_error FROM collections ORDER BY name"
+            "SELECT id, kind, name, path, url, username, last_synced_at, auto_update, auto_update_interval_mins, enabled, last_sync_duration_secs, last_sync_error, server_flavor FROM collections ORDER BY name"
         )?;
         let rows = stmt.query_map([], |row| collection_from_row(row))?;
         rows.collect()
@@ -322,7 +323,7 @@ impl Database {
     pub fn get_collection_by_id(&self, collection_id: i64) -> SqlResult<Collection> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
-            "SELECT id, kind, name, path, url, username, last_synced_at, auto_update, auto_update_interval_mins, enabled, last_sync_duration_secs, last_sync_error FROM collections WHERE id = ?1",
+            "SELECT id, kind, name, path, url, username, last_synced_at, auto_update, auto_update_interval_mins, enabled, last_sync_duration_secs, last_sync_error, server_flavor FROM collections WHERE id = ?1",
             params![collection_id],
             |row| collection_from_row(row),
         )

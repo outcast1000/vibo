@@ -295,6 +295,7 @@ fn collection_from_row(row: &rusqlite::Row) -> rusqlite::Result<Collection> {
         enabled: row.get::<_, i32>(9).unwrap_or(1) != 0,
         last_sync_duration_secs: row.get(10)?,
         last_sync_error: row.get(11)?,
+        server_flavor: row.get(12)?,
     })
 }
 

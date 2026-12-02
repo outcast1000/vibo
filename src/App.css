@@ -1721,7 +1721,71 @@
   color: var(--text-tertiary);
 }
 
+/* The Add Server dialog's detected-type line, in the URL hint's slot. */
+.server-detect {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.server-detect--ok {
+  color: var(--success);
+}
+
+.server-detect--err {
+  color: var(--error);
+}
+
+.server-detect-change {
+  padding: 0;
+  margin-left: 4px;
+  border: none;
+  background: none;
+  font: inherit;
+  color: var(--text-secondary);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.server-detect-change:hover {
+  color: var(--text-primary);
+}
+
 /* Modal status */
+/* Add Server: which servers the form understands. */
+.server-supported {
+  margin: 8px 0 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--ds-radius);
+  background: var(--bg-secondary);
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+}
+.server-supported-title {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-tertiary);
+  margin-bottom: 4px;
+}
+.server-supported-list {
+  margin: 0;
+  padding-left: 18px;
+}
+.server-supported-list li + li {
+  margin-top: 2px;
+}
+.server-supported-list strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.server-supported-note {
+  margin-top: 6px;
+  font-size: var(--fs-xs);
+}
+
 .modal-hint {
   margin: 8px 0 12px;
   font-size: var(--fs-xs);

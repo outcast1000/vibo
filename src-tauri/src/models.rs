@@ -320,6 +320,10 @@ pub struct Collection {
     pub enabled: bool,
     pub last_sync_duration_secs: Option<f64>,
     pub last_sync_error: Option<String>,
+    /// A `jellyfin` collection's server: `"jellyfin"` or `"emby"`, once known
+    /// (`collections.server_flavor`). `None` for other kinds.
+    #[serde(default)]
+    pub server_flavor: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

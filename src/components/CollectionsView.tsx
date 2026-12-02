@@ -108,7 +108,7 @@ export function CollectionsView({
                     {c.enabled ? "On" : "Off"}
                   </button>
                   <span className={`collection-kind collection-kind-${c.kind}`}>
-                    {collectionKindLabel(c.kind)}
+                    {collectionKindLabel(c.kind, c.server_flavor)}
                   </span>
                   <span className="collections-view-card-name" title={c.path || c.url || c.name}>
                     {c.name}

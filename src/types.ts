@@ -194,6 +194,8 @@ export interface Collection {
   enabled: boolean;
   last_sync_duration_secs: number | null;
   last_sync_error: string | null;
+  /** A `jellyfin` collection's server, `"jellyfin"` or `"emby"`, once known. */
+  server_flavor?: string | null;
 }
 
 export interface CollectionStats {

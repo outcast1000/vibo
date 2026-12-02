@@ -28,6 +28,7 @@ mod skins;
 mod subsonic;
 mod jellyfin;
 mod media_server;
+mod server_detect;
 mod sync;
 mod manifest_sync;
 mod bundle_ref;
@@ -228,6 +229,7 @@ macro_rules! invoke_handler {
             commands::test_collection_connection,
             commands::subsonic_test_connection,
             commands::jellyfin_test_connection,
+            commands::detect_media_server,
             commands::check_dependencies,
             commands::dependency_install,
             commands::dependency_auto_install,
