@@ -420,12 +420,12 @@ export function useDependencies(pluginStates: PluginState[], options: UseDepende
 
   // Re-probe when the enabled plugins' declared binary dependencies change.
   // `pluginConsumers` (and everything derived from it: the Tools tab "used by"
-  // list, the onboarding wizard's missing-dependency step) comes from that
+  // list, the onboarding plugins step's tool install) comes from that
   // declaration set, not from the binaries themselves, so installing or enabling
   // a plugin mid-session otherwise leaves it describing the plugin set as it was
   // at startup. That is exactly the first-run case: the wizard installs the
-  // yt-dlp plugin, and the "Companion tools" step that offers to install the
-  // yt-dlp binary is gated on consumer data collected before it existed.
+  // yt-dlp plugin and then needs to know it requires the yt-dlp binary — which
+  // consumer data collected before the plugin existed can't say.
   //
   // Gated on a baseline existing: the first probe is deliberately deferred by
   // App (off the startup critical path) and this must not pull it forward. Not

@@ -85,29 +85,6 @@ export function scrobbleDefaultsFromPlugins(
   return out;
 }
 
-/** One switch for video across every scrobbler, known or not yet installed —
- *  what onboarding's "Track video history" offers. A scrobbler that starts
- *  off (`ScrobbleDefaults`) and was never turned on stays off: video history
- *  is not consent to send plays to a server. */
-export function withVideoForAll(settings: ScrobbleSettings, video: boolean): ScrobbleSettings {
-  const byId = Object.fromEntries(
-    Object.entries(settings.byId).map(([id, media]) => [id, { ...media, video }]),
-  );
-  return { default: { ...settings.default, video }, byId };
-}
-
-/** True when the default and every listed scrobbler in use records video. Pass
- *  the scrobblers the user can actually see (the rows in Settings → Playback → Scrobbling): a
- *  `byId` entry left behind by an uninstalled plugin must not turn the
- *  onboarding switch off. A scrobbler that is off for both media types is not
- *  in use, so a plugin that starts off doesn't read the switch as off either. */
-export function videoOnForAll(settings: ScrobbleSettings, ids: readonly string[], defaults?: ScrobbleDefaults): boolean {
-  return settings.default.video && ids.every((id) => {
-    const media = scrobbleMediaFor(settings, id, defaults);
-    return media.video || !media.audio;
-  });
-}
-
 function coerceMedia(raw: unknown, fallback: ScrobbleMedia): ScrobbleMedia {
   const src = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   return {

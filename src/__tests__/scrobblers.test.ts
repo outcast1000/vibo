@@ -12,10 +12,8 @@ import {
   scrobbleMediaFor,
   scrobblerAccepts,
   settleScrobbleResult,
-  videoOnForAll,
   withScrobbleMedia,
   withScrobblerStatus,
-  withVideoForAll,
 } from "../utils/scrobblers";
 
 describe("scrobblers that start off", () => {
@@ -37,13 +35,6 @@ describe("scrobblers that start off", () => {
     const on = withScrobbleMedia(s, "community", { audio: true }, defaults);
     expect(on.byId.community).toEqual({ audio: true, video: false });
     expect(scrobblerAccepts(on, "community", false, defaults)).toBe(true);
-  });
-
-  // Onboarding's "Track video history" is not consent to send plays off the machine.
-  it("is not switched on by video-for-all, and doesn't read that switch as off", () => {
-    const s = withVideoForAll(DEFAULT_SCROBBLE_SETTINGS, true);
-    expect(scrobbleMediaFor(s, "community", defaults)).toEqual({ audio: false, video: false });
-    expect(videoOnForAll(s, [LOCAL_HISTORY_SCROBBLER, "community"], defaults)).toBe(true);
   });
 
   it("prototype-named ids don't read Object.prototype from the defaults", () => {
@@ -160,19 +151,6 @@ describe("per-scrobbler media", () => {
     expect(scrobblerAccepts(s, "community", true)).toBe(true);
   });
 
-  it("withVideoForAll covers known rows and future plugins", () => {
-    const s = withVideoForAll(withScrobbleMedia(DEFAULT_SCROBBLE_SETTINGS, "lastfm", { audio: false }), false);
-    expect(s.byId.lastfm).toEqual({ audio: false, video: false });
-    expect(scrobblerAccepts(s, "not-installed-yet", true)).toBe(false);
-    expect(videoOnForAll(s, [LOCAL_HISTORY_SCROBBLER, "lastfm"])).toBe(false);
-    expect(videoOnForAll(withVideoForAll(s, true), [LOCAL_HISTORY_SCROBBLER, "lastfm"])).toBe(true);
-  });
-
-  it("videoOnForAll ignores entries for scrobblers no longer listed", () => {
-    const s = withScrobbleMedia(DEFAULT_SCROBBLE_SETTINGS, "uninstalled", { video: false });
-    expect(videoOnForAll(s, [LOCAL_HISTORY_SCROBBLER, "lastfm"])).toBe(true);
-    expect(videoOnForAll(s, [LOCAL_HISTORY_SCROBBLER, "uninstalled"])).toBe(false);
-  });
 });
 
 // byId is a plain object: an id that names an Object.prototype member must

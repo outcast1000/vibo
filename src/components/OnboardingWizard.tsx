@@ -1,26 +1,25 @@
-import { ToggleSwitch } from "./ToggleSwitch";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { audioDir } from "@tauri-apps/api/path";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import type { Collection } from "../types";
 import { track as trackTelemetry } from "../telemetry";
 import type { GalleryPluginEntry, PluginViewData } from "../types/plugin";
-import type { SkinInfo } from "../types/skin";
-import type { DependencyInfo, InstallProgress } from "../hooks/useDependencies";
+import type { DependencyInfo } from "../hooks/useDependencies";
 import { PluginViewRenderer } from "./PluginViewRenderer";
 import { MediaServerForm } from "./AddServerModal";
-import { getPlatform, getPlatformLabel, formatBytes } from "./DependencyModal";
 import { computeInitialSelection, computeInstallEntries, filterOnboardingEntries, onboardingPluginRows } from "./firstRunSelection";
 import {
   type OnboardingStepId,
   type OnboardingProfile,
-  ONBOARDING_PROFILES,
+  type MusicSource,
+  MUSIC_SOURCES,
+  MUSIC_SOURCE_CARDS,
+  STREAMING_LINK,
+  initialMusicSource,
   PROFILE_PRESETS,
   visibleSteps,
-  missingPluginDeps,
-  autoInstallableDeps,
+  newToolNeeds,
   spotifyConnection,
   type SpotifyConnection,
   stepsForDisplay,
@@ -37,16 +36,7 @@ interface ScanActivity extends ResyncProgressInfo {
   collectionName: string;
 }
 
-interface SkinsApi {
-  installedSkins: SkinInfo[];
-  activeSkinId: string;
-  applySkin: (id: string) => void;
-  previewSkin: (skin: SkinInfo) => void;
-  clearPreview: () => void;
-}
-
 interface OnboardingWizardProps {
-  skins: SkinsApi;
   collections: Collection[];
   onCollectionAdded: () => void;
   galleryPlugins: GalleryPluginEntry[];
@@ -59,18 +49,13 @@ interface OnboardingWizardProps {
   lastfmPanelData: PluginViewData | undefined;
   onLastfmAction: (actionId: string, data?: unknown) => void;
   deps: DependencyInfo[];
-  depInstalling: Record<string, InstallProgress>;
+  /** Installs one tool; rejects on failure (the error is also kept on its
+   *  Extensions → Tools row). */
   onInstallDep: (name: string) => Promise<string | null>;
-  /** Re-probes dependencies. Resolves when `deps` reflects the current plugin
-   *  set — the plugins step awaits it so the "Companion tools" step is decided
-   *  before Continue re-enables. Never rejects. */
-  onRecheckDeps: () => Promise<void>;
-  crossfadeSecs: number;
-  onCrossfadeChange: (secs: number) => void;
-  autoContinueEnabled: boolean;
-  onAutoContinueEnabledChange: (enabled: boolean) => void;
-  trackVideoHistory: boolean;
-  onTrackVideoHistoryChange: (enabled: boolean) => void;
+  /** Re-probes dependencies against the current plugin set and resolves with
+   *  the result — the plugins step reads it to see which tools its install
+   *  made necessary. Never rejects (resolves `[]` on failure). */
+  onRecheckDeps: () => Promise<DependencyInfo[]>;
   resyncProgress: ScanActivity | null;
   /** Profile preselected on open (stored choice on re-runs, else "normal"). */
   initialProfile: OnboardingProfile;
@@ -90,18 +75,18 @@ interface OnboardingWizardProps {
 
 const STEP_TITLES: Record<OnboardingStepId, string> = {
   profile: "Welcome to Vibo",
-  welcome: "Pick your look",
   music: "Add your music",
   plugins: "Recommended plugins",
-  dependencies: "Companion tools",
   spotify: "Connect Spotify",
   lastfm: "Connect Last.fm",
-  playback: "Playback",
 };
 
 export function OnboardingWizard(props: OnboardingWizardProps) {
   const [stepId, setStepId] = useState<OnboardingStepId>("profile");
   const [profile, setProfile] = useState<OnboardingProfile>(props.initialProfile);
+  const [musicSource, setMusicSource] = useState<MusicSource>(() =>
+    initialMusicSource(props.collections.map((c) => c.kind)),
+  );
   const [busy, setBusy] = useState(false);
   // A step may take over Continue (the plugins step installs what is checked
   // for a profile with no music of its own). The label lives in state so the
@@ -109,28 +94,26 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   const [continueLabel, setContinueLabel] = useState<string | null>(null);
   const continueRunRef = useRef<(() => Promise<void>) | null>(null);
   // Set once an overriding Continue has finished its work. The next step is
-  // picked on a *later* render, once `deps` reflects what was just installed:
-  // the click handler saw the old step list and would walk straight past a
-  // "Companion tools" step that only exists now.
+  // picked on a *later* render, once the props reflect what was just
+  // installed: the click handler saw the old step list and would walk straight
+  // past a Spotify step that only exists once its plugin is running.
   const [advanceAfterWork, setAdvanceAfterWork] = useState(false);
   // The last step's button finishes setup — and on the no-collection path the
   // plugins step can be the last *visible* step until its install lands (the
-  // tools and Spotify steps only exist once their plugin does). So finishing
+  // Spotify and Last.fm steps only exist once their plugin does). So finishing
   // can follow the work too, and is decided on the same later render.
   const [finishAfterWork, setFinishAfterWork] = useState(false);
   const { onClose } = props;
   const preset = PROFILE_PRESETS[profile];
 
-  const missingDepNames = useMemo(() => missingPluginDeps(props.deps), [props.deps]);
   const steps = useMemo(
     () =>
       visibleSteps({
-        missingDepNames,
         lastfmInstalled: props.lastfmInstalled,
         spotifyActive: props.spotifyActive,
         profile,
       }),
-    [missingDepNames, props.lastfmInstalled, props.spotifyActive, profile],
+    [props.lastfmInstalled, props.spotifyActive, profile],
   );
   const displaySteps = stepsForDisplay(steps, stepId);
   const next = nextStepId(stepId, steps);
@@ -200,10 +183,21 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
         </div>
 
         <div className="onboarding-body">
-          {stepId === "profile" && <ProfileStep profile={profile} onSelect={setProfile} />}
-          {stepId === "welcome" && <WelcomeStep skins={props.skins} />}
+          {stepId === "profile" && (
+            <ProfileStep
+              profile={profile}
+              musicSource={musicSource}
+              onSelectSource={(source) => {
+                setProfile("normal");
+                setMusicSource(source);
+              }}
+              onSelectStreaming={() => setProfile("streaming")}
+            />
+          )}
           {stepId === "music" && (
             <MusicStep
+              source={musicSource}
+              onSourceChange={setMusicSource}
               collections={props.collections}
               resync={props.resyncProgress}
               onCollectionAdded={props.onCollectionAdded}
@@ -217,7 +211,9 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
               onInstall={props.onInstallPlugin}
               onEnable={props.onEnablePlugin}
               onFetchGallery={props.onFetchGallery}
+              deps={props.deps}
               onRecheckDeps={props.onRecheckDeps}
+              onInstallDep={props.onInstallDep}
               setBusy={setBusy}
               intro={preset.pluginsDesc}
               onContinueOverride={
@@ -230,17 +226,6 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
               }
             />
           )}
-          {stepId === "dependencies" && (
-            <DependenciesStep
-              deps={props.deps}
-              installing={props.depInstalling}
-              onInstallDep={props.onInstallDep}
-              onRecheckDeps={props.onRecheckDeps}
-              noLocalSources={props.collections.length === 0}
-              autoInstall={preset.autoInstallTools}
-              setBusy={setBusy}
-            />
-          )}
           {stepId === "spotify" && (
             <SpotifyStep onSignIn={props.onSpotifySignIn} getStatus={props.getSpotifyStatus} />
           )}
@@ -250,16 +235,6 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
               panelData={props.lastfmPanelData}
               onAction={props.onLastfmAction}
               onEnable={() => props.onEnablePlugin("lastfm")}
-            />
-          )}
-          {stepId === "playback" && (
-            <PlaybackStep
-              crossfadeSecs={props.crossfadeSecs}
-              onCrossfadeChange={props.onCrossfadeChange}
-              autoContinueEnabled={props.autoContinueEnabled}
-              onAutoContinueEnabledChange={props.onAutoContinueEnabledChange}
-              trackVideoHistory={props.trackVideoHistory}
-              onTrackVideoHistoryChange={props.onTrackVideoHistoryChange}
             />
           )}
         </div>
@@ -294,90 +269,68 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
 // ---------------------------------------------------------------------------
 // Steps
 
-function WelcomeStep({ skins }: { skins: SkinsApi }) {
-  // The wizard is unmounted per-step-switch, so make sure a lingering hover
-  // preview never outlives the step.
-  useEffect(() => () => skins.clearPreview(), []); // eslint-disable-line react-hooks/exhaustive-deps
-  return (
-    <>
-      <p className="onboarding-step-desc">
-        Pick a look. Hover to preview, click to apply; you can change it anytime
-        in Extensions → Skins.
-      </p>
-      <div className="onboarding-skin-grid">
-        {skins.installedSkins.map((skin) => (
-          <button
-            key={skin.id}
-            className={`onboarding-skin-card${skin.id === skins.activeSkinId ? " active" : ""}`}
-            onMouseEnter={() => skins.previewSkin(skin)}
-            onMouseLeave={() => skins.clearPreview()}
-            onClick={() => skins.applySkin(skin.id)}
-          >
-            {/* Inline colors here are skin *data* (the swatch preview), not UI styling. */}
-            <span className="onboarding-skin-swatch" style={{ background: skin.colors["bg-primary"] }}>
-              <span style={{ background: skin.colors["bg-secondary"] }} />
-              <span style={{ background: skin.colors["accent"] }} />
-              <span style={{ background: skin.colors["text-primary"] }} />
-            </span>
-            <span className="onboarding-skin-name">{skin.name}</span>
-            <span className="onboarding-skin-type">{skin.type}</span>
-          </button>
-        ))}
-      </div>
-    </>
-  );
-}
-
-const PROFILE_ICONS: Record<OnboardingProfile, ReactNode> = {
-  normal: (
+const MUSIC_SOURCE_ICONS: Record<MusicSource, ReactNode> = {
+  folder: (
     <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M9 18V5l12-2v13" />
-      <circle cx="6" cy="18" r="3" />
-      <circle cx="18" cy="16" r="3" />
+      <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
     </svg>
   ),
-  streaming: (
+  server: (
     <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M5 12.55a11 11 0 0 1 14.08 0" />
-      <path d="M1.42 9a16 16 0 0 1 21.16 0" />
-      <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
-      <line x1="12" y1="20" x2="12.01" y2="20" />
+      <rect x="2" y="2" width="20" height="8" rx="2" />
+      <rect x="2" y="14" width="20" height="8" rx="2" />
+      <line x1="6" y1="6" x2="6.01" y2="6" />
+      <line x1="6" y1="18" x2="6.01" y2="18" />
     </svg>
   ),
 };
 
-function ProfileStep({
+export function ProfileStep({
   profile,
-  onSelect,
+  musicSource,
+  onSelectSource,
+  onSelectStreaming,
 }: {
   profile: OnboardingProfile;
-  onSelect: (p: OnboardingProfile) => void;
+  musicSource: MusicSource;
+  onSelectSource: (source: MusicSource) => void;
+  onSelectStreaming: () => void;
 }) {
+  const streaming = profile === "streaming";
   return (
     <>
       <p className="onboarding-step-desc">
-        Vibo is built for the music you own: your folders and your own music server
-        (Navidrome, Subsonic or Jellyfin), in one library. Let's set things up — it only takes a
-        minute. Do you have music of your own? Your pick only tailors the next
-        steps: every feature stays available either way, and you can add a
-        folder or plugins any time.
+        Vibo plays the music you own — your folders and your own music server,
+        in one library. Let's set things up; it only takes a minute. Where does
+        your music live? You can add more sources any time under Collections.
       </p>
       <div className="onboarding-profile-grid">
-        {ONBOARDING_PROFILES.map((id) => {
-          const preset = PROFILE_PRESETS[id];
+        {MUSIC_SOURCES.map((id) => {
+          const card = MUSIC_SOURCE_CARDS[id];
+          const active = !streaming && id === musicSource;
           return (
             <button
               key={id}
-              className={`onboarding-profile-card${id === profile ? " active" : ""}`}
-              aria-pressed={id === profile}
-              onClick={() => onSelect(id)}
+              className={`onboarding-profile-card${active ? " active" : ""}`}
+              aria-pressed={active}
+              onClick={() => onSelectSource(id)}
             >
-              <span className="onboarding-profile-icon">{PROFILE_ICONS[id]}</span>
-              <span className="onboarding-profile-title">{preset.title}</span>
-              <span className="onboarding-profile-desc">{preset.description}</span>
+              <span className="onboarding-profile-icon">{MUSIC_SOURCE_ICONS[id]}</span>
+              <span className="onboarding-profile-title">{card.title}</span>
+              <span className="onboarding-profile-desc">{card.description}</span>
             </button>
           );
         })}
+      </div>
+      <div className="onboarding-streaming-choice">
+        <button
+          className={`onboarding-link${streaming ? " active" : ""}`}
+          aria-pressed={streaming}
+          onClick={onSelectStreaming}
+        >
+          {STREAMING_LINK.label}
+        </button>
+        {streaming && <p className="onboarding-streaming-note">{STREAMING_LINK.selectedNote}</p>}
       </div>
     </>
   );
@@ -387,17 +340,24 @@ function stripTrailingSlashes(path: string): string {
   return path.replace(/[\\/]+$/, "");
 }
 
-function MusicStep({
+export function MusicStep({
+  source,
+  onSourceChange,
   collections,
   resync,
   onCollectionAdded,
 }: {
+  /** Which kind of source the step opens on — the card picked on step 1. */
+  source: MusicSource;
+  /** The "… instead" link switches it (and the step-1 card follows). */
+  onSourceChange: (source: MusicSource) => void;
   collections: Collection[];
   resync: ScanActivity | null;
   onCollectionAdded: () => void;
 }) {
   const [musicDir, setMusicDir] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState<"subsonic" | "manifest" | null>(null);
+  const [expanded, setExpanded] = useState<"manifest" | null>(null);
+  const [serverFormKey, setServerFormKey] = useState(0);
   const [manifestUrl, setManifestUrl] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -457,70 +417,69 @@ function MusicStep({
     }
   }
 
-  const subsonicOption = (
+  // The server form is open from the start: picking "Server" on step 1 was
+  // the "Connect…" click, so asking for it again would be a wasted step. It is
+  // remounted empty after each add (the server appears in the list below), so
+  // a second Connect can't add the same server twice.
+  const serverOption = (
     <div className="onboarding-option">
-      <div className="onboarding-option-header">
-        <div>
-          <div className="onboarding-option-title">Music server</div>
-          <div className="onboarding-option-desc">Stream from your own Navidrome, Subsonic or Jellyfin server</div>
-        </div>
-        <button
-          className="ds-btn ds-btn--secondary ds-btn--sm"
-          onClick={() => setExpanded(expanded === "subsonic" ? null : "subsonic")}
-        >
-          {expanded === "subsonic" ? "Hide" : "Connect…"}
-        </button>
+      <div className="onboarding-option-title">Music server</div>
+      <div className="onboarding-option-desc">Navidrome, Subsonic or Jellyfin</div>
+      <div className="onboarding-option-body">
+        <MediaServerForm
+          key={serverFormKey}
+          onAdded={() => {
+            setServerFormKey((k) => k + 1);
+            onCollectionAdded();
+          }}
+        />
       </div>
-      {expanded === "subsonic" && (
-        <div className="onboarding-option-body">
-          <MediaServerForm
-            onAdded={() => {
-              setExpanded(null);
-              onCollectionAdded();
-            }}
-          />
+    </div>
+  );
+
+  const folderOptions = (
+    <>
+      {musicDir && !musicDirAdded && (
+        <div className="onboarding-option">
+          <div className="onboarding-option-header">
+            <div>
+              <div className="onboarding-option-title">Your Music folder</div>
+              <div className="onboarding-option-desc">{musicDir}</div>
+            </div>
+            <button
+              className="ds-btn ds-btn--primary ds-btn--sm"
+              onClick={() => addLocal(musicDir)}
+              disabled={adding}
+            >
+              Add
+            </button>
+          </div>
         </div>
       )}
-    </div>
+      <div className="onboarding-option">
+        <div className="onboarding-option-header">
+          <div>
+            <div className="onboarding-option-title">A local folder</div>
+            <div className="onboarding-option-desc">Scan any folder of audio or video files</div>
+          </div>
+          <button className="ds-btn ds-btn--secondary ds-btn--sm" onClick={handlePickFolder} disabled={adding}>
+            Choose folder…
+          </button>
+        </div>
+      </div>
+    </>
   );
 
   return (
     <>
       <p className="onboarding-step-desc">
-        Where does your music live? Add a folder of audio or video files, or
-        connect your server — scanning runs in the background while you
-        continue. You can add more sources later under Collections.
+        {source === "server"
+          ? "Connect your server — its library syncs in the background while you continue."
+          : "Add a folder of audio or video files — scanning runs in the background while you continue."}{" "}
+        You can add more sources later under Collections.
       </p>
       <div className="onboarding-options">
-        {musicDir && !musicDirAdded && (
-          <div className="onboarding-option">
-            <div className="onboarding-option-header">
-              <div>
-                <div className="onboarding-option-title">Your Music folder</div>
-                <div className="onboarding-option-desc">{musicDir}</div>
-              </div>
-              <button
-                className="ds-btn ds-btn--primary ds-btn--sm"
-                onClick={() => addLocal(musicDir)}
-                disabled={adding}
-              >
-                Add
-              </button>
-            </div>
-          </div>
-        )}
-        <div className="onboarding-option">
-          <div className="onboarding-option-header">
-            <div>
-              <div className="onboarding-option-title">A local folder</div>
-              <div className="onboarding-option-desc">Scan any folder of audio or video files</div>
-            </div>
-            <button className="ds-btn ds-btn--secondary ds-btn--sm" onClick={handlePickFolder} disabled={adding}>
-              Choose folder…
-            </button>
-          </div>
-        </div>
-        {subsonicOption}
+        {source === "server" ? serverOption : folderOptions}
         <div className="onboarding-option">
           <div className="onboarding-option-header">
             <div>
@@ -559,6 +518,12 @@ function MusicStep({
           )}
         </div>
       </div>
+      <button
+        className="onboarding-link onboarding-source-switch"
+        onClick={() => onSourceChange(source === "server" ? "folder" : "server")}
+      >
+        {source === "server" ? "Add a folder instead" : "Connect a server instead"}
+      </button>
       {error && <div className="onboarding-error">{error}</div>}
       {collections.length > 0 && (
         <div className="onboarding-collections">
@@ -586,7 +551,9 @@ function PluginsStep({
   onInstall,
   onEnable,
   onFetchGallery,
+  deps,
   onRecheckDeps,
+  onInstallDep,
   setBusy,
   intro,
   onContinueOverride,
@@ -597,7 +564,9 @@ function PluginsStep({
   onInstall: (entry: GalleryPluginEntry) => Promise<{ ok: boolean; error?: string }>;
   onEnable: (pluginId: string) => Promise<void>;
   onFetchGallery: () => Promise<GalleryPluginEntry[]>;
-  onRecheckDeps: () => Promise<void>;
+  deps: DependencyInfo[];
+  onRecheckDeps: () => Promise<DependencyInfo[]>;
+  onInstallDep: (name: string) => Promise<string | null>;
   setBusy: (busy: boolean) => void;
   intro: string;
   /** When given, Continue installs what is checked (label, work) — or, with
@@ -620,6 +589,14 @@ function PluginsStep({
   const [failed, setFailed] = useState<Set<string>>(new Set());
   const [running, setRunning] = useState(false);
   const [loadingGallery, setLoadingGallery] = useState(false);
+  // The companion tools this install made necessary (`newToolNeeds`), shown
+  // under the list: the one being installed, the ones that failed, and the
+  // ones Vibo can't install by itself.
+  const [tools, setTools] = useState<{ installing: string | null; failed: string[]; manual: string[] }>({
+    installing: null,
+    failed: [],
+    manual: [],
+  });
   const touchedRef = useRef(false);
 
   // The gallery may still be loading when the wizard opens (it's prefetched
@@ -657,6 +634,9 @@ function PluginsStep({
     if (toInstall.length === 0) return;
     setRunning(true);
     setBusy(true);
+    // What was already missing before this click, so only what the new
+    // plugins need is installed below.
+    const depsBefore = deps;
     try {
       for (const entry of toInstall) {
         setInstalling((prev) => new Set(prev).add(entry.id));
@@ -685,13 +665,25 @@ function PluginsStep({
         if (ok) setDone((prev) => new Set(prev).add(entry.id));
         else setFailed((prev) => new Set(prev).add(entry.id));
       }
-      // New plugins may need external binaries (e.g. yt-dlp), which decides
-      // whether the dependencies step appears next. Awaited inside the busy
-      // window: Continue is disabled while `busy`, so waiting here costs the
-      // user nothing and guarantees the step exists before they can walk past
-      // it. Fire-and-forget would race — a quick Continue would skip straight
-      // to the next step and the wizard would never offer the binary.
-      await onRecheckDeps();
+      // New plugins may need companion tools (e.g. yt-dlp). They are part of
+      // what the user asked for by clicking Install, so the required,
+      // verified ones are installed now, one at a time, inside the same busy
+      // window — Continue can't slip between them, and a plugin is ready to
+      // play when the wizard closes. A plugin never asks on its own (it may
+      // only offer its install button in its own view), so skipping this
+      // would leave it failing until the user found Extensions → Tools.
+      const needs = newToolNeeds(depsBefore, await onRecheckDeps());
+      const failedTools: string[] = [];
+      for (const name of needs.install) {
+        setTools((prev) => ({ ...prev, installing: name }));
+        try {
+          await onInstallDep(name);
+        } catch (e) {
+          console.error(`Failed to install companion tool "${name}":`, e);
+          failedTools.push(name);
+        }
+      }
+      setTools({ installing: null, failed: failedTools, manual: needs.manual });
     } finally {
       setRunning(false);
       setBusy(false);
@@ -774,6 +766,24 @@ function PluginsStep({
           );
         })}
       </div>
+      {tools.installing && (
+        <p className="onboarding-hint">Installing {tools.installing}, a tool your new plugins need…</p>
+      )}
+      {(tools.failed.length > 0 || tools.manual.length > 0) && (
+        <div className="onboarding-error">
+          {tools.failed.length > 0 && (
+            <>Couldn't install {joinNames(tools.failed)}. </>
+          )}
+          {tools.manual.length > 0 && (
+            <>
+              Your new plugins also need {joinNames(tools.manual)}, which Vibo can't install by itself.{" "}
+            </>
+          )}
+          Until {tools.failed.length + tools.manual.length > 1 ? "they're" : "it's"} installed, the plugins that
+          need {tools.failed.length + tools.manual.length > 1 ? "them" : "it"} won't work — you'll find{" "}
+          {tools.failed.length + tools.manual.length > 1 ? "them" : "it"} in Extensions → Tools.
+        </div>
+      )}
       {moreCount > 0 && (
         <p className="onboarding-hint">
           {moreCount} more plugin{moreCount === 1 ? " is" : "s are"} in Extensions whenever you want
@@ -796,202 +806,6 @@ function PluginsStep({
           </button>
         </div>
       )}
-    </>
-  );
-}
-
-function DependenciesStep({
-  deps,
-  installing,
-  onInstallDep,
-  onRecheckDeps,
-  noLocalSources,
-  autoInstall,
-  setBusy,
-}: {
-  deps: DependencyInfo[];
-  installing: Record<string, InstallProgress>;
-  onInstallDep: (name: string) => Promise<string | null>;
-  onRecheckDeps: () => Promise<void>;
-  /** No folder or server was added — every source is a plugin, so a missing
-   *  required binary means nothing plays at all, not just one feature. */
-  noLocalSources: boolean;
-  /** Start installing the required managed tools on arrival
-   *  (`autoInstallableDeps`) instead of waiting for a click per tool. */
-  autoInstall: boolean;
-  setBusy: (busy: boolean) => void;
-}) {
-  const [installingNames, setInstallingNames] = useState<Set<string>>(new Set());
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [copiedName, setCopiedName] = useState<string | null>(null);
-  const platform = getPlatform();
-
-  // Show every plugin-consumed dep (installed ones stay visible with a check
-  // mark, so the list doesn't jump around as installs complete).
-  const rows = deps.filter((d) => d.pluginConsumers.length > 0);
-  // Binaries a plugin marks as *required* and that aren't there yet. With no
-  // local folder or server, these are the only route to audio — so the step
-  // stops calling itself optional and names the consequence instead.
-  const blocking = noLocalSources
-    ? rows.filter((d) => d.status !== "installed" && d.pluginConsumers.some((c) => c.required))
-    : [];
-
-  async function installOne(name: string) {
-    setInstallingNames((prev) => new Set(prev).add(name));
-    setErrors((prev) => ({ ...prev, [name]: "" }));
-    try {
-      await onInstallDep(name);
-    } catch (e) {
-      console.error(`Failed to install dependency "${name}":`, e);
-      setErrors((prev) => ({ ...prev, [name]: String(e) }));
-    } finally {
-      setInstallingNames((prev) => {
-        const nextSet = new Set(prev);
-        nextSet.delete(name);
-        return nextSet;
-      });
-    }
-  }
-
-  async function handleInstall(name: string) {
-    setBusy(true);
-    try {
-      await installOne(name);
-      onRecheckDeps();
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  // One pass per visit, sequential (each is a download), all inside one busy
-  // window so Continue can't slip between two installs. A ref, not state: it
-  // survives StrictMode's effect re-run, which would otherwise start each
-  // download twice.
-  const autoStartedRef = useRef(false);
-  const [autoNames, setAutoNames] = useState<string[]>([]);
-  useEffect(() => {
-    if (!autoInstall || autoStartedRef.current) return;
-    const names = autoInstallableDeps(deps);
-    if (names.length === 0) return;
-    autoStartedRef.current = true;
-    setAutoNames(names);
-    setBusy(true);
-    (async () => {
-      try {
-        for (const name of names) await installOne(name);
-        await onRecheckDeps();
-      } finally {
-        setAutoNames([]);
-        setBusy(false);
-      }
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- one pass on arrival
-  }, [autoInstall]);
-
-  async function handleCopy(name: string, command: string) {
-    try {
-      await navigator.clipboard.writeText(command);
-      setCopiedName(name);
-      setTimeout(() => setCopiedName(null), 2000);
-    } catch (e) {
-      console.error("Failed to copy install command:", e);
-    }
-  }
-
-  return (
-    <>
-      {autoNames.length > 0 ? (
-        <p className="onboarding-step-desc">
-          Your plugins reach the web through {joinNames(autoNames)}. Vibo is
-          installing {autoNames.length > 1 ? "them" : "it"} for you now — it
-          only takes a few seconds.
-        </p>
-      ) : blocking.length > 0 ? (
-        <p className="onboarding-step-desc">
-          You haven't added a folder or a server, so every source here is a
-          plugin — and plugins reach the web through{" "}
-          {joinNames(blocking.map((d) => d.name))}. Until{" "}
-          {blocking.length > 1 ? "they're" : "it's"} installed, nothing will
-          play. It only takes a few seconds.
-        </p>
-      ) : (
-        <p className="onboarding-step-desc">
-          Some plugins rely on small companion tools. Install them now, or skip and
-          do it later from Extensions → Tools.
-        </p>
-      )}
-      {rows.map((dep) => {
-        const isInstalled = dep.status === "installed";
-        const isInstalling = installingNames.has(dep.name);
-        const progress = installing[dep.name];
-        const progressPct =
-          progress && progress.total ? Math.round((progress.downloaded / progress.total) * 100) : null;
-        const neededBy = dep.pluginConsumers.map((c) => c.name).join(", ");
-        return (
-          <div key={dep.name} className="onboarding-dep-row">
-            <div className="onboarding-dep-header">
-              <span className="onboarding-dep-name">{dep.name}</span>
-              <span className={`onboarding-dep-status${isInstalled ? " ok" : ""}`}>
-                {isInstalled ? `Installed ✓${dep.version ? ` (${dep.version})` : ""}` : "Not installed"}
-              </span>
-            </div>
-            <p className="onboarding-dep-desc">
-              {dep.description}
-              {neededBy ? ` — needed by ${neededBy}` : ""}
-            </p>
-            {!isInstalled && isInstalling && (
-              <div className="onboarding-progress-track">
-                <div
-                  className="onboarding-progress-fill"
-                  style={{
-                    width: progressPct !== null ? `${progressPct}%` : "100%",
-                    opacity: progressPct !== null ? 1 : 0.4,
-                  }}
-                />
-              </div>
-            )}
-            {!isInstalled && !isInstalling && !dep.managedAvailable && (
-              <div className="onboarding-dep-command">
-                <code>{dep.install[platform]}</code>
-                <button
-                  className="ds-btn ds-btn--ghost ds-btn--sm"
-                  onClick={() => handleCopy(dep.name, dep.install[platform])}
-                >
-                  {copiedName === dep.name ? "Copied" : `Copy (${getPlatformLabel(platform)})`}
-                </button>
-              </div>
-            )}
-            {errors[dep.name] && <div className="onboarding-error">Install failed: {errors[dep.name]}</div>}
-            {!isInstalled && (
-              <div className="onboarding-dep-actions">
-                {dep.managedAvailable ? (
-                  <button
-                    className="ds-btn ds-btn--primary ds-btn--sm"
-                    onClick={() => handleInstall(dep.name)}
-                    disabled={isInstalling}
-                  >
-                    {isInstalling
-                      ? `Installing…${progress ? ` ${formatBytes(progress.downloaded)}${progress.total ? ` / ${formatBytes(progress.total)}` : ""}` : ""}`
-                      : "Install for me"}
-                  </button>
-                ) : (
-                  <>
-                    <button
-                      className="ds-btn ds-btn--ghost ds-btn--sm"
-                      onClick={() => openUrl(dep.install.url).catch(console.error)}
-                    >
-                      Download page
-                    </button>
-                    <button className="ds-btn ds-btn--secondary ds-btn--sm" onClick={onRecheckDeps}>
-                      Check again
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
-          </div>
-        );
-      })}
     </>
   );
 }
@@ -1179,73 +993,6 @@ export function SpotifyStep({
         Don't use Spotify? Skip this step — YouTube and the other sites work
         without an account.
       </p>
-    </>
-  );
-}
-
-function PlaybackStep({
-  crossfadeSecs,
-  onCrossfadeChange,
-  autoContinueEnabled,
-  onAutoContinueEnabledChange,
-  trackVideoHistory,
-  onTrackVideoHistoryChange,
-}: {
-  crossfadeSecs: number;
-  onCrossfadeChange: (secs: number) => void;
-  autoContinueEnabled: boolean;
-  onAutoContinueEnabledChange: (enabled: boolean) => void;
-  trackVideoHistory: boolean;
-  onTrackVideoHistoryChange: (enabled: boolean) => void;
-}) {
-  return (
-    <>
-      <p className="onboarding-step-desc">
-        How should tracks flow into each other? You can change this later in
-        Settings → Playback.
-      </p>
-      <div className="settings-card">
-        <div className="settings-row">
-          <div className="settings-row-info">
-            <span className="settings-label">Crossfade</span>
-            <span className="settings-description">
-              Smooth transition between tracks — Off keeps playback gapless
-            </span>
-          </div>
-          <div className="settings-row-control settings-row-slider">
-            <input
-              type="range"
-              min={0}
-              max={10}
-              step={0.5}
-              value={crossfadeSecs}
-              onChange={(e) => onCrossfadeChange(parseFloat(e.target.value))}
-              className="settings-slider"
-            />
-            <span className="settings-value">
-              {crossfadeSecs === 0 ? "Off" : `${crossfadeSecs.toFixed(1)}s`}
-            </span>
-          </div>
-        </div>
-        <div className="settings-row">
-          <div className="settings-row-info">
-            <span className="settings-label">Auto-continue</span>
-            <span className="settings-description">
-              Keep the music going with similar tracks when the queue ends
-            </span>
-          </div>
-          <ToggleSwitch checked={autoContinueEnabled} onChange={onAutoContinueEnabledChange} label="Auto-continue" />
-        </div>
-        <div className="settings-row">
-          <div className="settings-row-info">
-            <span className="settings-label">Track video history</span>
-            <span className="settings-description">
-              Count video plays in your history and stats, like audio
-            </span>
-          </div>
-          <ToggleSwitch checked={trackVideoHistory} onChange={onTrackVideoHistoryChange} label="Track video history" />
-        </div>
-      </div>
     </>
   );
 }

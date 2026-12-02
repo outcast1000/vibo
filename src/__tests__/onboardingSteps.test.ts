@@ -3,7 +3,7 @@ import type { DependencyInfo } from "../hooks/useDependencies";
 import {
   ONBOARDING_STEP_ORDER,
   visibleSteps,
-  missingPluginDeps,
+  newToolNeeds,
   autoInstallableDeps,
   spotifyConnection,
   stepsForDisplay,
@@ -14,6 +14,10 @@ import {
   joinNames,
   ONBOARDING_PROFILES,
   PROFILE_PRESETS,
+  MUSIC_SOURCES,
+  MUSIC_SOURCE_CARDS,
+  STREAMING_LINK,
+  initialMusicSource,
 } from "../components/onboardingSteps";
 
 function dep(overrides: Partial<DependencyInfo> = {}): DependencyInfo {
@@ -36,97 +40,103 @@ function dep(overrides: Partial<DependencyInfo> = {}): DependencyInfo {
 const consumer = { name: "YouTube", reason: "stream", required: true };
 
 describe("visibleSteps", () => {
-  it("shows all steps when deps are missing and Spotify + Last.fm are there", () => {
+  it("shows all steps when Spotify + Last.fm are there", () => {
     expect(
-      visibleSteps({ missingDepNames: ["yt-dlp"], lastfmInstalled: true, spotifyActive: true, profile: "normal" }),
+      visibleSteps({ lastfmInstalled: true, spotifyActive: true, profile: "normal" }),
     ).toEqual([...ONBOARDING_STEP_ORDER]);
   });
 
   it("shows the Spotify step only while the plugin is running", () => {
     // Its sign-in is the plugin's own sync; an inactive plugin can't open it.
-    expect(visibleSteps({ missingDepNames: [], lastfmInstalled: false, profile: "streaming" })).not.toContain("spotify");
+    expect(visibleSteps({ lastfmInstalled: false, profile: "streaming" })).not.toContain("spotify");
     expect(
-      visibleSteps({ missingDepNames: [], lastfmInstalled: false, spotifyActive: true, profile: "streaming" }),
+      visibleSteps({ lastfmInstalled: false, spotifyActive: true, profile: "streaming" }),
     ).toContain("spotify");
   });
 
-  it("hides the dependencies step when nothing is missing", () => {
-    const steps = visibleSteps({ missingDepNames: [], lastfmInstalled: true, profile: "normal" });
-    expect(steps).not.toContain("dependencies");
-    expect(steps).toContain("lastfm");
-  });
-
   it("hides the lastfm step when the plugin is not installed", () => {
-    const steps = visibleSteps({ missingDepNames: [], lastfmInstalled: false, profile: "normal" });
-    expect(steps).toEqual(["profile", "welcome", "music", "plugins", "playback"]);
+    const steps = visibleSteps({ lastfmInstalled: false, profile: "normal" });
+    expect(steps).toEqual(["profile", "music", "plugins"]);
   });
 });
 
-describe("missingPluginDeps", () => {
-  it("returns deps that are missing and plugin-consumed", () => {
-    const deps = [
-      dep({ name: "yt-dlp", status: "notFound", pluginConsumers: [consumer] }),
-      dep({ name: "ffmpeg", status: "installed", pluginConsumers: [consumer] }),
-      dep({ name: "other", status: "notFound", pluginConsumers: [] }),
+describe("newToolNeeds", () => {
+  const optional = { name: "yt-dlp plugin", reason: "merge", required: false };
+
+  it("installs the required tools the new plugins brought, and names the rest", () => {
+    const before = [dep({ name: "yt-dlp", status: "installed", pluginConsumers: [] })];
+    const after = [
+      dep({ name: "yt-dlp", pluginConsumers: [consumer] }),
+      dep({ name: "rqbit", managedAvailable: false, pluginConsumers: [consumer] }),
+      dep({ name: "slskd", verified: false, pluginConsumers: [consumer] }),
+      dep({ name: "ffmpeg", pluginConsumers: [optional] }),
     ];
-    expect(missingPluginDeps(deps)).toEqual(["yt-dlp"]);
+    // Optional tools are the user's call; no managed build / unverified → named only.
+    expect(newToolNeeds(before, after)).toEqual({ install: ["yt-dlp"], manual: ["rqbit", "slskd"] });
   });
 
-  it("treats error status as missing", () => {
-    const deps = [dep({ status: "error", pluginConsumers: [consumer] })];
-    expect(missingPluginDeps(deps)).toEqual(["yt-dlp"]);
+  it("leaves a tool an earlier plugin already needed alone", () => {
+    // It was already flagged (sidebar dot, Tools badge) and isn't what this
+    // Install click asked for.
+    const missing = dep({ name: "yt-dlp", pluginConsumers: [consumer] });
+    expect(newToolNeeds([missing], [missing])).toEqual({ install: [], manual: [] });
+  });
+
+  it("asks for nothing when the tool is already installed", () => {
+    expect(newToolNeeds([], [dep({ status: "installed", pluginConsumers: [consumer] })])).toEqual({
+      install: [],
+      manual: [],
+    });
+  });
+
+  it("counts an errored probe as missing", () => {
+    expect(newToolNeeds([], [dep({ status: "error", pluginConsumers: [consumer] })]).install).toEqual(["yt-dlp"]);
   });
 });
 
 describe("stepsForDisplay", () => {
   it("returns the visible steps when the current step is among them", () => {
-    const steps = visibleSteps({ missingDepNames: [], lastfmInstalled: false, profile: "normal" });
+    const steps = visibleSteps({ lastfmInstalled: false, profile: "normal" });
     expect(stepsForDisplay(steps, "music")).toEqual(steps);
   });
 
   it("keeps a now-invisible current step at its canonical position", () => {
-    const steps = visibleSteps({ missingDepNames: [], lastfmInstalled: true, profile: "normal" });
-    expect(stepsForDisplay(steps, "dependencies")).toEqual([
-      "profile",
-      "welcome",
-      "music",
-      "plugins",
-      "dependencies",
-      "lastfm",
-      "playback",
-    ]);
+    // e.g. the Spotify plugin stopped while the user was on its step
+    const steps = visibleSteps({ lastfmInstalled: true, profile: "normal" });
+    expect(stepsForDisplay(steps, "spotify")).toEqual(["profile", "music", "plugins", "spotify", "lastfm"]);
   });
 });
 
 describe("nextStepId / prevStepId", () => {
-  const all = visibleSteps({ missingDepNames: ["yt-dlp"], lastfmInstalled: true, profile: "normal" });
+  const all = visibleSteps({ lastfmInstalled: true, profile: "normal" });
 
   it("advances through consecutive steps", () => {
-    expect(nextStepId("welcome", all)).toBe("music");
-    expect(prevStepId("music", all)).toBe("welcome");
+    expect(nextStepId("music", all)).toBe("plugins");
+    expect(prevStepId("plugins", all)).toBe("music");
   });
 
   it("skips invisible steps", () => {
-    const steps = visibleSteps({ missingDepNames: [], lastfmInstalled: false, profile: "normal" });
-    expect(nextStepId("plugins", steps)).toBe("playback");
-    expect(prevStepId("playback", steps)).toBe("plugins");
+    const steps = visibleSteps({ lastfmInstalled: false, profile: "normal" });
+    expect(nextStepId("music", steps)).toBe("plugins");
+    expect(nextStepId("plugins", steps)).toBeNull();
+    expect(prevStepId("lastfm", steps)).toBe("plugins");
   });
 
   it("traverses the profile step at the start", () => {
-    expect(nextStepId("profile", all)).toBe("welcome");
-    expect(prevStepId("welcome", all)).toBe("profile");
+    expect(nextStepId("profile", all)).toBe("music");
+    expect(prevStepId("music", all)).toBe("profile");
   });
 
   it("returns null at the ends", () => {
-    expect(nextStepId("playback", all)).toBeNull();
+    expect(nextStepId("lastfm", all)).toBeNull();
     expect(prevStepId("profile", all)).toBeNull();
   });
 
   it("is robust when the current step is no longer visible", () => {
-    // e.g. the dependency finished installing while the user was on the step
-    const steps = visibleSteps({ missingDepNames: [], lastfmInstalled: true, profile: "normal" });
-    expect(nextStepId("dependencies", steps)).toBe("lastfm");
-    expect(prevStepId("dependencies", steps)).toBe("plugins");
+    // e.g. the Spotify plugin stopped while the user was on its step
+    const steps = visibleSteps({ lastfmInstalled: true, profile: "normal" });
+    expect(nextStepId("spotify", steps)).toBe("lastfm");
+    expect(prevStepId("spotify", steps)).toBe("plugins");
   });
 });
 
@@ -158,27 +168,32 @@ describe("onboardingDecision", () => {
 
 describe("profile step visibility", () => {
   it("goes straight from the question to the plugins for the no-collection profile", () => {
-    // No skin picker and no folder picker before the first song, and without
-    // a library the playback step would be a lone crossfade slider.
-    const steps = visibleSteps({ missingDepNames: ["yt-dlp"], lastfmInstalled: true, spotifyActive: true, profile: "streaming" });
-    expect(steps).toEqual(["profile", "plugins", "dependencies", "spotify", "lastfm"]);
+    // No folder picker before the first song.
+    const steps = visibleSteps({ lastfmInstalled: true, spotifyActive: true, profile: "streaming" });
+    expect(steps).toEqual(["profile", "plugins", "spotify", "lastfm"]);
   });
 
-  it("keeps the music and playback steps for the own-music profile", () => {
-    const steps = visibleSteps({ missingDepNames: [], lastfmInstalled: false, profile: "normal" });
-    expect(steps).toContain("welcome");
+  it("keeps the music step for the own-music profile", () => {
+    const steps = visibleSteps({ lastfmInstalled: false, profile: "normal" });
     expect(steps).toContain("music");
-    expect(steps).toContain("playback");
+  });
+
+  it("has no skin picker, playback or companion-tools step for any profile", () => {
+    // Owner decision, 2026-12-02: the first two are one click away later; the
+    // plugins step installs the tools its plugins require.
+    for (const id of ["welcome", "playback", "dependencies"]) {
+      expect(ONBOARDING_STEP_ORDER as readonly string[]).not.toContain(id);
+    }
   });
 
   it("keeps the lastfm step for both profiles", () => {
     for (const profile of ONBOARDING_PROFILES) {
-      expect(visibleSteps({ missingDepNames: [], lastfmInstalled: true, profile })).toContain("lastfm");
+      expect(visibleSteps({ lastfmInstalled: true, profile })).toContain("lastfm");
     }
   });
 
   it("still hides lastfm when not installed, regardless of profile", () => {
-    const steps = visibleSteps({ missingDepNames: [], lastfmInstalled: false, profile: "streaming" });
+    const steps = visibleSteps({ lastfmInstalled: false, profile: "streaming" });
     expect(steps).not.toContain("lastfm");
   });
 });
@@ -287,17 +302,42 @@ describe("PROFILE_PRESETS", () => {
 
   it("does not advertise sources the plugins step filters out", () => {
     // tidal-browse is `stability: experimental`, and filterOnboardingEntries
-    // drops experimental entries — so naming TIDAL on the card promised a
-    // source that never appeared in the list below it.
-    expect(PROFILE_PRESETS.streaming.description).not.toMatch(/tidal/i);
+    // drops experimental entries — so naming TIDAL promised a source that
+    // never appeared in the list below it.
+    const copy = `${STREAMING_LINK.label} ${STREAMING_LINK.selectedNote}`;
+    expect(copy).not.toMatch(/tidal|soulseek/i);
+  });
+
+  it("promises nothing specific about what streaming will find", () => {
+    // The old "No collection" card named sites and "1000+" of them; what
+    // plays depends on the sources, and the copy must say so instead.
+    const copy = `${STREAMING_LINK.label} ${STREAMING_LINK.selectedNote}`;
+    expect(copy).not.toMatch(/\d{3,}|youtube|soundcloud/i);
+    expect(STREAMING_LINK.selectedNote).toMatch(/depends on/);
   });
 
   it("does the setup work itself only for the no-collection profile", () => {
-    // With no local music the plugins and their tools are the only route to
-    // sound, so Continue installs them; with a library they stay suggestions.
-    for (const key of ["installPluginsOnContinue", "autoInstallTools"] as const) {
-      expect(PROFILE_PRESETS.streaming[key], key).toBe(true);
-      expect(PROFILE_PRESETS.normal[key], key).toBe(false);
-    }
+    // With no local music the plugins are the only route to sound, so
+    // Continue installs them; with a library they stay suggestions.
+    expect(PROFILE_PRESETS.streaming.installPluginsOnContinue).toBe(true);
+    expect(PROFILE_PRESETS.normal.installPluginsOnContinue).toBe(false);
+  });
+});
+
+describe("music source cards", () => {
+  it("asks where the music lives: a local folder or a server", () => {
+    expect([...MUSIC_SOURCES]).toEqual(["folder", "server"]);
+    expect(MUSIC_SOURCE_CARDS.folder.title).toBe("Local folder");
+    expect(MUSIC_SOURCE_CARDS.server.title).toBe("Server");
+  });
+
+  it("preselects Server on a re-run only when every collection is a server", () => {
+    expect(initialMusicSource([])).toBe("folder");
+    expect(initialMusicSource(["local"])).toBe("folder");
+    expect(initialMusicSource(["subsonic"])).toBe("server");
+    expect(initialMusicSource(["subsonic", "jellyfin"])).toBe("server");
+    expect(initialMusicSource(["jellyfin", "local"])).toBe("folder");
+    // A catalog subscription isn't a server the user runs.
+    expect(initialMusicSource(["manifest"])).toBe("folder");
   });
 });

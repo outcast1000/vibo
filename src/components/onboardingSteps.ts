@@ -1,29 +1,36 @@
 import type { DependencyInfo } from "../hooks/useDependencies";
 
-/** Canonical step order. Visibility filters this list; it is never reordered. */
+/**
+ * Canonical step order. Visibility filters this list; it is never reordered.
+ *
+ * There is no skin picker and no playback step (owner decision, 2026-12-02):
+ * both asked for choices before the first song that are one click away later
+ * (Extensions → Skins; Settings → Playback and the queue header's
+ * auto-continue button), and their defaults are fine. Nor is there a
+ * companion-tools step: the plugins step installs the tools the plugins it
+ * just installed require (`newToolNeeds`), and what it can't install is
+ * named there and left to Extensions → Tools. Don't add any of them back.
+ */
 export const ONBOARDING_STEP_ORDER = [
   "profile",
-  "welcome",
   "music",
   "plugins",
-  "dependencies",
   "spotify",
   "lastfm",
-  "playback",
 ] as const;
 
 export type OnboardingStepId = (typeof ONBOARDING_STEP_ORDER)[number];
 
 /**
- * Two ways to use Vibo, Spotify-style: with music of your own, or without any.
+ * Two ways to use Vibo: with music of your own, or with streaming plugins only.
  *
  * The ids are the gallery's — `index.json` pre-checks plugins per profile by
  * these strings (`profiles: ["streaming"]`), so they are a wire format, not
- * labels: "normal" stays "normal" even though its card reads "My own music".
- * There used to be four (Local / Video / Streaming / Server). Video and Server
- * were both "my own music" with a different first suggestion, and the music
- * step offers folders and servers side by side anyway, so they folded into
- * "normal" — `normalizeProfile` maps a stored legacy id there.
+ * labels. The wizard never shows them: "normal" is reached through the
+ * Local folder / Server cards (`MUSIC_SOURCE_CARDS`), "streaming" through the
+ * quiet link under them (`STREAMING_LINK`). There used to be four profiles
+ * (Local / Video / Streaming / Server); `normalizeProfile` maps a stored
+ * legacy id to "normal".
  */
 export const ONBOARDING_PROFILES = ["normal", "streaming"] as const;
 export type OnboardingProfile = (typeof ONBOARDING_PROFILES)[number];
@@ -37,35 +44,66 @@ export function normalizeProfile(value: unknown): OnboardingProfile {
 }
 
 /**
+ * Where the user's own music lives, picked on the first step. Both cards are
+ * the "normal" profile — same steps, same plugin suggestions — and differ only
+ * in what the music step opens on (owner decision, 2026-12-02: the app is
+ * mostly about playing the user's music, so step 1 asks where it is rather
+ * than offering a streaming-only card that over-promised). Not persisted: a
+ * re-run reads it off the collections already added (`initialMusicSource`).
+ */
+export type MusicSource = "folder" | "server";
+export const MUSIC_SOURCES: readonly MusicSource[] = ["folder", "server"];
+
+export const MUSIC_SOURCE_CARDS: Record<MusicSource, { title: string; description: string }> = {
+  folder: {
+    title: "Local folder",
+    description: "Music and video files on this computer or a network drive",
+  },
+  server: {
+    title: "Server",
+    description: "Your own Navidrome, Subsonic or Jellyfin server",
+  },
+};
+
+/** Collection kinds that are a music server (the "Server" card). */
+const SERVER_COLLECTION_KINDS = new Set(["subsonic", "jellyfin"]);
+
+/** The card a (re-)run preselects: "server" when every collection already
+ *  added is a server, otherwise "folder" (incl. a first run, with none). */
+export function initialMusicSource(collectionKinds: readonly string[]): MusicSource {
+  return collectionKinds.length > 0 && collectionKinds.every((k) => SERVER_COLLECTION_KINDS.has(k))
+    ? "server"
+    : "folder";
+}
+
+/**
+ * The streaming-only path, offered as a link under the cards rather than as a
+ * card of its own. Name only what the wizard can actually set up, and promise
+ * nothing about what will be found: what plays depends on the sources.
+ * (`filterOnboardingEntries` drops experimental gallery entries — TIDAL,
+ * Soulseek… — from the plugins step outright, so never name those here.)
+ */
+export const STREAMING_LINK = {
+  label: "No music files? Set up streaming plugins instead",
+  selectedNote:
+    "Vibo will suggest plugins that find music online — what you can play depends on what those sources have. You can add a folder or server any time under Collections.",
+};
+
+/**
  * Declarative per-profile wizard knobs. All profile-specific behavior lives
  * here so the whole matrix is visible in one place; step components read
  * PROFILE_PRESETS[profile] instead of switching on the id inline.
  */
 export interface ProfilePreset {
-  /** Card title on the profile step. */
-  title: string;
-  /** Card one-liner on the profile step. */
-  description: string;
   /** The user keeps music of their own. Without it the wizard drops the music
-   *  step (a folder picker is the one thing this user came here not to do) and
-   *  the playback step: auto-continue draws from the library, which stays
-   *  empty, and a step holding only a crossfade slider is a click between this
-   *  user and their music. Crossfade stays in Settings → Playback. */
+   *  step: a folder picker is the one thing this user came here not to do. */
   hasLocalMusic: boolean;
-  /** Offer the skin picker. Off for a setup with no music of its own: every
-   *  step before the plugins is a step before the first song, and a look is
-   *  one click away in Extensions → Skins whenever the user wants it. */
-  pickLook: boolean;
   /** Intro copy for the plugins step. */
   pluginsDesc: string;
   /** Continue on the plugins step installs what is checked. For a user with
    *  no music of their own the plugins *are* the music, so walking past them
    *  with Continue — the obvious button — left a player with nothing to play. */
   installPluginsOnContinue: boolean;
-  /** The companion-tools step starts installing the tools plugins *require*
-   *  by itself (managed downloads only, see `autoInstallableDeps`). Same
-   *  reasoning: with no local music those binaries are the only route to sound. */
-  autoInstallTools: boolean;
   /**
    * Home shelves this profile switches on, by id. Applied by `HomeView` via
    * `seedProfileShelfVisibility` — only to shelves the user has never set, so
@@ -85,29 +123,17 @@ export interface ProfilePreset {
 
 export const PROFILE_PRESETS: Record<OnboardingProfile, ProfilePreset> = {
   normal: {
-    title: "My own music",
-    description: "Music and video files on this computer, or your own Navidrome, Subsonic or Jellyfin server",
     hasLocalMusic: true,
-    pickLook: true,
     pluginsDesc:
       "Plugins add streaming sources, lyrics, artwork, scrobbling and more. Recommended ones are pre-selected — adjust the list and install, or skip for now.",
     installPluginsOnContinue: false,
-    autoInstallTools: false,
     profileShelves: [],
   },
   streaming: {
-    title: "No collection",
-    // Name only what the wizard can actually offer: `filterOnboardingEntries`
-    // drops experimental gallery entries (TIDAL, Soulseek…) from the plugins
-    // step outright, so naming them here would promise a source that never
-    // appears. Keep this in step with what the gallery ships as stable.
-    description: "Just search and play — YouTube, SoundCloud and 1000+ other sites, plus your Spotify playlists. No files needed.",
     hasLocalMusic: false,
-    pickLook: false,
     pluginsDesc:
       "These plugins are where your music comes from. The ones you need are already selected — Continue installs them. You can add more later from Extensions, or a folder of your own under Collections.",
     installPluginsOnContinue: true,
-    autoInstallTools: true,
     // With no library, the library-backed defaults (Made for you, Discover by
     // decade, Forgotten favorites — and the Radio carousel, whose seeds are
     // library tracks) are always empty and hide themselves. Your lists is on
@@ -149,8 +175,6 @@ export function joinNames(names: string[]): string {
 }
 
 export interface OnboardingStepContext {
-  /** Missing external binaries needed by enabled plugins (see missingPluginDeps). */
-  missingDepNames: string[];
   /** Whether the Last.fm plugin is installed (any status). */
   lastfmInstalled: boolean;
   /** Whether the Spotify plugin is installed and running — the only state in
@@ -162,12 +186,9 @@ export interface OnboardingStepContext {
 
 export function visibleSteps(ctx: OnboardingStepContext): OnboardingStepId[] {
   return ONBOARDING_STEP_ORDER.filter((id) => {
-    if (id === "welcome") return PROFILE_PRESETS[ctx.profile].pickLook;
     if (id === "music") return PROFILE_PRESETS[ctx.profile].hasLocalMusic;
-    if (id === "dependencies") return ctx.missingDepNames.length > 0;
     if (id === "spotify") return !!ctx.spotifyActive;
     if (id === "lastfm") return ctx.lastfmInstalled;
-    if (id === "playback") return PROFILE_PRESETS[ctx.profile].hasLocalMusic;
     return true;
   });
 }
@@ -224,13 +245,11 @@ export function spotifyConnection(status: unknown): SpotifyConnection {
 }
 
 /**
- * Companion tools the wizard may install without a click (`autoInstallTools`):
- * missing, offered as a managed download, and *required* by some plugin.
- * Optional tools keep their own button — "this plugin works better with it" is
- * the user's call — and a tool with no managed build can't be fetched anyway.
- * Nor one whose download nothing checks (`verified: false`): that install is
- * confirmed by the user every time, so it keeps its button instead of popping
- * a confirmation in the middle of the wizard.
+ * Companion tools Vibo may install without asking again: missing, offered as
+ * a managed download, *required* by some plugin, and checksum-verified. An
+ * unverified download (`verified: false`) is confirmed by the user every time,
+ * so it never goes in here; nor an optional tool ("works better with it" is the
+ * user's call) or one with no managed build (it can't be fetched).
  */
 export function autoInstallableDeps(deps: DependencyInfo[]): string[] {
   return deps
@@ -244,16 +263,37 @@ export function autoInstallableDeps(deps: DependencyInfo[]): string[] {
     .map((d) => d.name);
 }
 
-/**
- * Dependencies worth a wizard step: not installed, and needed by at least one
- * enabled plugin (e.g. yt-dlp/ffmpeg after installing the YouTube plugin).
- * Internal-only consumers don't trigger the step — the app works without them
- * and Extensions → Tools covers that case.
- */
-export function missingPluginDeps(deps: DependencyInfo[]): string[] {
+function requiredMissing(deps: DependencyInfo[]): string[] {
   return deps
-    .filter((d) => d.status !== "installed" && d.pluginConsumers.length > 0)
+    .filter((d) => d.status !== "installed" && d.pluginConsumers.some((c) => c.required))
     .map((d) => d.name);
+}
+
+/**
+ * What the plugins step's install just made necessary, comparing the tool
+ * list before it with the one after (owner decision, 2026-12-02 — this replaced
+ * the wizard's Companion tools step). `install`: required tools Vibo installs
+ * right there, as part of the user's Install click (`autoInstallableDeps`).
+ * `manual`: required tools it can't install by itself (no managed build, or an
+ * unverified download), named so the user knows to visit Extensions → Tools.
+ *
+ * Only tools that *became* required by this install count: a tool an
+ * earlier plugin already needed was already flagged (sidebar dot, Tools badge)
+ * and wasn't part of what this click asked for. Diffing beats matching the
+ * consumer's plugin name against the gallery entry's — those are two
+ * spellings of one name, and nothing guarantees they agree.
+ */
+export function newToolNeeds(
+  before: DependencyInfo[],
+  after: DependencyInfo[],
+): { install: string[]; manual: string[] } {
+  const had = new Set(requiredMissing(before));
+  const fresh = requiredMissing(after).filter((n) => !had.has(n));
+  const auto = new Set(autoInstallableDeps(after));
+  return {
+    install: fresh.filter((n) => auto.has(n)),
+    manual: fresh.filter((n) => !auto.has(n)),
+  };
 }
 
 /**

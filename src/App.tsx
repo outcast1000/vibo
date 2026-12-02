@@ -113,7 +113,7 @@ import {
 } from "./hooks/useMiniMode";
 import { useStableCallbacks } from "./hooks/useStableCallbacks";
 import { usePersistedSetting, usePersistMirror, sameShape } from "./hooks/usePersistedSetting";
-import { buildScrobblerList, coerceScrobbleSettings, coerceScrobblerStatuses, DEFAULT_SCROBBLE_SETTINGS, LOCAL_HISTORY_SCROBBLER, scrobbleDefaultsFromPlugins, scrobblerAccepts, settleScrobbleResult, videoOnForAll, withScrobblerStatus, withVideoForAll, type ScrobbleReport, type ScrobblerStatuses, type ScrobbleSettings } from "./utils/scrobblers";
+import { buildScrobblerList, coerceScrobbleSettings, coerceScrobblerStatuses, DEFAULT_SCROBBLE_SETTINGS, LOCAL_HISTORY_SCROBBLER, scrobbleDefaultsFromPlugins, scrobblerAccepts, settleScrobbleResult, withScrobblerStatus, type ScrobbleReport, type ScrobblerStatuses, type ScrobbleSettings } from "./utils/scrobblers";
 import { coerceRadioOptions, DEFAULT_RADIO_OPTIONS, type RadioOptions } from "./utils/radioOptions";
 import { DEFAULT_PLAYER_BAR_PINS, normalizePlayerBarPins, type PlayerBarPins } from "./utils/playerBarPins";
 import { useUiZoom } from "./hooks/useUiZoom";
@@ -4774,11 +4774,6 @@ function App() {
     });
   }
 
-  // Onboarding's single "Track video history" switch: video for every scrobbler.
-  function handleTrackVideoHistoryChange(enabled: boolean) {
-    setScrobbleSettings((prev) => withVideoForAll(prev, enabled)); // persistence: usePersistedSetting
-  }
-
   function handlePreferVideoResolutionChange(enabled: boolean) {
     setPreferVideoResolution(enabled); // persistence: usePersistedSetting
   }
@@ -6938,7 +6933,6 @@ function App() {
         const lastfmPanelId = lastfmState?.manifest.contributes?.settingsPanel?.id;
         return (
           <OnboardingWizard
-            skins={skins}
             collections={library.collections}
             onCollectionAdded={() => library.loadLibrary()}
             galleryPlugins={plugins.galleryPlugins}
@@ -6958,22 +6952,13 @@ function App() {
             lastfmPanelData={lastfmPanelId ? plugins.getViewData("lastfm", lastfmPanelId) : undefined}
             onLastfmAction={(actionId, data) => plugins.dispatchUIAction("lastfm", actionId, data)}
             deps={dependencies.deps}
-            depInstalling={dependencies.installing}
             onInstallDep={dependencies.installDep}
             onRecheckDeps={() =>
-              dependencies
-                .checkAll(true)
-                .then(() => undefined)
-                .catch((e) => {
-                  console.error("Failed to recheck dependencies:", e);
-                })
+              dependencies.checkAll(true).catch((e) => {
+                console.error("Failed to recheck dependencies:", e);
+                return [];
+              })
             }
-            crossfadeSecs={crossfadeSecs}
-            onCrossfadeChange={handleCrossfadeChange}
-            autoContinueEnabled={autoContinue.enabled}
-            onAutoContinueEnabledChange={autoContinue.setEnabled}
-            trackVideoHistory={videoOnForAll(scrobbleSettings, scrobblerList.map((s) => s.id), scrobbleDefaults)}
-            onTrackVideoHistoryChange={handleTrackVideoHistoryChange}
             resyncProgress={resyncProgress}
             initialProfile={onboardingProfile}
             onClose={handleOnboardingClose}

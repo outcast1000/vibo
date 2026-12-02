@@ -144,54 +144,6 @@
   text-align: center;
 }
 
-/* Welcome step: skin picker */
-.onboarding-skin-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
-  gap: 10px;
-}
-.onboarding-skin-card {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px;
-  background: var(--bg-secondary);
-  border: 1px solid var(--border);
-  border-radius: var(--ds-radius-card);
-  cursor: pointer;
-  text-align: left;
-  color: var(--text-primary);
-  font: inherit;
-}
-.onboarding-skin-card:hover {
-  background: var(--bg-hover);
-}
-.onboarding-skin-card.active {
-  border-color: var(--accent);
-}
-.onboarding-skin-swatch {
-  display: flex;
-  height: 36px;
-  border-radius: var(--ds-radius);
-  overflow: hidden;
-  border: 1px solid var(--border);
-  padding: 8px 6px 0 10px;
-  gap: 4px;
-}
-.onboarding-skin-swatch > span {
-  flex: 1;
-  border-radius: 3px 3px 0 0;
-}
-.onboarding-skin-name {
-  font-size: var(--fs-sm);
-  font-weight: 600;
-}
-.onboarding-skin-type {
-  font-size: var(--fs-2xs);
-  color: var(--text-tertiary);
-  text-transform: capitalize;
-}
-
 /* Profile step: usage-profile cards */
 .onboarding-profile-grid {
   display: grid;
@@ -229,6 +181,35 @@
 .onboarding-profile-desc {
   font-size: var(--fs-xs);
   color: var(--text-secondary);
+}
+
+/* A quiet text link: the streaming-only choice under the cards, and the
+   music step's "… instead" switch. */
+.onboarding-link {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.onboarding-link:hover,
+.onboarding-link.active {
+  color: var(--accent);
+}
+.onboarding-streaming-choice {
+  margin-top: 14px;
+}
+.onboarding-streaming-note {
+  margin: 6px 0 0;
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+}
+.onboarding-source-switch {
+  margin-top: 10px;
 }
 
 /* Music step: source options + added collections */
@@ -294,69 +275,6 @@
 .onboarding-collection-status {
   font-size: var(--fs-xs);
   color: var(--text-secondary);
-}
-
-/* Dependencies step */
-.onboarding-dep-row {
-  background: var(--bg-secondary);
-  border-radius: var(--ds-radius);
-  padding: 12px;
-  margin-bottom: 8px;
-}
-.onboarding-dep-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.onboarding-dep-name {
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  color: var(--text-primary);
-  flex: 1;
-}
-.onboarding-dep-status {
-  font-size: var(--fs-xs);
-  color: var(--text-secondary);
-}
-.onboarding-dep-status.ok {
-  color: var(--success);
-}
-.onboarding-dep-desc {
-  font-size: var(--fs-xs);
-  color: var(--text-secondary);
-  margin: 4px 0 0;
-}
-.onboarding-dep-command {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  background: var(--bg-tertiary);
-  border-radius: var(--ds-radius);
-  padding: 6px 10px;
-  margin-top: 10px;
-}
-.onboarding-dep-command code {
-  flex: 1;
-  font-size: var(--fs-xs);
-  overflow-wrap: anywhere;
-}
-.onboarding-dep-actions {
-  display: flex;
-  gap: 8px;
-  justify-content: flex-end;
-  margin-top: 10px;
-}
-.onboarding-progress-track {
-  height: 6px;
-  background: var(--bg-tertiary);
-  border-radius: 3px;
-  overflow: hidden;
-  margin-top: 10px;
-}
-.onboarding-progress-fill {
-  height: 100%;
-  background: var(--accent);
-  transition: width var(--dur-base);
 }
 
 /* Last.fm step: embedded plugin settings panel */
