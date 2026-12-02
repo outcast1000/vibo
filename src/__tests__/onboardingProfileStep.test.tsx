@@ -61,17 +61,18 @@ describe("MusicStep", () => {
   const base = { collections: [], resync: null, onCollectionAdded: vi.fn() };
 
   it("opens on the server form when Server was picked", () => {
-    const { container, queryByText } = render(<MusicStep {...base} source="server" onSourceChange={vi.fn()} />);
-    expect(container.querySelector('[role="tablist"][aria-label="Server type"]')).not.toBeNull();
+    const { queryByText } = render(<MusicStep {...base} source="server" onSourceChange={vi.fn()} />);
+    // The form has no type picker until detection fails — its URL field is the marker.
+    expect(queryByText("Server URL")).not.toBeNull();
     expect(queryByText("Choose folder…")).toBeNull();
     expect(queryByText("Add a folder instead")).not.toBeNull();
   });
 
   it("opens on the folder picker when Local folder was picked, server one link away", () => {
     const onSourceChange = vi.fn();
-    const { container, getByText } = render(<MusicStep {...base} source="folder" onSourceChange={onSourceChange} />);
+    const { getByText, queryByText } = render(<MusicStep {...base} source="folder" onSourceChange={onSourceChange} />);
     expect(getByText("Choose folder…")).toBeTruthy();
-    expect(container.querySelector('[role="tablist"][aria-label="Server type"]')).toBeNull();
+    expect(queryByText("Server URL")).toBeNull();
     fireEvent.click(getByText("Connect a server instead"));
     expect(onSourceChange).toHaveBeenCalledWith("server");
   });
