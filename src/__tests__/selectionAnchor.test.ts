@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { computeSelection, nextSelectionAnchor, listOnlyGrew, selectionSurvives } from "../utils/rowSelection";
+import { computeSelection, nextSelectionAnchor, carrySelection, selectionSurvives } from "../utils/rowSelection";
 
 // Drives a click sequence the way every list surface does: compute the
 // selection from the current anchor, then move the anchor by the shared rule.
@@ -47,23 +47,30 @@ describe("Shift anchor", () => {
   });
 });
 
-describe("listOnlyGrew", () => {
-  it("is true for the same list and for a page appended at the end", () => {
-    expect(listOnlyGrew([1, 2, 3], [1, 2, 3])).toBe(true);
-    expect(listOnlyGrew([1, 2, 3], [1, 2, 3, 4, 5])).toBe(true);
-    expect(listOnlyGrew([], [1])).toBe(true);
+describe("carrySelection", () => {
+  it("leaves the selection and indices alone when the next page loads", () => {
+    const sel = new Set([2, 3]);
+    const r = carrySelection([1, 2, 3], [1, 2, 3, 4, 5], sel, { anchor: 1, cursor: 2 });
+    expect(r.selected).toBe(sel); // same Set: a state setter bails out
+    expect(r.indices).toEqual({ anchor: 1, cursor: 2 });
   });
 
-  it("is false for a filter, a reorder, a removal or an insert above", () => {
-    expect(listOnlyGrew([1, 2, 3], [1, 2])).toBe(false);
-    expect(listOnlyGrew([1, 2, 3], [1, 3, 2])).toBe(false);
-    expect(listOnlyGrew([1, 2, 3], [0, 1, 2, 3])).toBe(false);
-    expect(listOnlyGrew([1, 2, 3], [1, 3, 4])).toBe(false);
+  it("keeps selected rows through a sort and moves the anchor with its row (Explorer)", () => {
+    const r = carrySelection([1, 2, 3, 4], [4, 3, 2, 1], new Set([2, 3]), { anchor: 1 });
+    expect([...r.selected].sort()).toEqual([2, 3]);
+    expect(r.indices.anchor).toBe(2); // row 2 now sits at index 2
   });
 
-  it("handles null ids (rows can legitimately carry one)", () => {
-    expect(listOnlyGrew([null, 2], [null, 2, 3])).toBe(true);
-    expect(listOnlyGrew([null, 2], [2, null])).toBe(false);
+  it("drops rows a filter hides, and an anchor whose row is gone", () => {
+    const r = carrySelection([1, 2, 3, 4], [1, 4], new Set([2, 4]), { anchor: 1, cursor: 3 });
+    expect([...r.selected]).toEqual([4]);
+    expect(r.indices).toEqual({ anchor: null, cursor: 1 });
+  });
+
+  it("handles null ids and absent indices", () => {
+    const r = carrySelection([null, 2], [2, null], new Set<number | null>([null]), { anchor: null, cursor: -1 });
+    expect([...r.selected]).toEqual([null]);
+    expect(r.indices).toEqual({ anchor: null, cursor: null });
   });
 });
 

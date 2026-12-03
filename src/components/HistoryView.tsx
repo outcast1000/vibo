@@ -12,7 +12,7 @@
 // row plays the library artist when the library has tracks by them, and
 // otherwise their songs from history (`history_artist_tracks`), so no row is a
 // dead end.
-import { useEffect, useState, useRef, useCallback, useMemo } from "react";
+import { useEffect, useLayoutEffect, useState, useRef, useCallback, useMemo } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Artist, QueueTrack, HistoryEntry, HistoryMostPlayed, HistoryArtistStats, HistoryPage, ViewMode } from "../types";
 import type { ContextMenuTarget } from "../types/contextMenu";
@@ -25,10 +25,12 @@ import { useImageCache } from "../hooks/useImageCache";
 import { pickEntityImagePath, resolveTrackImage } from "../utils/trackImage";
 import { useQueueVideoFrames, shelfVideoKey } from "../hooks/useShelfVideoFrames";
 import { useLatestRef } from "../hooks/useLatestRef";
+import { useClearSelectionOnEmptyClick } from "../hooks/useClearSelectionOnEmptyClick";
+import { keyBelongsToAnotherList } from "../utils/listKeys";
 import { store } from "../store";
 import { trackLikeKey } from "../likeKeys";
 import { toggleSortKey, chainDir, type SortKey } from "../sortChain";
-import { computeSelection as computeKeySelection, nextSelectionAnchor } from "../utils/rowSelection";
+import { computeSelection as computeKeySelection, carrySelection, nextSelectionAnchor } from "../utils/rowSelection";
 import {
   coerceHistorySettings, rangeSinceTs, historyQueueTrack, playsLabel,
   DEFAULT_HISTORY_SETTINGS, HISTORY_RANGES, HISTORY_PAGE_SIZE, HISTORY_TABS,
@@ -303,20 +305,33 @@ export function HistoryView({
   const lastClickRef = useRef<number | null>(null);
   const didDragRef = useRef(false);
   const resultsRef = useRef<HTMLDivElement>(null);
+  // A click on the blank space around the rows drops the selection.
+  useClearSelectionOnEmptyClick(resultsRef, {
+    rowSelector: "[data-history-index], .track-header, .entity-table-header",
+    hasSelection: selected.size > 0,
+    onClear: () => { setSelected(new Set()); lastClickRef.current = null; },
+  });
 
-  // A new list (tab, query, sort, range) starts with nothing selected; a page
-  // appended at the bottom keeps the selection.
-  // Reset with React's previous-value-in-state form (not an effect), so the
-  // new list never renders a frame with the old list's selection.
+  // When the list changes (a sort, a new query or range, another tab, the next
+  // page), the selection follows its rows, as in Explorer: rows still shown
+  // stay selected and the Shift anchor and cursor move with their rows
+  // (`carrySelection`); rows no longer shown drop out. Row keys carry the tab,
+  // so another tab's list starts empty. A layout effect, so the pruned
+  // selection is in place before the new rows paint.
   const listIdentity = `${activeTab}|${listKeys[activeTab]}`;
-  const [shownIdentity, setShownIdentity] = useState(listIdentity);
-  if (shownIdentity !== listIdentity) {
-    setShownIdentity(listIdentity);
-    setSelected(new Set());
-    setCursor(-1);
-  }
+  const prevKeysRef = useRef<string[] | null>(null);
+  const selectionNowRef = useLatestRef({ selected, cursor });
+  useLayoutEffect(() => {
+    const prev = prevKeysRef.current;
+    prevKeysRef.current = orderedKeys;
+    if (prev === null) return;
+    const now = selectionNowRef.current;
+    const carried = carrySelection(prev, orderedKeys, now.selected, { anchor: lastClickRef.current, cursor: now.cursor });
+    lastClickRef.current = carried.indices.anchor;
+    setSelected(carried.selected);
+    setCursor(carried.indices.cursor ?? -1);
+  }, [orderedKeys, selectionNowRef]);
   useEffect(() => {
-    lastClickRef.current = null;
     if (resultsRef.current) resultsRef.current.scrollTop = 0;
   }, [listIdentity]);
 
@@ -338,7 +353,8 @@ export function HistoryView({
     function onKey(e: KeyboardEvent) {
       if ((e.target as HTMLElement)?.closest("input, textarea, [contenteditable]")) return;
       if (document.querySelector(".ds-modal-overlay")) return;
-      if (e.key === "Escape" && selected.size > 0) setSelected(new Set());
+      if (keyBelongsToAnotherList(e, resultsRef.current)) return;
+      if (e.key === "Escape" && selected.size > 0) { setSelected(new Set()); lastClickRef.current = null; }
       else if (e.key === "a" && (e.metaKey || e.ctrlKey) && orderedKeys.length > 0) {
         e.preventDefault();
         setSelected(new Set(orderedKeys));

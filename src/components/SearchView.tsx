@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Track, Artist, Album, Tag, ViewMode, SortField, QueueTrack } from "../types";
 import { formatDuration, isVideoTrack } from "../utils";
@@ -7,7 +7,7 @@ import { hasVideoArtSource, isPlayingLibraryRow } from "../queueEntry";
 import { resolveImageUrl } from "../utils/resolveImageUrl";
 import type { PlaylistContext } from "../hooks/useQueue";
 import { TrackList, computeSelection } from "./TrackList";
-import { listOnlyGrew, nextSelectionAnchor } from "../utils/rowSelection";
+import { carrySelection, nextSelectionAnchor } from "../utils/rowSelection";
 import { useMenuTarget } from "../utils/menuTarget";
 import { TrackRow, type TrackRowThumb } from "./TrackRow";
 import { TrackCard, type TrackCardArt } from "./TrackCard";
@@ -19,7 +19,10 @@ import { SearchTagResults, SearchAlbumResults, SearchArtistResults } from "./sea
 import { subscribeTrackEvents } from "../trackEvents";
 import { applyLikedCopies } from "../utils/trackLikeStore";
 
-import { useAssignRef } from "../hooks/useLatestRef";
+import { useAssignRef, useLatestRef } from "../hooks/useLatestRef";
+import { useClearSelectionOnEmptyClick } from "../hooks/useClearSelectionOnEmptyClick";
+import { useListKeyboardNav } from "../hooks/useListKeyboardNav";
+import { keyBelongsToAnotherList } from "../utils/listKeys";
 /** A library video the backend can supply a frame for (local, or Jellyfin). */
 function isFramedVideo(t: Track): boolean {
   if (!isVideoTrack(t)) return false;
@@ -226,6 +229,26 @@ export function SearchView({
   const lastClickedTagRef = useRef<number | null>(null);
   const didDragRef = useRef(false);
   const resultsRef = useRef<HTMLDivElement>(null);
+  // The list / tile tabs' blank space: a left press there is the lasso's (it
+  // clears on a click without a drag), and this adds the right-click, as in
+  // Explorer. The Tracks table clears its own (TrackList).
+  // The Tracks tab in table mode belongs to TrackList: a selection left over
+  // from list / tiles mode there is invisible and must not keep this armed.
+  const activeSelectionSize =
+    activeTab === "tracks" ? (viewModes.tracks === "basic" ? 0 : selectedTrackIds.size)
+    : activeTab === "artists" ? selectedArtistIds.size
+    : activeTab === "albums" ? selectedAlbumIds.size
+    : selectedTagIds.size;
+  useClearSelectionOnEmptyClick(resultsRef, {
+    rowSelector: ".entity-list-item, .entity-table-row, .entity-table-header, .album-card, .artist-card, .tag-card, .track-list",
+    hasSelection: activeSelectionSize > 0,
+    onClear: () => {
+      if (activeTab === "tracks") { setSelectedTrackIds(new Set()); lastClickedTrackRef.current = null; }
+      else if (activeTab === "artists") { setSelectedArtistIds(new Set()); lastClickedArtistRef.current = null; }
+      else if (activeTab === "albums") { setSelectedAlbumIds(new Set()); lastClickedAlbumRef.current = null; }
+      else { setSelectedTagIds(new Set()); lastClickedTagRef.current = null; }
+    },
+  });
   const [lassoRect, setLassoRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const lassoRef = useRef<{ startX: number; startY: number; scrollTop: number; active: boolean; metaKey: boolean }>({ startX: 0, startY: 0, scrollTop: 0, active: false, metaKey: false });
 
@@ -627,33 +650,85 @@ export function SearchView({
     onToggleTagDislike(id);
   }, [onToggleTagDislike]);
 
-  // A different list (new query, sort, filter, removal) drops the selection
-  // and the Shift anchor. The next page loading (`listOnlyGrew`) and an
-  // in-place patch (a like) keep them — clearing on those wiped a selection
-  // while the user scrolled down to finish a range.
+  // When a list changes (a new query, a sort, a removal, the next page), its
+  // selection follows its rows, as in Explorer: rows still shown stay selected
+  // and the Shift anchor moves with its row (`carrySelection`); rows no longer
+  // shown drop out, so no action can reach a row the user can't see.
+  // ↑/↓ (Shift extends), Home / End, Enter plays the track or opens the
+  // artist / album / tag — the shared list keys, for every mode the Library
+  // draws itself (the Tracks table is TrackList, a listbox with its own keys).
+  // In tiles ←/→ step a card and ↑/↓ a row. The results pane holds focus
+  // (`tabIndex={-1}`); a press on the results gives it the keys. Rows are
+  // found the way the lasso finds them, in result order.
+  const navMode = viewModes[activeTab];
+  const navRowSelector = navMode === "list" ? ".entity-list-item" : navMode === "basic" ? ".entity-table-row" : ".album-card, .artist-card, .tag-card";
+  const navKeys = useMemo<Array<number | null>>(() =>
+    activeTab === "tracks" ? results.tracks.map(t => t.id)
+    : activeTab === "artists" ? results.artists.map(a => a.id)
+    : activeTab === "albums" ? results.albums.map(a => a.id)
+    : results.tags.map(t => t.id),
+  [activeTab, results]);
+  const navSetSelected = (activeTab === "tracks" ? setSelectedTrackIds
+    : activeTab === "artists" ? setSelectedArtistIds
+    : activeTab === "albums" ? setSelectedAlbumIds
+    : setSelectedTagIds) as (s: Set<number | null>) => void;
+  const navAnchorRef = activeTab === "tracks" ? lastClickedTrackRef
+    : activeTab === "artists" ? lastClickedArtistRef
+    : activeTab === "albums" ? lastClickedAlbumRef
+    : lastClickedTagRef;
+  const resultsNav = useListKeyboardNav<number | null>(resultsRef, null, navAnchorRef, {
+    rowSelector: navRowSelector,
+    keys: navKeys,
+    setSelected: navSetSelected,
+    listId: `${activeTab}|${navMode}`,
+    grid: navMode === "tiles",
+    enabled: !(activeTab === "tracks" && navMode === "basic"),
+    onEnter: (i) => {
+      if (activeTab === "tracks") {
+        const t = results.tracks[i];
+        if (t) { setSelectedTrackIds(new Set()); onPlayTracks([t], 0); }
+      } else if (activeTab === "artists") {
+        const a = results.artists[i];
+        if (a) onArtistClick(a.id, a.name);
+      } else if (activeTab === "albums") {
+        const a = results.albums[i];
+        if (a) onAlbumClick(a.id, a.artist_id, a.title, a.artist_name ?? undefined);
+      } else {
+        const t = results.tags[i];
+        if (t) onTagClick(t.id);
+      }
+    },
+  });
+  const resetResultsCursorRef = useLatestRef(resultsNav.resetCursor);
+
   const prevListIdsRef = useRef<Record<"tracks" | "artists" | "albums" | "tags", Array<number | null> | null>>({ tracks: null, artists: null, albums: null, tags: null });
-  function listChanged(kind: "tracks" | "artists" | "albums" | "tags", ids: Array<number | null>): boolean {
-    const prev = prevListIdsRef.current[kind];
+  const selectionNowRef = useLatestRef({ selectedTrackIds, selectedArtistIds, selectedAlbumIds, selectedTagIds });
+  function carryList<K extends number | null>(
+    kind: "tracks" | "artists" | "albums" | "tags",
+    ids: K[],
+    selected: Set<K>,
+    anchorRef: { current: number | null },
+    setSelected: (next: Set<K>) => void,
+  ) {
+    const prev = prevListIdsRef.current[kind] as K[] | null;
     prevListIdsRef.current[kind] = ids;
-    return prev !== null && !listOnlyGrew(prev, ids);
+    if (prev === null) return;
+    const carried = carrySelection(prev, ids, selected, { anchor: anchorRef.current });
+    anchorRef.current = carried.indices.anchor;
+    setSelected(carried.selected);
   }
-  useEffect(() => {
-    if (!listChanged("tracks", results.tracks.map(t => t.id))) return;
-    setSelectedTrackIds(new Set());
-    lastClickedTrackRef.current = null;
-  }, [results.tracks]);
-  useEffect(() => {
-    if (!listChanged("artists", results.artists.map(a => a.id))) return;
-    setSelectedArtistIds(new Set()); lastClickedArtistRef.current = null;
-  }, [results.artists]);
-  useEffect(() => {
-    if (!listChanged("albums", results.albums.map(a => a.id))) return;
-    setSelectedAlbumIds(new Set()); lastClickedAlbumRef.current = null;
-  }, [results.albums]);
-  useEffect(() => {
-    if (!listChanged("tags", results.tags.map(t => t.id))) return;
-    setSelectedTagIds(new Set()); lastClickedTagRef.current = null;
-  }, [results.tags]);
+  useLayoutEffect(() => {
+    carryList("tracks", results.tracks.map(t => t.id), selectionNowRef.current.selectedTrackIds, lastClickedTrackRef, setSelectedTrackIds);
+  }, [results.tracks, selectionNowRef]);
+  useLayoutEffect(() => {
+    carryList("artists", results.artists.map(a => a.id), selectionNowRef.current.selectedArtistIds, lastClickedArtistRef, setSelectedArtistIds);
+  }, [results.artists, selectionNowRef]);
+  useLayoutEffect(() => {
+    carryList("albums", results.albums.map(a => a.id), selectionNowRef.current.selectedAlbumIds, lastClickedAlbumRef, setSelectedAlbumIds);
+  }, [results.albums, selectionNowRef]);
+  useLayoutEffect(() => {
+    carryList("tags", results.tags.map(t => t.id), selectionNowRef.current.selectedTagIds, lastClickedTagRef, setSelectedTagIds);
+  }, [results.tags, selectionNowRef]);
 
   function handleTrackItemClick(e: React.MouseEvent, index: number) {
     if (didDragRef.current) return;
@@ -725,7 +800,9 @@ export function SearchView({
     if (currentMode === "basic") return;
     function handleKeyDown(e: KeyboardEvent) {
       if ((e.target as HTMLElement)?.closest("input, textarea, [contenteditable]")) return;
+      if (keyBelongsToAnotherList(e, resultsRef.current)) return;
       if (e.key === "Escape") {
+        resetResultsCursorRef.current();
         if (activeTab === "tracks" && selectedTrackIds.size > 0) setSelectedTrackIds(new Set());
         else if (activeTab === "artists" && selectedArtistIds.size > 0) setSelectedArtistIds(new Set());
         else if (activeTab === "albums" && selectedAlbumIds.size > 0) setSelectedAlbumIds(new Set());
@@ -739,7 +816,7 @@ export function SearchView({
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isVisible, viewModes, activeTab, selectedTrackIds, selectedArtistIds, selectedAlbumIds, selectedTagIds, results]);
+  }, [isVisible, viewModes, activeTab, selectedTrackIds, selectedArtistIds, selectedAlbumIds, selectedTagIds, results, resetResultsCursorRef]);
 
   function computeLassoHits(rect: { x: number; y: number; w: number; h: number }): Set<number> {
     const container = resultsRef.current;
@@ -1012,7 +1089,7 @@ export function SearchView({
         </div>
       )}
 
-      <div className="search-view-results" ref={resultsRef} onMouseDown={handleLassoMouseDown}>
+      <div className="search-view-results" ref={resultsRef} tabIndex={-1} onMouseDown={handleLassoMouseDown} onMouseDownCapture={resultsNav.onMouseDownCapture} onKeyDown={resultsNav.onKeyDown}>
         {lassoRect && (
           <div className="lasso-rect" style={{ left: lassoRect.x, top: lassoRect.y, width: lassoRect.w, height: lassoRect.h }} />
         )}

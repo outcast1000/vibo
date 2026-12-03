@@ -21,6 +21,8 @@ import { LikeDislikeButtons } from "./LikeDislikeButtons";
 import { showNativeMenu } from "../nativeMenu";
 import { buildQueueHeaderMenuSpecs } from "../contextMenu/buildQueueHeaderMenuSpecs";
 import { useAssignRef } from "../hooks/useLatestRef";
+import { useClearSelectionOnEmptyClick } from "../hooks/useClearSelectionOnEmptyClick";
+import { useListKeyboardNav } from "../hooks/useListKeyboardNav";
 import { useFileSize } from "../hooks/useFileSize";
 import "./QueuePanel.css";
 
@@ -532,6 +534,28 @@ export function QueuePanel({
 
   // Physical reorder/insert/remove settling for the queue list.
   const flipList = useFlipList(queueListRef);
+  // ↑/↓ (Shift extends), Home / End, Enter plays — the shared list keys
+  // (useListKeyboardNav). The panel holds focus; a press on the list's rows
+  // (not the header or the rail) makes the keys the queue's. Off while
+  // collapsed, where the rows can't be seen. The first press lands on the
+  // playing row.
+  const queueIndices = useMemo(() => queue.map((_, i) => i), [queue]);
+  const queueEntryKeys = useMemo(() => queue.map(t => t.key), [queue]);
+  const listNav = useListKeyboardNav<number>(queuePanelRef, queueListRef, lastClickedIndexRef, {
+    rowSelector: ".queue-item",
+    keys: queueIndices,
+    identities: queueEntryKeys,
+    setSelected: setSelectedIndices,
+    enabled: !collapsed,
+    startIndex: () => (queueIndex >= 0 ? queueIndex : 0),
+    onEnter: (i) => { const t = queue[i]; if (t) onPlay(t, i); },
+  });
+  // A click on the blank space below the rows drops the selection.
+  useClearSelectionOnEmptyClick(queueListRef, {
+    rowSelector: ".queue-item",
+    hasSelection: selectedIndices.size > 0,
+    onClear: () => { setSelectedIndices(new Set()); lastClickedIndexRef.current = null; listNav.resetCursor(); },
+  });
 
   useEffect(() => {
     if (!tooltip || !tooltipRef.current) { setTooltipPos(null); return; }
@@ -885,8 +909,12 @@ export function QueuePanel({
   }, []);
 
   function handleKeyDown(e: React.KeyboardEvent) {
+    listNav.onKeyDown(e);
+    if (e.defaultPrevented) return;
     if (e.key === "Escape") {
       setSelectedIndices(new Set());
+      lastClickedIndexRef.current = null;
+      listNav.resetCursor();
     } else if (e.key === "a" && (e.metaKey || e.ctrlKey) && queue.length > 0) {
       if ((e.target as HTMLElement)?.closest("input, textarea, [contenteditable]")) return;
       e.preventDefault();
@@ -920,7 +948,7 @@ export function QueuePanel({
   const totalDuration = useMemo(() => formatTotalDuration(queue), [queue]);
 
   return (
-    <aside className={`queue-panel${collapsed ? " collapsed" : ""}`} ref={queuePanelRef} tabIndex={-1} onKeyDown={handleKeyDown}>
+    <aside className={`queue-panel${collapsed ? " collapsed" : ""}`} ref={queuePanelRef} tabIndex={-1} onKeyDown={handleKeyDown} onMouseDownCapture={listNav.onMouseDownCapture}>
       {collapsed ? (
         <div className="queue-collapsed-strip" onClick={onToggleCollapsed}>
           {/* The queue's behaviour stays visible while collapsed — a hidden

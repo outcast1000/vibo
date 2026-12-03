@@ -52,18 +52,35 @@ export function nextSelectionAnchor(prev: number | null, clickedIndex: number, s
 }
 
 /**
- * Did the list only grow at the end (the next page of a paged list loaded),
- * with every existing row still in the same place? Then a selection — and its
- * anchor, which is an index — still means what it did and must survive.
- * Anything else (filter, sort, removal, insert above) is a different list.
- * An identical list counts as grown (nothing moved).
+ * What a key-based selection becomes when its list changes from `prev` to
+ * `next` (a sort, a filter, a removal, the next page): the selected rows
+ * still in the list stay selected and keep following their row, as in
+ * Explorer / Finder, and the ones no longer shown drop out — an action must
+ * never reach a row the user can't see. Index state (the Shift anchor, a
+ * keyboard cursor) is moved to where its row now sits, or `null` when that row
+ * is gone. A list that only grew changes nothing, and an unchanged selection
+ * comes back as the same Set, so a caller's state setter can bail out.
  */
-export function listOnlyGrew<K>(prev: readonly K[], next: readonly K[]): boolean {
-  if (next.length < prev.length) return false;
-  for (let i = 0; i < prev.length; i++) {
-    if (prev[i] !== next[i]) return false;
+export function carrySelection<K>(
+  prev: readonly K[],
+  next: readonly K[],
+  selected: Set<K>,
+  indices: Record<string, number | null>,
+): { selected: Set<K>; indices: Record<string, number | null> } {
+  const nextIndex = new Map<K, number>();
+  next.forEach((k, i) => { if (!nextIndex.has(k)) nextIndex.set(k, i); });
+  let kept: Set<K> = selected;
+  for (const k of selected) {
+    if (!nextIndex.has(k)) {
+      kept = new Set([...selected].filter(x => nextIndex.has(x)));
+      break;
+    }
   }
-  return true;
+  const moved: Record<string, number | null> = {};
+  for (const [name, i] of Object.entries(indices)) {
+    moved[name] = i === null || i < 0 || i >= prev.length ? null : nextIndex.get(prev[i]) ?? null;
+  }
+  return { selected: kept, indices: moved };
 }
 
 /**

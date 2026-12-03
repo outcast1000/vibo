@@ -1,8 +1,8 @@
-import { Fragment, memo, useState, useEffect, useRef, useMemo, useId } from "react";
+import { Fragment, memo, useState, useEffect, useLayoutEffect, useRef, useMemo, useId } from "react";
 import type { Track, QueueTrack, SortField, TrackColumnId, ColumnConfig } from "../types";
 import { isVideoTrack, formatDuration, formatFileSize } from "../utils";
 import { formatCompactCount } from "../utils/formatCount";
-import { computeSelection as computeSelectionGeneric, listOnlyGrew, nextSelectionAnchor } from "../utils/rowSelection";
+import { computeSelection as computeSelectionGeneric, carrySelection, nextSelectionAnchor } from "../utils/rowSelection";
 import { isPlayingLibraryRow } from "../queueEntry";
 import { trackLikeId } from "../utils/likeReconcile";
 import { LikeDislikeButtons } from "./LikeDislikeButtons";
@@ -10,8 +10,10 @@ import { RowHoverActions } from "./RowHoverActions";
 import { NowPlayingBadge } from "./NowPlayingBadge";
 import { armMenuTarget, menuTargetClass, useActiveMenuTarget } from "../utils/menuTarget";
 import { showNativeMenu, type MenuItemSpec } from "../nativeMenu";
-import { useAssignRef } from "../hooks/useLatestRef";
+import { useAssignRef, useLatestRef } from "../hooks/useLatestRef";
 import { usePointerFocusGuard } from "../hooks/usePointerFocusGuard";
+import { useClearSelectionOnEmptyClick } from "../hooks/useClearSelectionOnEmptyClick";
+import { keyBelongsToAnotherList } from "../utils/listKeys";
 import "./TrackList.css";
 
 const COLUMN_DISPLAY_NAMES: Record<TrackColumnId, string> = {
@@ -203,6 +205,13 @@ export function TrackList({
   const optionId = (i: number) => `${listId}opt${i}`;
   const lastClickedIndexRef = useRef<number | null>(null);
   const focusGuard = usePointerFocusGuard();
+  // A click on the blank space around the rows (below the last one, the pane
+  // the list scrolls in) drops the selection. The header is the column bar.
+  useClearSelectionOnEmptyClick(trackListRef, {
+    rowSelector: ".track-header",
+    hasSelection: selectedIds.size > 0,
+    onClear: () => { setSelectedIds(new Set()); lastClickedIndexRef.current = null; },
+  });
 
   useEffect(() => {
     if (!hasMore || !onLoadMore) return;
@@ -220,34 +229,30 @@ export function TrackList({
     return () => observer.disconnect();
   }, [hasMore, onLoadMore]);
 
-  // Drop the selection when the list becomes a different list (a new search, a
-  // filter, a different album, a reorder), keyed on the full id *sequence*.
-  //
-  // The sequence — not just the first row — is load-bearing: `selectedIds` is
-  // what Delete acts on, visible or not, so a selection that survives a filter
-  // which happens to keep row 0 (typing the first track's title prefix) would
-  // carry hidden rows into a trash delete — with no confirmation at all when
-  // `confirmTrashDelete` is off. Only an in-place patch (a like toggled on a
-  // row) keeps the ids identical and the selection with it. **So does the next
-  // page loading** (`listOnlyGrew`: every existing row in place, rows added at
-  // the end) — that clear used to wipe the selection, and the Shift anchor, as
-  // the user scrolled down to finish a range. Any other membership or order
-  // change also invalidates `lastClickedIndexRef`, so both reset together. (An
-  // earlier `"<key>:<length>"` string compare was broken the other way — a key
-  // *contains* a colon, so it cleared on every change, including in-place
-  // patches.) `null` is the "no previous list" sentinel; row ids inside the
-  // array can legitimately be null.
+  // When the list changes (a sort, a filter, a removal, the next page), the
+  // selection follows its rows like Explorer's: rows still shown stay selected
+  // wherever they moved, and the Shift anchor and keyboard cursor move with
+  // their rows (`carrySelection`). Rows no longer shown drop out, and that is
+  // load-bearing: `selectedIds` is what Delete acts on, so a hidden row left
+  // selected would ride along into a trash delete — with no confirmation at
+  // all when `confirmTrashDelete` is off. A layout effect, so the pruned
+  // selection is in place before the new list paints. `null` is the "no
+  // previous list" sentinel; row ids inside the array can legitimately be null.
   const prevIdsRef = useRef<Array<number | null> | null>(null);
-  useEffect(() => {
+  const selectionNowRef = useLatestRef({ selectedIds, activeIndex });
+  useLayoutEffect(() => {
     const ids = tracks.map(t => t.id);
     const prev = prevIdsRef.current;
-    if (prev !== null && !listOnlyGrew(prev, ids)) {
-      setSelectedIds(new Set());
-      setActiveIndex(-1);
-      lastClickedIndexRef.current = null;
-    }
     prevIdsRef.current = ids;
-  }, [tracks]);
+    if (prev === null) return;
+    const now = selectionNowRef.current;
+    const carried = carrySelection(prev, ids, now.selectedIds, {
+      anchor: lastClickedIndexRef.current, cursor: now.activeIndex,
+    });
+    lastClickedIndexRef.current = carried.indices.anchor;
+    setSelectedIds(carried.selected);
+    setActiveIndex(carried.indices.cursor ?? -1);
+  }, [tracks, selectionNowRef]);
 
   // Memoized: this array is a TrackRow prop, and a fresh identity per render
   // would defeat the row memo below.
@@ -255,10 +260,12 @@ export function TrackList({
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
+      if (keyBelongsToAnotherList(e, trackListRef.current)) return;
       if (e.key === "Escape") {
         if (selectedIds.size > 0) {
           setSelectedIds(new Set());
         }
+        lastClickedIndexRef.current = null;
       } else if (e.key === "a" && (e.metaKey || e.ctrlKey) && tracks.length > 0) {
         if ((e.target as HTMLElement)?.closest("input, textarea, [contenteditable]")) return;
         e.preventDefault();
@@ -269,12 +276,15 @@ export function TrackList({
         // The selection *is* the id set now, so this is a straight read — it
         // used to parse each id back out of a `lib:N` key. Nulls are filtered
         // because `Track.id` is nullable on the type (never in a list).
-        onDeleteTracks([...selectedIds].filter((id): id is number => id != null));
+        // Only rows on screen: the selection is pruned when the list changes,
+        // and this guards the render in between.
+        const shown = new Set(tracks.map(t => t.id));
+        onDeleteTracks([...selectedIds].filter((id): id is number => id != null && shown.has(id)));
       }
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [selectedIds, onDeleteTracks, tracks]);
+  }, [selectedIds, onDeleteTracks, tracks, trackListRef]);
 
   // Scroll the keyboard cursor's option into view as it moves.
   useEffect(() => {

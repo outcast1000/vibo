@@ -1,5 +1,6 @@
-import { useState, useEffect, useCallback, useRef, useMemo } from "react";
-import { computeSelection, nextSelectionAnchor } from "../utils/rowSelection";
+import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from "react";
+import { carrySelection, computeSelection, nextSelectionAnchor } from "../utils/rowSelection";
+import { useLatestRef } from "../hooks/useLatestRef";
 import { useMenuTarget } from "../utils/menuTarget";
 import { fetchLikeStates, applyLikeState } from "../utils/likeReconcile";
 import { invoke } from "@tauri-apps/api/core";
@@ -37,6 +38,9 @@ import { computeReorderedIds } from "../utils/playlistReorder";
 import type { UserPlaylist } from "../hooks/useUserPlaylists";
 import { SavePlaylistModal } from "./SavePlaylistModal";
 import { useImageCache } from "../hooks/useImageCache";
+import { useClearSelectionOnEmptyClick } from "../hooks/useClearSelectionOnEmptyClick";
+import { useListKeyboardNav } from "../hooks/useListKeyboardNav";
+import { keyBelongsToAnotherList } from "../utils/listKeys";
 import { useQueueVideoFrames, shelfVideoKey } from "../hooks/useShelfVideoFrames";
 import { resolveTrackImage, pickEntityImagePath } from "../utils/trackImage";
 import { buildPluginMenuSpecs } from "../contextMenu/pluginMenuGroups";
@@ -171,6 +175,14 @@ export function PlaylistsView({ searchQuery, onSearchChange, onPlayTracks, onEnq
   // Detail-view multi-select (by playlist-track id) + drag-to-queue handshake.
   const [selectedTrackIds, setSelectedTrackIds] = useState<Set<number>>(new Set());
   const lastClickedTrackRef = useRef<number | null>(null);
+  // The track list on screen (table, tiles or list): a click on the blank
+  // space around its rows drops the selection.
+  const trackListRootRef = useRef<HTMLDivElement>(null);
+  useClearSelectionOnEmptyClick(trackListRootRef, {
+    rowSelector: "[data-pl-index], .album-card, .entity-table-header",
+    hasSelection: selectedTrackIds.size > 0,
+    onClear: () => { setSelectedTrackIds(new Set()); lastClickedTrackRef.current = null; trackListNav.resetCursor(); },
+  });
   const didDragRef = useRef(false);
   const artistImages = useImageCache("artist");
   const albumImages = useImageCache("album");
@@ -633,6 +645,58 @@ export function PlaylistsView({ searchQuery, onSearchChange, onPlayTracks, onEnq
   // Rows an open right-click menu acts on, outlined (utils/menuTarget.ts).
   const { arm: armMenuRows, rowClass: menuRowClass } = useMenuTarget<number>();
   const displayTrackIds = useMemo(() => displayTracks.map(t => t.id), [displayTracks]);
+  // When the shown rows change (a sort, the filter, a removal), the selection
+  // follows its rows, as in Explorer: rows still shown stay selected and the
+  // Shift anchor moves with its row (`carrySelection`); rows filtered out drop
+  // out, so no action reaches a row the user can't see.
+  // ↑/↓ (Shift extends), Home / End, Enter plays the row — the shared list
+  // keys; in tiles ←/→ step a card and ↑/↓ a row. The list's root holds focus
+  // (`tabIndex={-1}`), and a press on its rows gives it the keys.
+  const trackListNav = useListKeyboardNav<number>(trackListRootRef, null, lastClickedTrackRef, {
+    rowSelector: "[data-pl-index], .album-card",
+    keys: displayTrackIds,
+    setSelected: setSelectedTrackIds,
+    listId: `${selectedPlaylist?.id ?? ""}|${trackViewMode}`,
+    grid: trackViewMode === "tiles",
+    onEnter: (i) => {
+      const t = displayTracks[i];
+      if (!t || !selectedPlaylist) return;
+      setSelectedTrackIds(new Set());
+      onPlayTracks([playlistTrackToMinimalTrack(t)], 0, playlistContext(selectedPlaylist));
+    },
+  });
+  const prevDisplayIdsRef = useRef<number[] | null>(null);
+  const selectedNowRef = useLatestRef(selectedTrackIds);
+  const resetTrackListCursorRef = useLatestRef(trackListNav.resetCursor);
+  useLayoutEffect(() => {
+    const prev = prevDisplayIdsRef.current;
+    prevDisplayIdsRef.current = displayTrackIds;
+    if (prev === null) return;
+    const carried = carrySelection(prev, displayTrackIds, selectedNowRef.current, { anchor: lastClickedTrackRef.current });
+    lastClickedTrackRef.current = carried.indices.anchor;
+    setSelectedTrackIds(carried.selected);
+  }, [displayTrackIds, selectedNowRef]);
+
+  // Cmd/Ctrl+A selects the shown rows, Escape clears — as in the Library and
+  // History. Only with a playlist open, and not while typing or a modal is up.
+  useEffect(() => {
+    if (!selectedPlaylist) return;
+    function onKey(e: KeyboardEvent) {
+      if ((e.target as HTMLElement)?.closest("input, textarea, select, [contenteditable]")) return;
+      if (document.querySelector(".ds-modal-overlay")) return;
+      if (keyBelongsToAnotherList(e, trackListRootRef.current)) return;
+      if (e.key === "Escape") {
+        if (selectedNowRef.current.size > 0) setSelectedTrackIds(new Set());
+        lastClickedTrackRef.current = null;
+        resetTrackListCursorRef.current();
+      } else if (e.key.toLowerCase() === "a" && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && displayTrackIds.length > 0) {
+        e.preventDefault();
+        setSelectedTrackIds(new Set(displayTrackIds));
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selectedPlaylist, displayTrackIds, selectedNowRef, resetTrackListCursorRef]);
 
   const showTrackMenu = useCallback((e: React.MouseEvent, t: PlaylistTrack) => {
     e.preventDefault();
@@ -1100,7 +1164,7 @@ export function PlaylistsView({ searchQuery, onSearchChange, onPlayTracks, onEnq
           </div>
         </div>
         {trackViewMode === "basic" ? (
-          <div className="entity-table playlists-track-list">
+          <div className="entity-table playlists-track-list" ref={trackListRootRef} tabIndex={-1} onKeyDown={trackListNav.onKeyDown} onMouseDownCapture={trackListNav.onMouseDownCapture}>
             <div className="entity-table-header">
               {onToggleLike && <span className="entity-table-like"></span>}
               <span className={`pl-track-num sortable${chainDir(trackSortChain, "position") ? " sorted" : ""}`} onClick={(e) => handleTrackSortClick("position", e)} title="Playlist order">#{trackSortIndicator("position")}</span>
@@ -1146,7 +1210,7 @@ export function PlaylistsView({ searchQuery, onSearchChange, onPlayTracks, onEnq
             {displayTracks.length === 0 && <div className="empty">{tracksEmptyMessage}</div>}
           </div>
         ) : trackViewMode === "tiles" ? (
-          <div className="tiles-scroll">
+          <div className="tiles-scroll" ref={trackListRootRef} tabIndex={-1} onKeyDown={trackListNav.onKeyDown} onMouseDownCapture={trackListNav.onMouseDownCapture}>
             <div className="entity-grid playlists-track-list">
               {displayTracks.map((t, index) => (
                 <TrackCard
@@ -1171,7 +1235,7 @@ export function PlaylistsView({ searchQuery, onSearchChange, onPlayTracks, onEnq
             </div>
           </div>
         ) : (
-          <div className="entity-list playlists-track-list">
+          <div className="entity-list playlists-track-list" ref={trackListRootRef} tabIndex={-1} onKeyDown={trackListNav.onKeyDown} onMouseDownCapture={trackListNav.onMouseDownCapture}>
             {displayTracks.map((t, index) => (
               <TrackRow
                 key={t.id}

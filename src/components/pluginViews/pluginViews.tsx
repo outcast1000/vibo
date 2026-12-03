@@ -2,14 +2,14 @@
 // The recursive dispatcher PluginViewNode lives in PluginViewRenderer.tsx and
 // imports these; none of these renderers recurse back into the dispatcher.
 import { ToggleSwitch } from "../ToggleSwitch";
-import { useState, useCallback, useEffect, useRef, useId } from "react";
+import { useState, useCallback, useEffect, useLayoutEffect, useRef, useId } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Track, QueueTrack } from "../../types";
 import type { CardGridItem, StatItem, TrackRowItem, BarChartDatum, LineSeries, PluginMenuItem, PluginContextMenuTarget, RowMenuAction } from "../../types/plugin";
 export type { RowMenuAction };
 import { showNativeMenu, type MenuItemSpec } from "../../nativeMenu";
 import { formatDuration } from "../../utils";
-import { computeSelection as computeSelectionGeneric, listOnlyGrew, nextSelectionAnchor } from "../../utils/rowSelection";
+import { computeSelection as computeSelectionGeneric, carrySelection, nextSelectionAnchor } from "../../utils/rowSelection";
 import { useMenuTarget } from "../../utils/menuTarget";
 import { ViewSearchBar } from "../ViewSearchBar";
 import { TrackRow } from "../TrackRow";
@@ -17,6 +17,9 @@ import { resolveImageUrl } from "../../utils/resolveImageUrl";
 import { resolveTrackImage } from "../../utils/trackImage";
 import { useImageCache } from "../../hooks/useImageCache";
 import { usePointerFocusGuard } from "../../hooks/usePointerFocusGuard";
+import { useLatestRef } from "../../hooks/useLatestRef";
+import { useClearSelectionOnEmptyClick } from "../../hooks/useClearSelectionOnEmptyClick";
+import { keyBelongsToAnotherList } from "../../utils/listKeys";
 import { normalizeRowBadge, rowProgress } from "../../utils/pluginRowStatus";
 import { sanitizeHTML } from "./htmlSanitize";
 import { buildPluginMenuSpecs } from "../../contextMenu/pluginMenuGroups";
@@ -799,6 +802,14 @@ function PluginTrackRowsSelectable({
   const lastClickedIndexRef = useRef<number | null>(null);
   const didDragRef = useRef(false);
   const focusGuard = usePointerFocusGuard();
+  // A click on the blank space around the rows drops the selection (the
+  // toolbar and the column header are the list's furniture, not its space).
+  const ptrListRef = useRef<HTMLDivElement>(null);
+  useClearSelectionOnEmptyClick(ptrListRef, {
+    rowSelector: ".ptr-toolbar, .ptr-header",
+    hasSelection: selected.size > 0,
+    onClear: () => { setSelected(new Set()); lastClickedIndexRef.current = null; },
+  });
   const listId = useId();
   const optionId = (i: number) => `${listId}opt${i}`;
 
@@ -838,29 +849,34 @@ function PluginTrackRowsSelectable({
     [albumImage, artistImage],
   );
 
-  // Reset selection when the item set changes (e.g. a new search) so stale ids
-  // never drive a bulk action against rows that are no longer shown.
-  // A next page appended at the bottom (`listOnlyGrew`) keeps the selection
-  // and the Shift anchor — clearing on it wiped a range the user was
-  // scrolling down to finish. (The old first-id + length key both cleared on
-  // every page and missed a reorder that kept row 0 and the length.)
+  // When the item set changes (a new search, a sort, the next page), the
+  // selection follows its rows, as in Explorer: rows still shown stay selected
+  // and the Shift anchor and cursor move with their rows (`carrySelection`);
+  // rows no longer shown drop out, so a bulk action never reaches a row that
+  // isn't on screen.
   const prevIdsRef = useRef<string[] | null>(null);
-  useEffect(() => {
+  const selectionNowRef = useLatestRef({ selected, activeIndex });
+  useLayoutEffect(() => {
     const ids = items.map(it => it.id);
     const prev = prevIdsRef.current;
-    if (prev !== null && !listOnlyGrew(prev, ids)) {
-      setSelected(new Set());
-      setActiveIndex(-1);
-      lastClickedIndexRef.current = null;
-    }
     prevIdsRef.current = ids;
-  }, [items]);
+    if (prev === null) return;
+    const now = selectionNowRef.current;
+    const carried = carrySelection(prev, ids, now.selected, {
+      anchor: lastClickedIndexRef.current, cursor: now.activeIndex,
+    });
+    lastClickedIndexRef.current = carried.indices.anchor;
+    setSelected(carried.selected);
+    setActiveIndex(carried.indices.cursor ?? -1);
+  }, [items, selectionNowRef]);
 
   // Cmd/Ctrl+A select-all and Escape clear, mirroring the library list.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      if (keyBelongsToAnotherList(e, ptrListRef.current)) return;
       if (e.key === "Escape") {
         if (selected.size > 0) setSelected(new Set());
+        lastClickedIndexRef.current = null;
       } else if (single) {
         // Nothing to select all of.
       } else if (e.key === "a" && (e.metaKey || e.ctrlKey) && items.length > 0) {
@@ -1013,7 +1029,7 @@ function PluginTrackRowsSelectable({
   const hasActions = !!actions && actions.length > 0;
 
   return (
-    <div className="ptr-list">
+    <div className="ptr-list" ref={ptrListRef}>
       {/* Every control in this bar acts on a multi-selection — All / None and
           the presets build one, the action buttons consume one — so in
           single-select mode the whole bar is furniture with nothing to do. The

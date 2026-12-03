@@ -242,8 +242,10 @@ The visual and interaction layer.
 - Click: select single item, deselect others
 - Cmd/Ctrl+Click: toggle individual item in/out of selection
 - Shift+Click: range select from the anchor (Cmd+Shift extends, plain Shift replaces). The anchor is the last plain or Cmd/Ctrl click; a Shift-click keeps it (`nextSelectionAnchor`, shared by every list), so click 2 → Shift 8 → Shift 5 gives 2–5, as in Finder
-- Cmd/Ctrl+A: select all
-- Escape: clear selection
+- Cmd/Ctrl+A: select all (while the queue holds focus, other lists' window-level Cmd+A / Escape give way — `utils/listKeys.ts`)
+- Escape: clear selection, the anchor and the keyboard cursor
+- ↑/↓ (Shift extends from the anchor), Home / End, Enter (play): through the shared `useListKeyboardNav` (the cursor follows its entry through reorders), only while the panel is expanded and the last press in it landed on the list's rows (`areaRef`) — a click on a header or rail button also leaves focus on the panel (WebKit never focuses a clicked `<button>`), and the arrows must stay the window's volume / seek keys then
+- A click or right-click on the blank space below the rows clears the selection (`useClearSelectionOnEmptyClick`)
 - Selection is dropped when a queue change moves a selected entry; an append or a change below the selection keeps it (`selectionSurvives`)
 - Implementation: `computeIndexSelection()` — a pure function. Selection is index-based (`Set<number>`).
 
