@@ -405,9 +405,27 @@
   white-space: nowrap;
 }
 
+/* A flex row, so the line after the source icon is a block with a real width:
+   as a bare inline span it measured 0 wide, so a scrolling ("Scroll long
+   titles") line never scrolled, and its inline-block track — one unbreakable
+   box — was swallowed whole by the ellipsis, leaving just "…". */
 .now-subtitle {
+  display: flex;
+  align-items: center;
+  min-width: 0;
   font-size: var(--fs-sm);
   color: var(--text-secondary);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.now-subtitle > .now-source-icon,
+.now-subtitle > .queue-item-resolving-icon {
+  flex-shrink: 0;
+}
+
+.now-subtitle > :not(.now-source-icon):not(.queue-item-resolving-icon) {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
