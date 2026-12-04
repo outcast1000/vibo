@@ -5,10 +5,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => invoke(...args),
 }));
 
-import {
-  stripRemasterSuffix,
-  createLibraryStreamResolver,
-} from "../streamResolvers";
+import { createLibraryStreamResolver } from "../streamResolvers";
 
 describe("createLibraryStreamResolver", () => {
   const LOCAL = { path: "file:///music/Fire Spirit.mp3", format: "mp3" };
@@ -95,31 +92,21 @@ describe("createLibraryStreamResolver", () => {
   });
 });
 
-describe("stripRemasterSuffix", () => {
-  it("strips remaster suffix after dash", () => {
-    expect(stripRemasterSuffix("Song Title - Remastered 2024")).toBe("Song Title");
-    expect(stripRemasterSuffix("Song Title - 2011 Remaster")).toBe("Song Title");
-    expect(stripRemasterSuffix("Song Title - Remaster")).toBe("Song Title");
+describe("library resolver lookup names", () => {
+  beforeEach(() => {
+    invoke.mockReset();
+    invoke.mockResolvedValue([]);
   });
 
-  it("is case-insensitive", () => {
-    expect(stripRemasterSuffix("Song - REMASTERED")).toBe("Song");
-    expect(stripRemasterSuffix("Song - remastered edition")).toBe("Song");
+  const lookupArgs = () => invoke.mock.calls.find(([cmd]) => cmd === "find_tracks_by_metadata")?.[1];
+
+  it("asks without edition tags, through the shared rule", async () => {
+    await createLibraryStreamResolver().resolve("Song Title - 2011 Remaster", "Artist", "Abbey Road (Remastered)", null);
+    expect(lookupArgs()).toMatchObject({ title: "Song Title", albumName: "Abbey Road", loose: true });
   });
 
-  it("leaves titles without remaster unchanged", () => {
-    expect(stripRemasterSuffix("Song Title")).toBe("Song Title");
-    expect(stripRemasterSuffix("Song - Live Version")).toBe("Song - Live Version");
-    expect(stripRemasterSuffix("Song - Deluxe Edition")).toBe("Song - Deluxe Edition");
-  });
-
-  it("handles null and undefined", () => {
-    expect(stripRemasterSuffix(null)).toBeNull();
-    expect(stripRemasterSuffix(undefined)).toBeUndefined();
-  });
-
-  it("works for album names too", () => {
-    expect(stripRemasterSuffix("Abbey Road - 2019 Remaster")).toBe("Abbey Road");
-    expect(stripRemasterSuffix("OK Computer - Remastered Deluxe")).toBe("OK Computer");
+  it("keeps a tag that names a different recording", async () => {
+    await createLibraryStreamResolver().resolve("Song - Live / 2007 Remaster", "Artist", null, null);
+    expect(lookupArgs()).toMatchObject({ title: "Song - Live / 2007 Remaster", albumName: null });
   });
 });

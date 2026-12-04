@@ -8,6 +8,30 @@ describe("normalizeTrackTitle", () => {
     expect(normalizeTrackTitle("Jóga (Remastered 2011)")).toBe(normalizeTrackTitle("joga"));
     expect(normalizeTrackTitle("All Is Full of Love!")).toBe("allisfulloflove");
   });
+
+  it("drops edition-only dashed suffixes and brackets", () => {
+    expect(normalizeTrackTitle("A Hard Day's Night - Remastered 2009")).toBe(normalizeTrackTitle("A Hard Day’s Night"));
+    expect(normalizeTrackTitle("I'm Happy Just To Dance With You - Remastered 2009")).toBe(normalizeTrackTitle("I’m Happy Just to Dance With You"));
+    expect(normalizeTrackTitle("Transmission – 2020 Digital Remaster")).toBe("transmission");
+    expect(normalizeTrackTitle("Song [Explicit]")).toBe("song");
+    expect(normalizeTrackTitle("Song - Album Version")).toBe("song");
+    expect(normalizeTrackTitle("Rock & Roll")).toBe(normalizeTrackTitle("Rock and Roll"));
+  });
+
+  it("keeps a suffix that names a different recording", () => {
+    expect(normalizeTrackTitle("Song - Live")).not.toBe(normalizeTrackTitle("Song"));
+    expect(normalizeTrackTitle("Song - Live / 2007 Remaster")).not.toBe(normalizeTrackTitle("Song"));
+    expect(normalizeTrackTitle("Song - Remix")).not.toBe(normalizeTrackTitle("Song"));
+    expect(normalizeTrackTitle("Song [Demo]")).not.toBe(normalizeTrackTitle("Song"));
+  });
+});
+
+describe("placeMissingTracks with remastered provider titles", () => {
+  it("matches \"- Remastered 2009\" rows to the library's plain titles", () => {
+    const lib = rows("A Hard Day’s Night", "If I Fell");
+    const provider = rows("A Hard Day's Night - Remastered 2009", "If I Fell - Remastered 2009", "Bonus Song");
+    expect(placeMissingTracks(lib, provider, true)).toEqual([{ providerIndex: 2, before: 2 }]);
+  });
 });
 
 describe("placeMissingTracks", () => {

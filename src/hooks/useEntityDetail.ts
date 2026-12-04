@@ -83,6 +83,10 @@ export interface EntityDetailReturn {
   /** The ranked_list info type the list came from — a page that merges the
    *  list into its own hides that tab, since it already shows the same rows. */
   rankedTypeId: string | null;
+  /** Who answered the ranked list: the plugin id and the name it reported
+   *  (`_meta.providerName`, null when it named none). The popularity column
+   *  credits it, so the numbers read as that service's, not the library's. */
+  rankedSource: { pluginId: string; name: string | null } | null;
   sortField: SortField | null;
   sortDir: SortDir;
   handleSort: (field: SortField) => void;
@@ -109,6 +113,7 @@ export function useEntityDetail({ kind, name, artistName, invokeInfoFetch, onEnt
   const [nameLike, setNameLike] = useState<{ key: string; liked: number } | null>(null);
   const [ranked, setRanked] = useState<{
     key: string; status: "loading" | "ok" | "none"; items: RankedItem[]; typeId: string | null;
+    source?: { pluginId: string; name: string | null } | null;
   } | null>(null);
   const [entity, setEntity] = useState<Artist | Album | Tag | null>(null);
   const [tracks, setTracks] = useState<Track[]>([]);
@@ -208,8 +213,8 @@ export function useEntityDetail({ kind, name, artistName, invokeInfoFetch, onEnt
   useEffect(() => {
     if (!loaded || kind === "tag") return;
     const key = `${kind}|${name}|${artistName ?? ""}`;
-    const settle = (items: RankedItem[], typeId: string | null) =>
-      setRanked({ key, status: items.length > 0 ? "ok" : "none", items, typeId });
+    const settle = (items: RankedItem[], typeId: string | null, source: { pluginId: string; name: string | null } | null = null) =>
+      setRanked({ key, status: items.length > 0 ? "ok" : "none", items, typeId, source });
     // No info system wired (never in the app) — rankedStatus reports "none".
     if (!invokeInfoFetch) return;
 
@@ -236,9 +241,12 @@ export function useEntityDetail({ kind, name, artistName, invokeInfoFetch, onEnt
           try {
             const result = await invokeInfoFetch(pluginId, typeId, infoEntity);
             if (cancelled || result.status !== "ok") continue;
-            const items = (result.value as Record<string, unknown>)?.items as RankedItem[] | undefined;
+            const value = result.value as Record<string, unknown> | undefined;
+            const items = value?.items as RankedItem[] | undefined;
             if (!items) continue;
-            settle(items, typeId);
+            const meta = value?._meta as { providerName?: unknown } | undefined;
+            const providerName = typeof meta?.providerName === "string" && meta.providerName.trim() ? meta.providerName.trim() : null;
+            settle(items, typeId, { pluginId, name: providerName });
             return;
           } catch (e) {
             // Fall through to the next provider, but don't hide why this one lost.
@@ -425,6 +433,7 @@ export function useEntityDetail({ kind, name, artistName, invokeInfoFetch, onEnt
       : !invokeInfoFetch ? "none"
       : ranked?.key === detailKey ? ranked.status : "loading",
     rankedTypeId: ranked?.key === detailKey ? ranked.typeId : null,
+    rankedSource: ranked?.key === detailKey && ranked.status === "ok" ? ranked.source ?? null : null,
     sortField,
     sortDir,
     handleSort,

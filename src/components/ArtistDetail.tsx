@@ -56,6 +56,7 @@ export function ArtistDetail({ name }: ArtistDetailProps) {
     rankedTracks,
     rankedValues,
     rankedTypeId,
+    rankedSource,
     rankedStatus,
     loaded,
     liked,
@@ -66,6 +67,10 @@ export function ArtistDetail({ name }: ArtistDetailProps) {
     handleToggleAlbumLike,
     handleToggleAlbumDislike,
   } = useEntityDetail({ kind: "artist", name, invokeInfoFetch: actions.invokeInfoFetch, onEntityLike: actions.toggleEntityLike, onEntityDislike: actions.toggleEntityDislike, onEntityLikeByName: actions.setEntityLikeByName, reloadSignal: state.bulkEditKey });
+  // Whose popularity numbers these are, for the column header and tooltips.
+  const popularitySource = rankedSource
+    ? rankedSource.name ?? actions.pluginNames.get(rankedSource.pluginId) ?? null
+    : null;
 
   const artist = entity as Artist | null;
 
@@ -322,6 +327,7 @@ export function ArtistDetail({ name }: ArtistDetailProps) {
         <>
           <DetailTrackToolbar filter={filterBar} missing={missingToggle} />
           <TrackList
+            popularitySource={popularitySource}
             tracks={visible.tracks}
             currentTrack={state.currentTrack}
             playing={state.playing}
@@ -370,6 +376,7 @@ export function ArtistDetail({ name }: ArtistDetailProps) {
         <>
           {filterBar}
           <TrackList
+            popularitySource={popularitySource}
             tracks={NO_LIBRARY_TRACKS}
             currentTrack={state.currentTrack}
             playing={state.playing}

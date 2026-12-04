@@ -128,6 +128,10 @@ interface TrackListProps {
   onStartRadio?: (track: Track) => void;
   onLocateTrack?: (track: Track) => void;
   trackPopularity?: Record<number, number>;
+  /** Who the popularity numbers come from (a provider's name, e.g. "Last.fm").
+   *  Named in the column header and the cells' tooltips, so the counts read as
+   *  that service's rather than the library's own. */
+  popularitySource?: string | null;
   emptyMessage?: string;
   hasMore?: boolean;
   loadingMore?: boolean;
@@ -152,12 +156,19 @@ interface TrackListProps {
 
 const NO_MISSING: MissingTrackRow[] = [];
 
+/** A popularity cell's tooltip: the exact count, and whose it is. */
+function popularityTitle(value: number | undefined, source: string | null): string | undefined {
+  if (value == null) return undefined;
+  const n = value.toLocaleString();
+  return source ? `${n} on ${source}` : n;
+}
+
 export function TrackList({
   tracks, currentTrack, playing, highlightedIndex,
   sortField, trackListRef, columns, onColumnsChange,
   onDoubleClick, onContextMenu, onArtistClick, onAlbumClick,
   onSort, sortIndicator, onToggleLike, onToggleDislike, onTrackDragStart,
-  onDeleteTracks, onPlay, onEnqueue, onStartRadio, onLocateTrack, trackPopularity,
+  onDeleteTracks, onPlay, onEnqueue, onStartRadio, onLocateTrack, trackPopularity, popularitySource = null,
   emptyMessage = "No tracks found.",
   hasMore = false, loadingMore = false, onLoadMore,
   ariaLabel = "Tracks",
@@ -509,14 +520,20 @@ export function TrackList({
       draggedCol === col.id ? "dragging" : "",
     ].filter(Boolean).join(" ");
 
-    const label = col.id === "like" ? "" : COLUMN_DISPLAY_NAMES[col.id];
+    const label = col.id === "like" ? ""
+      : col.id === "popularity" && popularitySource ? popularitySource
+      : COLUMN_DISPLAY_NAMES[col.id];
     const arrow = isSortable ? sortIndicator(sf!) : "";
+    const title = col.id === "popularity" && popularitySource
+      ? `Popularity on ${popularitySource} — counted there, not your own plays`
+      : undefined;
 
     return (
       <span
         key={col.id}
         className={classes}
         data-col-id={col.id}
+        title={title}
         onClick={isSortable ? () => { if (!didDragRef.current) onSort(sf!); } : undefined}
         onMouseDown={(e) => handleColMouseDown(e, col.id)}
       >
@@ -631,6 +648,7 @@ export function TrackList({
               visibleColumns={visibleColumns}
               presence={presence}
               maxPopularity={maxPopularity}
+              popularitySource={popularitySource}
               handlers={rowHandlersRef}
             />
           );
@@ -666,6 +684,7 @@ export function TrackList({
             presence={presence}
             popularity={t.id != null ? trackPopularity?.[t.id] : undefined}
             maxPopularity={maxPopularity}
+            popularitySource={popularitySource}
             handlers={rowHandlersRef}
           />
         );
@@ -737,6 +756,7 @@ interface TrackRowProps {
   presence: TrackRowActionPresence;
   popularity: number | undefined;
   maxPopularity: number;
+  popularitySource: string | null;
   handlers: React.RefObject<TrackRowHandlers>;
 }
 
@@ -747,7 +767,7 @@ interface TrackRowProps {
 // 100 rows still skips layout/paint, but only this skips reconciliation.
 const TrackRow = memo(function TrackRow({
   track: t, index, optId, isCurrent, paused, menuClass, isHighlighted, isActive, isSelected,
-  visibleColumns, presence, popularity, maxPopularity, handlers,
+  visibleColumns, presence, popularity, maxPopularity, popularitySource, handlers,
 }: TrackRowProps) {
   const showRowActions = presence.play || presence.enqueue;
 
@@ -825,7 +845,7 @@ const TrackRow = memo(function TrackRow({
       case "popularity": {
         const pct = (popularity != null && maxPopularity > 0) ? (popularity / maxPopularity) * 100 : 0;
         return (
-          <span key="popularity" className="col-popularity">
+          <span key="popularity" className="col-popularity" title={popularityTitle(popularity, popularitySource)}>
             {popularity != null ? (
               <>
                 <span className="popularity-fill" style={{ width: `${pct}%` }} />
@@ -863,6 +883,7 @@ interface MissingRowProps {
   visibleColumns: ColumnConfig[];
   presence: TrackRowActionPresence;
   maxPopularity: number;
+  popularitySource: string | null;
   handlers: React.RefObject<TrackRowHandlers>;
 }
 
@@ -870,7 +891,7 @@ interface MissingRowProps {
  *  lines up: the heart (by the song's names), but no file facts and no
  *  selection — a `role="option"` that is `aria-disabled`, outside the
  *  keyboard cursor. */
-const MissingRow = memo(function MissingRow({ row, isCurrent, paused, menuClass, visibleColumns, presence, maxPopularity, handlers }: MissingRowProps) {
+const MissingRow = memo(function MissingRow({ row, isCurrent, paused, menuClass, visibleColumns, presence, maxPopularity, popularitySource, handlers }: MissingRowProps) {
   const t = row.track;
   function renderCell(col: ColumnConfig) {
     switch (col.id) {
@@ -913,7 +934,7 @@ const MissingRow = memo(function MissingRow({ row, isCurrent, paused, menuClass,
       case "popularity": {
         const pct = (row.popularity && maxPopularity > 0) ? (row.popularity / maxPopularity) * 100 : 0;
         return (
-          <span key="popularity" className="col-popularity">
+          <span key="popularity" className="col-popularity" title={popularityTitle(row.popularity || undefined, popularitySource)}>
             {row.popularity ? (
               <>
                 <span className="popularity-fill" style={{ width: `${pct}%` }} />

@@ -1839,6 +1839,22 @@ fn test_entity_key_fold_matches_the_shared_fixture() {
     }
 }
 
+/// The loose title fixture shared with the frontend (`src/utils/normalize.ts` →
+/// `looseTitleKey`, `__tests__/looseTitleKey.test.ts`). This side is the source
+/// of truth: a failure here means the fixture is wrong, there the TS port is.
+#[test]
+fn test_loose_title_key_matches_the_shared_fixture() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../../tests/fixtures/loose-title-key.json")).unwrap();
+    let cases = fixture["cases"].as_array().unwrap();
+    assert!(!cases.is_empty());
+    for case in cases {
+        let title = case["title"].as_str().unwrap();
+        let want = case["key"].as_str().unwrap();
+        assert_eq!(loose_title_key(title), want, "{title:?}");
+    }
+}
+
 /// A like stored under a padded name before the fold trimmed moves to the
 /// trimmed key (`run_migrations`); one keyed some other way is left alone, and a
 /// collision keeps the newer row.

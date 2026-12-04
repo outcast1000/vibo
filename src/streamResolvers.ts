@@ -1,11 +1,5 @@
-const REMASTER_SUFFIX = /\s*-\s*.*remaster.*$/i;
-
-export function stripRemasterSuffix(s: string | null | undefined): string | null {
-  if (!s) return s as null;
-  return s.replace(REMASTER_SUFFIX, "").trim() || s;
-}
-
 import { invoke } from "@tauri-apps/api/core";
+import { stripEditionTags } from "./utils/normalize";
 import type { StreamResolveResult } from "./types/plugin";
 import type { Track } from "./types";
 import { isVideoTrack } from "./utils";
@@ -81,9 +75,9 @@ async function resolveFromLibrary(
   // "Transmission - 2020 Digital Remaster"). Playback only — every lookup that
   // writes by the match stays exact (backend `find_tracks_by_metadata_loose`).
   const matches = await invoke<Track[]>("find_tracks_by_metadata", {
-    title: stripRemasterSuffix(title) ?? title,
+    title: stripEditionTags(title),
     artistName,
-    albumName: stripRemasterSuffix(albumName),
+    albumName: stripEditionTags(albumName) ?? null,
     loose: true,
   });
   // The prefer-video pass wants a VIDEO copy specifically — a user's own

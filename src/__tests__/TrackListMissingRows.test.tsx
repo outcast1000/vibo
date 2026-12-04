@@ -56,6 +56,24 @@ function mount(extra: Partial<React.ComponentProps<typeof TrackList>> = {}) {
 const rowTitles = (container: HTMLElement) =>
   [...container.querySelectorAll(".track-row .col-title-text")].map(el => el.textContent);
 
+describe("TrackList popularity source", () => {
+  it("names the provider in the popularity header and the cells' tooltips", () => {
+    const { container } = mount({ popularitySource: "Last.fm" });
+    const header = container.querySelector(".col-popularity[data-col-id='popularity']")!;
+    expect(header.textContent).toContain("Last.fm");
+    expect(header.getAttribute("title")).toMatch(/Popularity on Last\.fm/);
+    const cell = container.querySelector(".track-row--missing .col-popularity")!;
+    expect(cell.getAttribute("title")).toBe("500 on Last.fm");
+  });
+
+  it("keeps the plain header without a source", () => {
+    const { container } = mount();
+    const header = container.querySelector(".col-popularity[data-col-id='popularity']")!;
+    expect(header.textContent).toContain("Popularity");
+    expect(header.getAttribute("title")).toBeNull();
+  });
+});
+
 describe("TrackList missing rows", () => {
   it("interleaves them in album order, badged", () => {
     const { container } = mount();

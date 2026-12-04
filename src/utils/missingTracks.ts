@@ -3,13 +3,17 @@
 // `artist.getTopTracks`, in rank order) with the library rows the user actually
 // has, so a detail page can show the tracks they're missing in place, marked as
 // not in the library.
-import { stripAccents } from "../utils";
+import { looseTitleKey } from "./normalize";
 
-/** Title identity for matching a provider row to a library row: case and
- *  accents folded, anything in parentheses dropped ("(Remastered 2011)"), then
- *  only letters and digits kept. Also what the popularity bars match by. */
+/** Title identity for matching a provider row to a library row: the backend's
+ *  loose title key (`looseTitleKey` — edition tags like "- Remastered 2009" or
+ *  "[Explicit]" ignored, "Live" / "Remix" kept), with one extra on top: every
+ *  round-bracket group is dropped first, whatever it says ("(feat. X)",
+ *  "(Live)"). Tracklists and file tags disagree on those parentheticals far more
+ *  often than they name a different recording, and a false "Not in library" row
+ *  is the costlier mistake here. Also what the popularity bars match by. */
 export function normalizeTrackTitle(s: string): string {
-  return stripAccents(s.toLowerCase().replace(/\([^)]*\)/g, "").trim()).replace(/[^\p{L}\p{N}]/gu, "");
+  return looseTitleKey(s.replace(/\([^)]*\)/g, ""));
 }
 
 export interface MissingPlacement {

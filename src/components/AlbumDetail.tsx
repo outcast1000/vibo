@@ -63,9 +63,14 @@ export function AlbumDetail({ name, artistName }: AlbumDetailProps) {
     rankedValues,
     rankedStatus,
     rankedTypeId,
+    rankedSource,
     filterQuery,
     setFilterQuery,
   } = useEntityDetail({ kind: "album", name, artistName, invokeInfoFetch: actions.invokeInfoFetch, onEntityLike: actions.toggleEntityLike, onEntityDislike: actions.toggleEntityDislike, onEntityLikeByName: actions.setEntityLikeByName, reloadSignal: state.bulkEditKey });
+  // Whose popularity numbers these are, for the column header and tooltips.
+  const popularitySource = rankedSource
+    ? rankedSource.name ?? actions.pluginNames.get(rankedSource.pluginId) ?? null
+    : null;
 
   const album = entity as Album | null;
 
@@ -321,6 +326,7 @@ export function AlbumDetail({ name, artistName }: AlbumDetailProps) {
     <>
       <DetailTrackToolbar filter={filterBar} missing={missingToggle} />
       <TrackList
+        popularitySource={popularitySource}
         tracks={visible.tracks}
         currentTrack={state.currentTrack}
         playing={state.playing}
@@ -367,6 +373,7 @@ export function AlbumDetail({ name, artistName }: AlbumDetailProps) {
       <>
         {filterBar}
         <TrackList
+          popularitySource={popularitySource}
           tracks={NO_LIBRARY_TRACKS}
           currentTrack={state.currentTrack}
           playing={state.playing}
