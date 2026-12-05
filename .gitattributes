@@ -1,0 +1,8 @@
+# Files whose exact bytes are hashed or signed. A Windows checkout with
+# core.autocrlf=true (the default there, GitHub's Windows runners included)
+# would rewrite them to CRLF, so they would no longer match their lock hashes
+# or signatures: bundledPlugins.test.ts and pluginSigningScript.test.ts fail,
+# and the Windows installer would ship a Last.fm copy that differs from its
+# release. Keep them exactly as committed.
+src-tauri/plugins/lastfm/** -text
+src-tauri/tests/fixtures/plugin-signing/** -text
