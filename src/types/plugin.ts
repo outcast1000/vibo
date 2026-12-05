@@ -41,6 +41,17 @@ export interface PluginManifestSidebarItem {
    * tab reports the view alone. See plugins.md "Telemetry tabs".
    */
   telemetryTabs?: string[];
+  /**
+   * This view has a search of its own. Cmd+K then offers a row "Search “x” in
+   * <label> →" for it, beside the catalog search providers; picking it opens
+   * this view with the query, through the same hand-over as the no-match
+   * source buttons (`HOST_SEARCH_ACTION`, else the view's first top-level
+   * `search-input` is filled and submitted). For a source whose search doesn't
+   * fit a dropdown — slow, streamed results, or results you act on in the view
+   * (pick a file and download it) — instead of a `searchProviders` entry.
+   * Older hosts ignore it.
+   */
+  searchable?: boolean;
 }
 
 /**
@@ -3063,6 +3074,8 @@ export interface PluginSidebarItem {
   id: string;
   label: string;
   icon: string;
+  /** The manifest's `searchable` — Cmd+K offers to search in this view. */
+  searchable?: boolean;
 }
 
 export interface PluginMenuItem {

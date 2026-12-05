@@ -3245,6 +3245,7 @@ export function usePlugins(
                 id: item.id,
                 label: item.label,
                 icon: item.icon,
+                ...(item.searchable === true ? { searchable: true } : {}),
               });
             }
           }

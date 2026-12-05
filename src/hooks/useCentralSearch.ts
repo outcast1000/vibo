@@ -9,6 +9,7 @@ import {
   buildPluginSearchSections,
   providerKeyOf,
   type ProviderRunState,
+  type SearchableViewOffer,
 } from "../utils/centralSearchPlugins";
 
 import { useAssignRef } from "./useLatestRef";
@@ -44,6 +45,10 @@ interface UseCentralSearchOptions {
    *  built from the name). */
   onOpenPluginAlbum: (album: PluginSearchAlbum) => void;
   onOpenPluginArtist: (artist: PluginSearchArtist) => void;
+  /** Plugin views that declared `searchable`: each gets a "Search “x” in X →"
+   *  row after the catalogs, which opens the view holding the query. */
+  searchableViews?: SearchableViewOffer[];
+  onOpenPluginView?: (pluginId: string, viewId: string, query: string) => void;
   /** Canonical like handlers (`useLikeActions`). Optional so the hook can
    *  mount without them; the dropdown then renders no hearts. */
   likeActions?: SearchLikeDeps;
@@ -55,6 +60,7 @@ interface UseCentralSearchOptions {
 }
 
 const EMPTY_RESULTS: SearchAllResults = { artists: [], albums: [], tracks: [] };
+const NO_VIEWS: SearchableViewOffer[] = [];
 
 /** A provider's answer, trimmed to what the dropdown has room for. It arrives
  *  normalized (`normalizeSearchResult`): all three lists present, and an `ok`
@@ -81,6 +87,8 @@ export function useCentralSearch({
   onEnqueuePluginTrack,
   onOpenPluginAlbum,
   onOpenPluginArtist,
+  searchableViews = NO_VIEWS,
+  onOpenPluginView,
   likeActions,
   onDone,
 }: UseCentralSearchOptions) {
@@ -193,7 +201,7 @@ export function useCentralSearch({
 
     // Nothing to offer until a query has actually been searched — otherwise the
     // offers would flash up before the library has even been consulted.
-    if (!isOpen || searchProviders.length === 0) {
+    if (!isOpen || searchProviders.length + searchableViews.length === 0) {
       return { items: libraryItems, pluginSections: [] };
     }
 
@@ -201,9 +209,10 @@ export function useCentralSearch({
       searchProviders,
       providerStates,
       libraryItems.length,
+      searchableViews,
     );
     return { items: [...libraryItems, ...selectable], pluginSections: sections };
-  }, [results, isOpen, searchProviders, providerStates]);
+  }, [results, isOpen, searchProviders, searchableViews, providerStates]);
 
   // Running a provider replaces its selectable offer row with an unselectable
   // spinner, so the list can shrink under the highlight — and a highlight past
@@ -250,6 +259,12 @@ export function useCentralSearch({
         case "plugin-artist":
           onOpenPluginArtist(item.artist);
           break;
+        // The view runs the search; nothing to enqueue, so Cmd+Enter opens too.
+        case "plugin-open-view": {
+          const q = queryRef.current.trim();
+          if (q) onOpenPluginView?.(item.pluginId, item.viewId, q);
+          break;
+        }
       }
     },
     [
@@ -262,6 +277,7 @@ export function useCentralSearch({
       onEnqueuePluginTrack,
       onOpenPluginAlbum,
       onOpenPluginArtist,
+      onOpenPluginView,
     ],
   );
 

@@ -212,6 +212,16 @@ return { activate: activate, deactivate: deactivate };</pre>
         </div>
         <p>Only the ids you list are ever sent, and each must be a short fixed name (lowercase letters, digits, <code>-</code> and <code>_</code>, up to 32 characters). List tabs every user has, never ones named after their data, such as a playlist. Any other tab counts as the view itself. Older versions of Vibo ignore the field.</p>
 
+        <h3>Searching in your view from Cmd+K</h3>
+        <p>If your view has a search of its own, add <code>"searchable": true</code> to its sidebar item. The global search (Cmd+K) then shows a row "Search “x” in <em>your label</em>". Picking it opens your view and runs the search there. Your view gets the query in one of two ways. If it handles the <code>host:search</code> action, that action receives <code>{ viewId, query }</code>. If it doesn't, the first <code>search-input</code> at the top of the view is filled in and submitted, as if the user had typed. Handle <code>host:search</code> when your search box sits on one tab of several.</p>
+        <div class="docs-code">
+          <span class="docs-code-label">manifest.json</span>
+          <pre>"sidebarItems": [
+  { "id": "search", "label": "Soulseek", "icon": "music", "searchable": true }
+]</pre>
+        </div>
+        <p>Use this instead of a search provider when your results don't fit in a dropdown: they arrive slowly, or the user acts on them in your view (picks a file, downloads it). Older versions of Vibo ignore the field.</p>
+
         <h3>Telling the user something</h3>
         <ul class="docs-list">
           <li><strong>When your plugin can't work</strong> (a service is down, a login expired, a program isn't running), keep the view usable and put one line at the top of it, with the button that fixes it. Use a <code>layout</code> row with <code>className: "ds-banner ds-banner--warning"</code> (or <code>--error</code>). Set a sidebar dot with <code>setBadge</code> so it shows outside your view too.</li>

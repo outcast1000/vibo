@@ -146,4 +146,36 @@ describe("buildPluginSearchSections", () => {
   it("returns nothing when no providers are registered", () => {
     expect(buildPluginSearchSections([], {}, 0)).toEqual({ sections: [], selectable: [] });
   });
+
+  it("puts every searchable view in one Search in section after the providers, indices contiguous", () => {
+    const soulseek = { pluginId: "slskd", viewId: "slskd-browse", label: "Soulseek", icon: "music" };
+    const youtube = { pluginId: "ytdlp", viewId: "ytdlp-search", label: "YouTube" };
+    const states: Record<string, ProviderRunState> = {
+      "spotify-browse:search": { status: "done", tracks: [trk("a")] },
+      "lastfm:search": { status: "loading" },
+    };
+    const lastfm = provider({ pluginId: "lastfm", providerId: "search", name: "Last.fm" });
+    const { sections, selectable } = buildPluginSearchSections([spotify, lastfm], states, 2, [soulseek, youtube]);
+    expect(sections.map((s) => s.name)).toEqual(["Spotify", "Last.fm", "Search in"]);
+    const viewSection = sections[2];
+    expect(viewSection.views).toBe(true);
+    expect(viewSection.rows.map((r) => [r.kind, r.itemIndex, r.view?.label])).toEqual([
+      ["open-view", 3, "Soulseek"],
+      ["open-view", 4, "YouTube"],
+    ]);
+    expect(viewSection.rows[0].view?.icon).toBe("music");
+    expect(new Set(viewSection.rows.map((r) => r.key)).size).toBe(2);
+    expect(selectable.map((s) => s.kind)).toEqual(["plugin-track", "plugin-open-view", "plugin-open-view"]);
+    expect(selectable[1]).toEqual({ kind: "plugin-open-view", pluginId: "slskd", viewId: "slskd-browse", label: "Soulseek" });
+    // Provider sections aren't flagged, which is how the dropdown tells them apart.
+    expect(sections[0].views).toBeUndefined();
+  });
+
+  it("offers searchable views even with no providers registered", () => {
+    const { sections, selectable } = buildPluginSearchSections([], {}, 0, [
+      { pluginId: "ytdlp", viewId: "ytdlp-search", label: "YouTube" },
+    ]);
+    expect(sections).toHaveLength(1);
+    expect(selectable).toEqual([{ kind: "plugin-open-view", pluginId: "ytdlp", viewId: "ytdlp-search", label: "YouTube" }]);
+  });
 });

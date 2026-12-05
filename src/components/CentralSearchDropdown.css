@@ -191,6 +191,35 @@
   opacity: 1;
 }
 
+/* A searchable plugin view's row: the view's own sidebar glyph in the art
+   slot, and a standing "Open" chip where catalog rows show a hover arrow —
+   this row takes the user to another view rather than answering here. */
+.central-search-result .result-view-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+}
+
+.central-search-result .result-open-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--ds-radius-pill);
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+}
+
+.central-search-result.highlighted .result-open-chip,
+.central-search-result:hover .result-open-chip {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .search-section-header {
   padding: 6px 12px 2px;
   font-size: var(--fs-xs);

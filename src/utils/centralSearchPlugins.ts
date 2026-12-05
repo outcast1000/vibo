@@ -27,11 +27,13 @@ export function providerKeyOf(p: { pluginId: string; providerId: string }): stri
 export interface PluginSearchRow {
   key: string;
   providerKey: string;
-  kind: "run" | "loading" | "empty" | "error" | "track" | "album" | "artist";
+  kind: "run" | "loading" | "empty" | "error" | "track" | "album" | "artist" | "open-view";
   track?: PluginSearchTrack;
   album?: PluginSearchAlbum;
   artist?: PluginSearchArtist;
   message?: string;
+  /** The view an `open-view` row opens. */
+  view?: SearchableViewOffer;
   itemIndex: number | null;
 }
 
@@ -40,21 +42,42 @@ export interface PluginSearchSection {
   name: string;
   icon?: string;
   rows: PluginSearchRow[];
+  /** The one "Search in" section, holding every searchable view's row. Its
+   *  rows open a view with the query rather than answering in the dropdown. */
+  views?: true;
 }
+
+/** A plugin view that declared `searchable` — Cmd+K offers to search in it. */
+export interface SearchableViewOffer {
+  pluginId: string;
+  viewId: string;
+  label: string;
+  /** The sidebar item's icon (glyph name or SVG path), drawn on the row so it
+   *  points at the place the user will land. */
+  icon?: string;
+}
+
+/** Key of the "Search in" section; no provider key (`pluginId:providerId`)
+ *  can equal it, since it has no colon. */
+export const VIEW_OFFERS_SECTION_KEY = "views";
+export const VIEW_OFFERS_SECTION_TITLE = "Search in";
 
 /** The selectable rows, in display order, ready to append to `items`. */
 export type PluginSearchSelectable =
   | { kind: "plugin-run"; providerKey: string; name: string }
   | { kind: "plugin-track"; providerKey: string; track: PluginSearchTrack }
   | { kind: "plugin-album"; providerKey: string; album: PluginSearchAlbum }
-  | { kind: "plugin-artist"; providerKey: string; artist: PluginSearchArtist };
+  | { kind: "plugin-artist"; providerKey: string; artist: PluginSearchArtist }
+  | { kind: "plugin-open-view"; pluginId: string; viewId: string; label: string };
 
 /**
  * Lay out the plugin half of the dropdown: one section per provider, and the
  * flat list of selectable rows that the keyboard navigates.
  *
  * `baseIndex` is how many library items precede these, since plugin sections
- * always render last. Returning both halves from one pass is deliberate — the
+ * always render last. Searchable views (`views`) follow the providers, together
+ * in one "Search in" section, one always-selectable row each: they answer in
+ * their own view, so they have no run state. Returning both halves from one pass is deliberate — the
  * rendered rows and the keyboard's `items` array cannot disagree about an index
  * if the same walk produces both.
  */
@@ -62,6 +85,7 @@ export function buildPluginSearchSections(
   providers: PluginSearchProvider[],
   states: Record<string, ProviderRunState>,
   baseIndex: number,
+  views: SearchableViewOffer[] = [],
 ): { sections: PluginSearchSection[]; selectable: PluginSearchSelectable[] } {
   const sections: PluginSearchSection[] = [];
   const selectable: PluginSearchSelectable[] = [];
@@ -126,6 +150,21 @@ export function buildPluginSearchSections(
     }
 
     sections.push({ providerKey: key, name: provider.name, icon: provider.icon, rows });
+  }
+
+  if (views.length > 0) {
+    const key = VIEW_OFFERS_SECTION_KEY;
+    const rows: PluginSearchRow[] = views.map((view) => ({
+      key: `${key}:${view.pluginId}:${view.viewId}`,
+      providerKey: key,
+      kind: "open-view",
+      view,
+      itemIndex: next++,
+    }));
+    sections.push({ providerKey: key, name: VIEW_OFFERS_SECTION_TITLE, rows, views: true });
+    for (const view of views) {
+      selectable.push({ kind: "plugin-open-view", pluginId: view.pluginId, viewId: view.viewId, label: view.label });
+    }
   }
 
   return { sections, selectable };

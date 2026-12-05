@@ -179,7 +179,10 @@ export type SearchResultItem =
   | { kind: "plugin-run"; providerKey: string; name: string }
   | { kind: "plugin-track"; providerKey: string; track: import("./types/plugin").PluginTrack }
   | { kind: "plugin-album"; providerKey: string; album: import("./types/plugin").PluginSearchAlbum }
-  | { kind: "plugin-artist"; providerKey: string; artist: import("./types/plugin").PluginSearchArtist };
+  | { kind: "plugin-artist"; providerKey: string; artist: import("./types/plugin").PluginSearchArtist }
+  // "Search <query> in X →": opens a plugin view that declared `searchable`,
+  // handing it the query. Nothing is queried here; the view runs its search.
+  | { kind: "plugin-open-view"; pluginId: string; viewId: string; label: string };
 
 export interface Collection {
   id: number;

@@ -1759,8 +1759,22 @@ function App() {
     [queuePlayTracks],
   );
 
+  // Plugin views that search for themselves get a "Search “x” in X →" row in
+  // Cmd+K (manifest `searchable`). Unfiltered, like `pluginViewList`: hiding a
+  // view's nav entry never disabled the view. `handleOpenPluginView` is
+  // declared further down, so the row reaches it through a ref.
+  const searchableViews = useMemo(
+    () => plugins.sidebarItemsUnfiltered
+      .filter((i) => i.searchable)
+      .map((i) => ({ pluginId: i.pluginId, viewId: i.id, label: i.label, icon: i.icon })),
+    [plugins.sidebarItemsUnfiltered],
+  );
+  const openPluginViewRef = useRef<((pluginId: string, viewId: string, query?: string) => void) | null>(null);
+
   const centralSearch = useCentralSearch({
     onDone: () => searchInputRef.current?.blur(),
+    searchableViews,
+    onOpenPluginView: (pluginId, viewId, query) => openPluginViewRef.current?.(pluginId, viewId, query),
     onPlayTrack: (track) => {
       queueHook.playTracks([track], 0);
     },
@@ -3176,6 +3190,12 @@ function App() {
     library.setView(viewKey);
     library.clearDetailSelection();
   }, [library, plugins]);
+  useAssignRef(openPluginViewRef, handleOpenPluginView);
+  // Cmd+K's source buttons leave out searchable views: those have their own row.
+  const sourceButtonViews = useMemo(
+    () => pluginViewList.filter((v) => !searchableViews.some((s) => s.pluginId === v.pluginId && s.viewId === v.viewId)),
+    [pluginViewList, searchableViews],
+  );
   const handlePluginSearchSeedConsumed = useCallback((nonce: number) => {
     setPluginSearchSeed((s) => (s?.nonce === nonce ? null : s));
   }, []);
@@ -5990,7 +6010,7 @@ function App() {
         searchInputRef={searchInputRef}
         getAlbumImage={albumImageCache.getImage}
         getArtistImage={artistImageCache.getImage}
-        pluginViews={pluginViewList}
+        pluginViews={sourceButtonViews}
         onOpenPluginView={handleOpenPluginView}
         onToggleMiniMode={mini.toggleMiniMode}
         // Showcase hides the sync indicator too: it names the collection being

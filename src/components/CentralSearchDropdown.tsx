@@ -2,6 +2,7 @@ import { useRef, useEffect, useState } from "react";
 import type { Track, SearchAllResults, SearchResultItem } from "../types";
 import type { PluginSearchSection } from "../utils/centralSearchPlugins";
 import { resolveImageUrl } from "../utils/resolveImageUrl";
+import { pluginIconPath } from "../utils/pluginIconPath";
 import { useImageCache } from "../hooks/useImageCache";
 import { artistCountLabel } from "../utils/artistCount";
 import { AlbumCardArt } from "./AlbumCardArt";
@@ -45,7 +46,9 @@ interface CentralSearchDropdownProps {
   inputRef?: React.RefObject<HTMLInputElement | null>;
   getAlbumImage: (title: string, artistName?: string | null) => string | null;
   getArtistImage: (name: string) => string | null;
-  /** Sidebar views of the active plugins, offered when the library has no match
+  /** Sidebar views of the active plugins that did NOT declare `searchable`
+   *  (those get a row of their own in `pluginSections`), offered when no
+   *  catalog can be searched from here
    *  — for a streaming-only setup this search can never hit, and an empty box
    *  reads as a broken search rather than "your music isn't indexed here". */
   pluginViews: Array<{ pluginId: string; viewId: string; label: string }>;
@@ -167,6 +170,42 @@ function PluginSection({
                 <div className="result-subtitle">Not searched yet — this one costs a moment</div>
               </div>
               <span className="result-action">→</span>
+            </div>
+          );
+        }
+        // A searchable view: the search runs in that view, not here. The row
+        // says so three ways, so it isn't read as one more catalog: it sits
+        // under "Search in" (not a section of its own), it carries the view's
+        // sidebar icon, and it ends in a standing "Open" chip instead of the
+        // hover arrow the catalog offers use.
+        if (row.kind === "open-view" && row.view) {
+          const label = row.view.label;
+          return (
+            <div
+              key={row.key}
+              className={`central-search-result central-search-result--open-view ${row.itemIndex === highlightedIndex ? "highlighted" : ""}`}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                onActivate(row);
+              }}
+            >
+              <div className="result-art result-view-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d={pluginIconPath(row.view.icon)} />
+                </svg>
+              </div>
+              <div className="result-info">
+                <div className="result-title">
+                  Search “{query}” in {label}
+                </div>
+                <div className="result-subtitle">Opens the {label} view</div>
+              </div>
+              <span className="result-open-chip">
+                Open
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M15 3h6v6M10 14L21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+                </svg>
+              </span>
             </div>
           );
         }
@@ -333,7 +372,10 @@ export function CentralSearchDropdown({
   // plugin sections are the answer and these buttons would be noise. When
   // offered, they show whether or not the library matched: a hit here doesn't
   // mean the user wasn't after the source's version.
-  const showSourceButtons = isOpen && query.trim() !== "" && pluginSections.length === 0 && pluginViews.length > 0;
+  // Searchable views have rows of their own, so only a catalog section counts
+  // as "a plugin can be searched from here".
+  const hasCatalogSections = pluginSections.some((s) => !s.views);
+  const showSourceButtons = isOpen && query.trim() !== "" && !hasCatalogSections && pluginViews.length > 0;
   const sourceButtons = showSourceButtons ? (
     <div className="central-search-nomatch-actions">
       {pluginViews.map((v) => (
@@ -579,7 +621,9 @@ export function CentralSearchDropdown({
                 peekArtistImage={catalogArtistImages.peekImage}
                 onActivate={(row) =>
                   onResultClick(
-                    row.kind === "run"
+                    row.kind === "open-view" && row.view
+                      ? { kind: "plugin-open-view", pluginId: row.view.pluginId, viewId: row.view.viewId, label: row.view.label }
+                      : row.kind === "run"
                       ? { kind: "plugin-run", providerKey: section.providerKey, name: section.name }
                       : row.kind === "album"
                         ? { kind: "plugin-album", providerKey: section.providerKey, album: row.album! }
