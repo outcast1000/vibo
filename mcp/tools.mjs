@@ -81,6 +81,13 @@ export const INSTRUCTIONS = [
 // `needs[].provides` is a gallery service id — the PLUGIN_SERVICES ids or a
 // fine `info:<typeId>` / `images:<entity>` (src/utils/extensionSummary.ts) —
 // the same vocabulary the extensions recipe searches the gallery by.
+//
+// The in-app AI Assistant offers the same list (`api.assistant.host
+// .listPrompts`) as the chips on an empty chat. A prompt with a required
+// argument carries `lead`: the words the composer is prefilled with, ending
+// where that argument goes ("Fix the names of ▌"). What the user types after
+// it is the argument (`promptArgsFromLead`); edit the lead itself and the
+// message goes out as plain text instead.
 
 /** The sentence a prompt with `needs` ends with. */
 export function needsNote(needs) {
@@ -115,6 +122,7 @@ export const PROMPTS = [
       { name: "source", description: "Where to download from, e.g. soulseek (default: any installed download plugin)" },
       { name: "quality", description: "e.g. 320 kbps MP3 or lossless (default: the best available)" },
     ],
+    lead: "Download the top tracks of ",
     needs: [{ provides: "info:artist_top_tracks", label: "a plugin that knows an artist's top songs, such as Last.fm or Spotify" }, DOWNLOADS],
     render: (a) =>
       `Find ${arg(a, "artist")} on Spotify and Last.fm, rank their songs by play count, and download the top ${count(a, "count", 5)}` +
@@ -127,6 +135,7 @@ export const PROMPTS = [
     title: "Fix an artist's names",
     description: "Correct an artist's names across tags, files, history and likes: greeklish, typos, garbled accents, messy titles.",
     arguments: [{ name: "artist", description: "The artist whose names need fixing", required: true }],
+    lead: "Fix the names of ",
     render: (a) =>
       `Look through ${arg(a, "artist")} in my library for names that need fixing (greeklish, typos, garbled accents, messy downloaded titles,` +
       " one artist under several spellings). Read guide topic=renaming first, and show me what you'd change before writing anything.",
@@ -155,6 +164,7 @@ export const PROMPTS = [
     title: "Start a radio station",
     description: "Start a radio station from a mood, an artist or a song.",
     arguments: [{ name: "seed", description: "A mood, an artist or a song", required: true }],
+    lead: "Start a radio station from ",
     render: (a) => `Start a radio station from "${arg(a, "seed")}" — pick the best seed from my library if it's a mood, and tell me what you started it from.`,
   },
   {
@@ -190,6 +200,25 @@ export const PROMPTS = [
   },
 ];
 
+/** The arguments a composer message fills when it was started from `prompt.lead`:
+ *  the text after the lead goes to the prompt's first required argument. Null
+ *  when the prompt has no lead, the message no longer starts with it (as whole
+ *  words — "from" + "age" is not "from age"), or nothing was typed after it.
+ *  Only that one argument comes from the composer; the optional ones keep
+ *  their defaults, and the user's words after the lead reach the model as the
+ *  argument verbatim (in its own quotes, where the prompt quotes it). */
+export function promptArgsFromLead(prompt, message) {
+  const lead = prompt?.lead?.trim();
+  const first = prompt?.arguments?.find((a) => a.required);
+  if (!lead || !first || typeof message !== "string") return null;
+  const text = message.trim();
+  if (!text.toLowerCase().startsWith(lead.toLowerCase())) return null;
+  const after = text.slice(lead.length);
+  if (after && !/^\s/.test(after)) return null;
+  const rest = after.trim();
+  return rest ? { [first.name]: rest } : null;
+}
+
 /** A prompt's text, its `needs` sentence included. Throws on a missing required argument. */
 export function renderPrompt(prompt, args = {}) {
   for (const a of prompt.arguments) {
@@ -212,7 +241,7 @@ export const GUIDES = {
     "Extensions recipe (when the user wants something Vibo can't do with what's installed — scrobbling, a streaming catalog, YouTube videos, Soulseek or torrent downloads, artist photos, web search, audio analysis, a new look — or a tool reports that nothing installed provides it): check manage_extensions list first (it may be installed but off — then offer set_enabled), else manage_extensions gallery and pick the entry whose provides names the service (web-search, playback-fallback, downloads, catalog-search, images, scrobbling, …) or whose description fits. Tell the user in a sentence what it would add, who makes it, and if it's experimental; on their yes, call action=install — the app then asks them in its own dialog. Once it's installed and enabled, do what they originally asked with it (its tools are reachable through plugin_tools, its pages through navigate pluginView). Some plugins need a sign-in or an external program first: say so and open its settings rather than guessing. Never recommend an extension from outside the gallery.",
   capabilities:
     "If the user asks what you (or this MCP server) can do with Vibo, answer warmly and in plain language, never as a list of tool names. Lead with the high-value jobs that are tedious by hand: fixing names across the library — greeklish back into Greek, mojibake (garbled accents like 'BjÃ¶rk'), typos, messy downloaded titles like 'Artist - Song (Official Video)', one artist split under several spellings — with the tags, the files and the play history all following (guide topic=renaming); tagging the whole library properly from community genres (guide topic=tagging); saving lyrics and cover art next to the files and tidying folders, always showing the plan first. Then the everyday things: play, queue or start a radio by mood or artist; build and edit playlists; answer questions about the library and listening history (most played per year, liked but forgotten, never played) and find a song from a half-remembered lyric (search_info); download a track from its own source or through a plugin such as yt-dlp; pack a playlist's worth of tracks into one .mixtape file they can send to a friend (manage_files create_mixtape — streamed tracks have to be downloaded first). If they want something none of the installed plugins does, mention that the gallery may have it (guide topic=extensions). And one the app has no button for: liner notes on the Now Playing screen — cue cards explaining the lyrics as they're sung, or a whole lyric-video clip (get_cue_context's guide), for the playing song or the rest of the queue; this needs no permission switch. Check accessLevel and writeScopes (app_version) first and mention which of these need Full access (or that permission under Custom) when the user hasn't allowed it yet. Close by asking which they'd like to start with — or offer to look through the library for names that need fixing." +
-    ` Their AI app also offers these as ready-made requests (Claude Code: type /mcp__vibo__ ; Claude Desktop: the attachment menu), worth naming as examples: ${PROMPTS.filter((p) => p.name !== "whats_possible").map((p) => `${p.title} — ${p.description}`).join("; ")}.`,
+    ` Their AI app also offers these as ready-made requests (Vibo's own AI Assistant: the suggestions on an empty chat; Claude Code: type /mcp__vibo__ ; Claude Desktop: the attachment menu), worth naming as examples: ${PROMPTS.filter((p) => p.name !== "whats_possible").map((p) => `${p.title} — ${p.description}`).join("; ")}.`,
 };
 
 // ---------------------------------------------------------------------------

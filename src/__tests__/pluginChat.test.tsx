@@ -1,7 +1,7 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { cleanup, render, fireEvent, screen } from "@testing-library/react";
 import { PluginViewRenderer } from "../components/PluginViewRenderer";
-import { isChatImageSrc, stepsSummary } from "../components/pluginViews/PluginChat";
+import { composerSendData, draftWithPrefill, isBarePrefill, isChatImageSrc, stepsSummary } from "../components/pluginViews/PluginChat";
 import type { PluginChatNode, PluginViewData } from "../types/plugin";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -140,6 +140,55 @@ describe("plugin chat node", () => {
     render(<PluginViewRenderer pluginName="AI" currentTrack={null} data={view(node)} onAction={onAction} />);
     fireEvent.click(screen.getByText("Liked but forgotten"));
     expect(onAction).toHaveBeenCalledWith("quick", { id: "q" });
+  });
+
+  it("puts a prefill suggestion in the composer, and names it on the send", () => {
+    const onAction = vi.fn();
+    const node = chat({ empty: { suggestions: [{ label: "Fix an artist's names", prefill: "Fix the names of ", data: { prompt: "fix_names" } }] } });
+    render(<PluginViewRenderer pluginName="AI" currentTrack={null} data={view(node)} onAction={onAction} />);
+    fireEvent.click(screen.getByText("Fix an artist's names"));
+    expect(onAction).not.toHaveBeenCalled();
+    const box = screen.getByPlaceholderText(/Write a message|Ask/) as HTMLTextAreaElement;
+    expect(box.value).toBe("Fix the names of ");
+    fireEvent.change(box, { target: { value: "Fix the names of Björk" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(onAction).toHaveBeenCalledWith("send", { query: "Fix the names of Björk", suggestion: { prompt: "fix_names" } });
+  });
+
+  it("keeps Send off for a bare prefill", () => {
+    const node = chat({ empty: { suggestions: [{ label: "Fix an artist's names", prefill: "Fix the names of ", data: { prompt: "fix_names" } }] } });
+    render(<PluginViewRenderer pluginName="AI" currentTrack={null} data={view(node)} onAction={vi.fn()} />);
+    fireEvent.click(screen.getByText("Fix an artist's names"));
+    expect((screen.getByLabelText("Send") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("forgets the suggestion once the draft is cleared, even if retyped the same way", () => {
+    const onAction = vi.fn();
+    const node = chat({ empty: { suggestions: [{ label: "Fix an artist's names", prefill: "Fix the names of ", data: { prompt: "fix_names" } }] } });
+    render(<PluginViewRenderer pluginName="AI" currentTrack={null} data={view(node)} onAction={onAction} />);
+    fireEvent.click(screen.getByText("Fix an artist's names"));
+    const box = screen.getByPlaceholderText(/Write a message|Ask/) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "" } });
+    fireEvent.change(box, { target: { value: "Fix the names of my playlists" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(onAction).toHaveBeenCalledWith("send", { query: "Fix the names of my playlists" });
+  });
+
+  it("puts the prefill in front of what the user had typed instead of replacing it", () => {
+    const fix = { prefill: "Fix the names of ", data: 1 };
+    expect(draftWithPrefill("", null, "Fix the names of ")).toBe("Fix the names of ");
+    expect(draftWithPrefill("Björk", null, "Fix the names of ")).toBe("Fix the names of Björk");
+    expect(draftWithPrefill("Fix the names of ", fix, "Start a radio station from ")).toBe("Start a radio station from ");
+    expect(draftWithPrefill("Fix the names of Björk", fix, "Start a radio station from ")).toBe("Start a radio station from Björk");
+    expect(isBarePrefill(" fix the names of ", fix)).toBe(true);
+    expect(isBarePrefill("Fix the names of B", fix)).toBe(false);
+  });
+
+  it("drops the suggestion once the user rewrote the prefill", () => {
+    const origin = { prefill: "Fix the names of ", data: { prompt: "fix_names" } };
+    expect(composerSendData("  fix the names of ABBA ", origin)).toEqual({ query: "fix the names of ABBA", suggestion: origin.data });
+    expect(composerSendData("Rename ABBA", origin)).toEqual({ query: "Rename ABBA" });
+    expect(composerSendData("hello", null)).toEqual({ query: "hello" });
   });
 });
 

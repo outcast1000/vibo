@@ -160,6 +160,11 @@ radio station, forgotten favorites, cue cards, and "what can you do?". The
 `capabilities` guide names the same list, so the assistant's answer to "what
 can you do?" and the client's menu agree.
 
+Vibo's own AI Assistant plugin offers the same list as the suggestions on an
+empty chat (`api.assistant.host.listPrompts()` / `getPrompt()`). A prompt that
+needs an argument has a `lead` ("Fix the names of "): the chip puts it in the
+composer and the user types the rest.
+
 **Every prompt is always listed**, whatever is installed, and the list needs
 nothing from the app (it is there before Vibo starts). A prompt that needs a
 plugin declares it (`needs`, by the gallery's service id — `downloads`,

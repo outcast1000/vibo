@@ -7,10 +7,10 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   GUIDES, INSTRUCTIONS, PROMPTS, TOOLS, TOOL_CATEGORIES, PROXY_SEP, SHEET_FILE_MAX_BYTES, argProblems, buildPluginProxies, isReadOnlyCall,
-  parseSheetFile, renderPrompt, runTool, schemaFor, toolsFor,
+  parseSheetFile, promptArgsFromLead, renderPrompt, runTool, schemaFor, toolsFor,
 } from "../../mcp/tools.mjs";
 import { FINE_SERVICE_ID, PLUGIN_SERVICES } from "../utils/extensionSummary";
-import { inProcessContext, invokeHostTool, listHostTools } from "../utils/hostAssistantTools";
+import { getHostPrompt, inProcessContext, invokeHostTool, listHostPrompts, listHostTools } from "../utils/hostAssistantTools";
 import { checkPermission, describePermission, PermissionError } from "../pluginWorker/permissions";
 
 const ROSTER = {
@@ -252,7 +252,7 @@ describe("argument checking", () => {
 
 describe("assistant:host permission", () => {
   it("gates every api.assistant.host method", () => {
-    for (const path of ["assistant.host.listTools", "assistant.host.instructions", "assistant.host.invoke"]) {
+    for (const path of ["assistant.host.listTools", "assistant.host.instructions", "assistant.host.invoke", "assistant.host.listPrompts", "assistant.host.getPrompt"]) {
       expect(() => checkPermission("llm", [], path, [])).toThrow(PermissionError);
       expect(() => checkPermission("llm", ["assistant:host"], path, [])).not.toThrow();
       // plugins:call is a different grant and must not cover it.
@@ -347,6 +347,48 @@ describe("prompts", () => {
 
   it("names every prompt in the capabilities recipe, so the answer and the menu agree", () => {
     for (const p of PROMPTS) if (p.name !== "whats_possible") expect(GUIDES.capabilities).toContain(p.title);
+  });
+
+  // The in-app assistant prefills its composer with `lead` and the user types
+  // the argument after it — so every prompt that needs one must have a lead.
+  it("gives every prompt with a required argument a lead, and only those", () => {
+    for (const p of PROMPTS) expect(!!p.lead).toBe(p.arguments.some((a) => a.required));
+  });
+
+  it("reads the argument typed after a lead, and nothing from a rewritten message", () => {
+    const fix = PROMPTS.find((p) => p.name === "fix_names")!;
+    expect(promptArgsFromLead(fix, `${fix.lead}Μάνος Χατζιδάκις `)).toEqual({ artist: "Μάνος Χατζιδάκις" });
+    expect(promptArgsFromLead(fix, fix.lead!.toUpperCase() + "abba")).toEqual({ artist: "abba" });
+    expect(promptArgsFromLead(fix, fix.lead!)).toBeNull();
+    expect(promptArgsFromLead(fix, "Fix the spelling of ABBA")).toBeNull();
+    // Whole words only: "from" + "age" is not "from age".
+    const radio = PROMPTS.find((p) => p.name === "radio")!;
+    expect(promptArgsFromLead(radio, "Start a radio station fromage")).toBeNull();
+    expect(promptArgsFromLead(radio, "Start a radio station from\tage")).toEqual({ seed: "age" });
+    expect(promptArgsFromLead(PROMPTS.find((p) => p.name === "tag_library")!, "Tag my library")).toBeNull();
+  });
+});
+
+describe("api.assistant.host prompts", () => {
+  it("lists every prompt as data, lead and needs included", () => {
+    const listed = listHostPrompts();
+    expect(listed.map((p) => p.name)).toEqual(PROMPTS.map((p) => p.name));
+    expect(listed.find((p) => p.name === "radio")?.lead).toBe(PROMPTS.find((p) => p.name === "radio")!.lead);
+    expect(listed.find((p) => p.name === "top_tracks")?.needs?.length).toBeGreaterThan(0);
+    for (const p of listed) expect(p).not.toHaveProperty("render");
+  });
+
+  it("renders from arguments or from a composer message", () => {
+    expect(getHostPrompt("radio", { seed: "rainy Sunday" })).toContain('"rainy Sunday"');
+    expect(getHostPrompt("top_tracks", { artist: "Have Heart", count: 3 })).toContain("top 3");
+    expect(getHostPrompt("radio", "Start a radio station from Björk")).toContain('"Björk"');
+    expect(getHostPrompt("radio", "Play something like Björk")).toBeNull();
+    expect(getHostPrompt("tag_library")).toContain("guide topic=tagging");
+  });
+
+  it("refuses an unknown prompt and a missing argument", () => {
+    expect(() => getHostPrompt("nope")).toThrow(/Unknown prompt/);
+    expect(() => getHostPrompt("radio", {})).toThrow(/"seed" is required/);
   });
 });
 

@@ -5,6 +5,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode 
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { PluginChatMessage, PluginChatNode, PluginChatStep } from "../../types/plugin";
 import { parseMarkdown, type MdBlock, type MdInline } from "../../utils/miniMarkdown";
+import { useLatestRef } from "../../hooks/useLatestRef";
 import "./PluginChat.css";
 
 type OnAction = (actionId: string, data?: unknown) => void;
@@ -273,13 +274,99 @@ export function writeChatDraft(key: string | undefined, text: string): void {
   }
 }
 
-function Composer({ composer, busy, onAction, draftKey }: { composer: PluginChatNode["composer"]; busy: boolean; onAction?: OnAction; draftKey?: string }) {
+// The suggestion a draft was prefilled from, kept beside the draft so a send
+// after leaving and reopening the view still names it. Same bound and life.
+interface DraftOrigin { prefill: string; data: unknown }
+const chatDraftOrigins = new Map<string, DraftOrigin>();
+
+function readDraftOrigin(key: string | undefined): DraftOrigin | null {
+  return key === undefined ? null : chatDraftOrigins.get(key) ?? null;
+}
+
+function writeDraftOrigin(key: string | undefined, origin: DraftOrigin | null): void {
+  if (key === undefined) return;
+  chatDraftOrigins.delete(key);
+  if (!origin) return;
+  chatDraftOrigins.set(key, origin);
+  while (chatDraftOrigins.size > MAX_CHAT_DRAFTS) {
+    const oldest = chatDraftOrigins.keys().next().value;
+    if (oldest === undefined) break;
+    chatDraftOrigins.delete(oldest);
+  }
+}
+
+/** Whether `text` still begins with the suggestion's prefill (case aside). */
+function startsWithPrefill(text: string, origin: DraftOrigin | null): boolean {
+  const lead = origin?.prefill.trim();
+  return !!lead && text.trim().toLowerCase().startsWith(lead.toLowerCase());
+}
+
+/** The draft is the prefill and nothing else — the user hasn't filled in
+ *  what it asks for yet, so there is nothing to send. */
+export function isBarePrefill(draft: string, origin: DraftOrigin | null): boolean {
+  return !!origin && draft.trim().toLowerCase() === origin.prefill.trim().toLowerCase();
+}
+
+/** The send's payload: `suggestion` rides along only while the draft still
+ *  starts with the prefill — once the user rewrote it, it is their message. */
+export function composerSendData(draft: string, origin: DraftOrigin | null): { query: string; suggestion?: unknown } {
+  const query = draft.trim();
+  if (origin && startsWithPrefill(query, origin)) return { query, suggestion: origin.data };
+  return { query };
+}
+
+/** The draft after a suggestion is picked: its prefill in place of an empty
+ *  draft or of an earlier prefill the user didn't add to; otherwise put in
+ *  front of what the user had typed, so a click never throws text away. */
+export function draftWithPrefill(draft: string, origin: DraftOrigin | null, prefill: string): string {
+  if (!draft.trim() || isBarePrefill(draft, origin)) return prefill;
+  const rest = origin && startsWithPrefill(draft, origin) ? draft.trim().slice(origin.prefill.trim().length).trim() : draft.trim();
+  return prefill + rest;
+}
+
+/** Puts a suggestion's text in the composer (set by the mounted composer). */
+type ApplyPrefill = (text: string, data: unknown) => void;
+
+function Composer({ composer, busy, onAction, draftKey, prefillRef }: {
+  composer: PluginChatNode["composer"];
+  busy: boolean;
+  onAction?: OnAction;
+  draftKey?: string;
+  prefillRef?: { current: ApplyPrefill | null };
+}) {
   const [draft, setDraftState] = useState(() => readChatDraft(draftKey));
+  const [origin, setOriginState] = useState<DraftOrigin | null>(() => readDraftOrigin(draftKey));
   const setDraft = (text: string) => {
     setDraftState(text);
     writeChatDraft(draftKey, text);
   };
+  const setOrigin = (o: DraftOrigin | null) => {
+    setOriginState(o);
+    writeDraftOrigin(draftKey, o);
+  };
   const ref = useRef<HTMLTextAreaElement>(null);
+  // Read by the prefill handler, which is installed once per draftKey.
+  const latest = useLatestRef({ draft, origin });
+
+  useLayoutEffect(() => {
+    if (!prefillRef) return;
+    prefillRef.current = (prefill, data) => {
+      const text = draftWithPrefill(latest.current.draft, latest.current.origin, prefill);
+      setDraftState(text);
+      writeChatDraft(draftKey, text);
+      const o = { prefill, data };
+      setOriginState(o);
+      writeDraftOrigin(draftKey, o);
+      const el = ref.current;
+      if (!el) return;
+      el.focus();
+      // After React writes the value, so the caret lands at the end.
+      requestAnimationFrame(() => el.setSelectionRange(text.length, text.length));
+    };
+    return () => {
+      prefillRef.current = null;
+    };
+  }, [prefillRef, draftKey, latest]);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -288,11 +375,14 @@ function Composer({ composer, busy, onAction, draftKey }: { composer: PluginChat
     el.style.height = Math.min(el.scrollHeight, COMPOSER_MAX_HEIGHT_PX) + "px";
   }, [draft]);
 
-  const canSend = !busy && !composer.disabled && draft.trim().length > 0;
+  // A bare prefill ("Fix the names of") isn't a message yet: Send stays off
+  // until the user types what it asks for.
+  const canSend = !busy && !composer.disabled && draft.trim().length > 0 && !isBarePrefill(draft, origin);
   const submit = () => {
     if (!canSend) return;
-    onAction?.(composer.action, { query: draft.trim() });
+    onAction?.(composer.action, composerSendData(draft, origin));
     setDraft("");
+    setOrigin(null);
   };
 
   return (
@@ -304,7 +394,12 @@ function Composer({ composer, busy, onAction, draftKey }: { composer: PluginChat
         value={draft}
         placeholder={composer.placeholder ?? "Write a message…"}
         disabled={composer.disabled}
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={(e) => {
+          const text = e.target.value;
+          setDraft(text);
+          // Cleared or rewritten past the prefill: it's the user's own message now.
+          if (origin && !startsWithPrefill(text, origin)) setOrigin(null);
+        }}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
@@ -356,6 +451,7 @@ export function PluginChat({ node, onAction, fill, draftKey }: { node: PluginCha
   const followRef = useRef(true);
   // Step groups start folded; this holds the ones the user opened.
   const [openSteps, setOpenSteps] = useState<Set<string>>(() => new Set());
+  const prefillRef = useRef<ApplyPrefill | null>(null);
 
   const busy = !!node.status || !!node.approval;
   const last = node.messages[node.messages.length - 1];
@@ -404,7 +500,16 @@ export function PluginChat({ node, onAction, fill, draftKey }: { node: PluginCha
               {node.empty.suggestions && node.empty.suggestions.length > 0 && (
                 <div className="plugin-chat-suggestions">
                   {node.empty.suggestions.map((s, i) => (
-                    <button key={i} type="button" className="plugin-chat-suggestion" onClick={() => onAction?.(s.action, s.data)}>
+                    <button
+                      key={i}
+                      type="button"
+                      className="plugin-chat-suggestion"
+                      title={s.prefill ? `${s.prefill}…` : undefined}
+                      onClick={() => {
+                        if (s.prefill) prefillRef.current?.(s.prefill, s.data);
+                        else if (s.action) onAction?.(s.action, s.data);
+                      }}
+                    >
                       {s.label}
                     </button>
                   ))}
@@ -449,7 +554,7 @@ export function PluginChat({ node, onAction, fill, draftKey }: { node: PluginCha
       </div>
       <div className="plugin-chat-composer-wrap">
         {/* Keyed so moving between two plugins' chats remounts with the right draft. */}
-        <Composer key={draftKey} composer={node.composer} busy={busy} onAction={onAction} draftKey={draftKey} />
+        <Composer key={draftKey} composer={node.composer} busy={busy} onAction={onAction} draftKey={draftKey} prefillRef={prefillRef} />
       </div>
     </div>
   );

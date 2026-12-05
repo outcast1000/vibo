@@ -14,7 +14,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import {
-  INSTRUCTIONS, PROXY_SEP, buildPluginProxies, pluginToolAnswer, runTool, schemaFor, toolsFor,
+  INSTRUCTIONS, PROMPTS, PROXY_SEP, buildPluginProxies, pluginToolAnswer, promptArgsFromLead, renderPrompt, runTool, schemaFor, toolsFor,
   type AssistantRoster, type CatalogTool, type ToolCategory, type ToolContext,
 } from "../../mcp/tools.mjs";
 
@@ -90,6 +90,53 @@ export async function listHostTools(ctx: ToolContext): Promise<HostToolInfo[]> {
 /** Prose for the model: what the app is and how its tools compose. */
 export function hostInstructions(): string {
   return INSTRUCTIONS;
+}
+
+/** One ready-made request as a plugin sees it (the MCP prompts, plus `lead`). */
+export interface HostPromptInfo {
+  name: string;
+  title: string;
+  description: string;
+  arguments: { name: string; description: string; required?: boolean }[];
+  /** Set when an argument is required: prefill the composer with it and let
+   *  the user type the rest. */
+  lead?: string;
+  /** Plugins it needs, by gallery service id. Its text already asks the model
+   *  to check and offer them, so the prompt is offered regardless. */
+  needs?: { provides: string; label: string }[];
+}
+
+/** The ready-made requests (`PROMPTS` in mcp/tools.mjs) — the same list an
+ *  MCP client gets from `prompts/list`. Static: needs nothing from the app. */
+export function listHostPrompts(): HostPromptInfo[] {
+  return PROMPTS.map((p) => ({
+    name: p.name,
+    title: p.title,
+    description: p.description,
+    arguments: p.arguments.map((a) => ({ ...a })),
+    ...(p.lead ? { lead: p.lead } : {}),
+    ...(p.needs?.length ? { needs: p.needs.map((n) => ({ ...n })) } : {}),
+  }));
+}
+
+/** A prompt's full text for the model. `input` is its arguments, or the
+ *  composer message the user wrote after the prompt's `lead` — then null when
+ *  the message no longer starts with the lead (send it as plain text). Throws
+ *  on an unknown prompt or a missing required argument. */
+export function getHostPrompt(name: string, input: Record<string, unknown> | string = {}): string | null {
+  const prompt = PROMPTS.find((p) => p.name === name);
+  if (!prompt) throw new Error(`Unknown prompt "${name}" — call listPrompts() for the list`);
+  if (typeof input === "string") {
+    const args = promptArgsFromLead(prompt, input);
+    return args ? renderPrompt(prompt, args) : null;
+  }
+  if (input === null || typeof input !== "object" || Array.isArray(input)) throw new Error("args must be an object");
+  const args: Record<string, string | undefined> = {};
+  for (const [k, v] of Object.entries(input)) {
+    if (typeof v === "string") args[k] = v;
+    else if (typeof v === "number" && Number.isFinite(v)) args[k] = String(v);
+  }
+  return renderPrompt(prompt, args);
 }
 
 /** Run one tool by name. Plugin tools (`<pluginId>__<tool>`) are resolved

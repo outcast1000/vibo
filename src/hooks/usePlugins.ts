@@ -124,7 +124,7 @@ import {
   mergeWebSearchOrder, normalizeWebSearchResult, orderWebSearchProviders, WEB_SEARCH_ORDER_KEY,
   type OrderedWebSearchProvider, type WebSearchOrderEntry,
 } from "../utils/webSearch";
-import { hostInstructions, inProcessContext, invokeHostTool, listHostTools } from "../utils/hostAssistantTools";
+import { getHostPrompt, hostInstructions, inProcessContext, invokeHostTool, listHostPrompts, listHostTools } from "../utils/hostAssistantTools";
 import {
   CONTEXT_IMAGE_LIMIT_MAX, CONTEXT_IMAGE_ORDER_KEY, CONTEXT_IMAGE_TIMEOUT_MS, normalizeContextImageResult,
 } from "../utils/contextImages";
@@ -2288,6 +2288,14 @@ export function usePlugins(
             },
             invoke(name, args) {
               return invokeHostTool(inProcessContext(`plugin:${pluginId}`), name, args);
+            },
+            // Ready-made requests — the MCP prompts. Static, so they answer
+            // even while AI control is off (the tools then refuse).
+            listPrompts() {
+              return listHostPrompts();
+            },
+            getPrompt(name, input) {
+              return getHostPrompt(name, input);
             },
           },
         },

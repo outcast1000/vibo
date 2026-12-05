@@ -615,6 +615,13 @@ export interface PluginChatMessage {
   actions?: { id: string; label: string; action: string; data?: unknown; icon?: string }[];
 }
 
+export interface PluginChatSuggestion {
+  label: string;
+  action?: string;
+  data?: unknown;
+  prefill?: string;
+}
+
 /**
  * A conversation surface: the thread, an optional approval card, a working
  * indicator and a composer pinned to the bottom. The host owns layout, scroll,
@@ -624,7 +631,11 @@ export interface PluginChatNode {
   type: "chat";
   messages: PluginChatMessage[];
   // Drawn in place of the thread while `messages` is empty.
-  empty?: { title?: string; subtitle?: string; suggestions?: { label: string; action: string; data?: unknown }[] };
+  // A suggestion fires `action` with `data` — or, with `prefill` (app 1.0.127+),
+  // puts that text in the composer for the user to finish instead. The send
+  // that follows carries `suggestion: data` while the draft still starts with
+  // the prefill, so the plugin knows which suggestion it came from.
+  empty?: { title?: string; subtitle?: string; suggestions?: PluginChatSuggestion[] };
   // A warning strip above the thread (no model configured, host too old…).
   notice?: { message: string; actionLabel?: string; action?: string } | null;
   // The turn is working. `since` (ms epoch) lets the host draw the elapsed
@@ -644,6 +655,8 @@ export interface PluginChatNode {
   } | null;
   composer: {
     // Fired with `{ query }` on Enter / the send button; the host clears the draft.
+    // `{ query, suggestion }` when the draft came from a `prefill` suggestion
+    // and still starts with its text (`suggestion` is that suggestion's data).
     action: string;
     placeholder?: string;
     disabled?: boolean;
@@ -2350,6 +2363,30 @@ export interface PluginHostAssistantAPI {
   /** Run one tool; resolves with its JSON result. Rejects with the API's
    *  error text ("HTTP 403: …" names the switch to turn on). */
   invoke(name: string, args?: Record<string, unknown>): Promise<unknown>;
+  /** Ready-made requests to offer the user (the MCP server's prompts) — e.g.
+   *  as chat suggestions. All are always listed; one that needs a plugin says
+   *  so in its own text. Guard for older hosts (app 1.0.127+):
+   *  `typeof api.assistant.host.listPrompts === "function"`. */
+  listPrompts(): PluginHostPrompt[] | Promise<PluginHostPrompt[]>;
+  /** A prompt's full text, to send to the model as the user's message. `input`
+   *  is its arguments, or the composer message the user wrote after its
+   *  `lead` — then null when the message no longer starts with the lead (send
+   *  that message as typed). Throws on an unknown prompt or a missing required
+   *  argument. */
+  getPrompt(name: string, input?: Record<string, unknown> | string): string | null | Promise<string | null>;
+}
+
+/** One ready-made request as `api.assistant.host.listPrompts()` returns it. */
+export interface PluginHostPrompt {
+  name: string;
+  title: string;
+  description: string;
+  arguments: { name: string; description: string; required?: boolean }[];
+  /** Set when an argument is required: the words to prefill a composer with
+   *  (a chat suggestion's `prefill`), ending where the argument goes. */
+  lead?: string;
+  /** Plugins it needs, by gallery service id (`provides`). */
+  needs?: { provides: string; label: string }[];
 }
 
 /** Result of resolving a Now Playing info item for the current track.

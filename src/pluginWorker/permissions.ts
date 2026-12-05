@@ -223,6 +223,8 @@ export const PERMISSION_TABLE: Record<string, PermissionCheck | null> = {
   "assistant.host.listTools": need("assistant:host"),
   "assistant.host.instructions": need("assistant:host"),
   "assistant.host.invoke": need("assistant:host"),
+  "assistant.host.listPrompts": need("assistant:host"),
+  "assistant.host.getPrompt": need("assistant:host"),
 
   "nowPlayingInfo.registerItem": OWN,
   "nowPlayingInfo.unregisterItem": OWN,

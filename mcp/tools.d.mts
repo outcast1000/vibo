@@ -85,12 +85,18 @@ export interface CatalogPrompt {
   title: string;
   description: string;
   arguments: Array<{ name: string; description: string; required?: boolean }>;
+  /** Set when an argument is required: the words a chat composer is prefilled
+   *  with, ending where the first required argument goes. */
+  lead?: string;
   /** Plugins it needs, by gallery service id; the text tells the model to check and offer them. */
   needs?: Array<{ provides: string; label: string }>;
   render(args: Record<string, string | undefined>): string;
 }
 export const PROMPTS: CatalogPrompt[];
 export function needsNote(needs: CatalogPrompt["needs"]): string;
+/** The arguments a message started from `prompt.lead` fills (its first
+ *  required argument only), or null. */
+export function promptArgsFromLead(prompt: CatalogPrompt, message: string): Record<string, string> | null;
 /** The prompt's full text; throws when a required argument is missing. */
 export function renderPrompt(prompt: CatalogPrompt, args?: Record<string, string | undefined>): string;
 export const PROXY_SEP: string;
