@@ -401,11 +401,17 @@ export function CentralSearchDropdown({
     return () => clearInterval(id);
   }, []);
 
-  // Close on click outside
+  // Close on click outside. "Outside" is judged by the event's path, fixed at
+  // dispatch, not by where the target sits in the DOM now: a press on a
+  // catalog offer swaps that row for a spinner, and React commits it (a
+  // microtask) before the event bubbles up to `document`. With `contains` the
+  // detached row read as outside, so a click closed the search and dropped
+  // the run Enter would have kept.
   useEffect(() => {
     if (!showOverlay) return;
     const handler = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+      const container = containerRef.current;
+      if (container && !e.composedPath().includes(container)) {
         setFocused(false);
         onClose();
       }
