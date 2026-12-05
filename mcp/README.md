@@ -134,6 +134,29 @@ announces the new tools with `notifications/tools/list_changed`. A tool the
 plugin declared `readOnly` carries MCP's `readOnlyHint: true`; the others say
 in their description that they need the **Plugin actions** switch.
 
+## Prompts
+
+The server also offers ready-made requests (MCP `prompts`), so a user can see
+what to ask without knowing the tools: Claude Code lists them as slash commands
+(`/mcp__viboplr__top_tracks Have Heart 5 soulseek`), Claude Desktop in the
+composer's attachment menu with a small form for the arguments. Picking one
+puts its full request into the conversation as the user's message.
+
+They live in one table, `PROMPTS` in `tools.mjs` — top tracks of an artist,
+fix an artist's names, tag the library, upgrade the playing track, start a
+radio station, forgotten favorites, cue cards, and "what can you do?". The
+`capabilities` guide names the same list, so the assistant's answer to "what
+can you do?" and the client's menu agree.
+
+**Every prompt is always listed**, whatever is installed, and the list needs
+nothing from the app (it is there before Vibo starts). A prompt that needs a
+plugin declares it (`needs`, by the gallery's service id — `downloads`,
+`info:artist_top_tracks`, …) and its text ends by telling the model to check,
+and when it's missing or switched off, to say so and offer it from the gallery
+(the `extensions` recipe) before going on. Adding a suggestion is one entry in
+`PROMPTS`; the tests in `assistantTools.test.ts` check its arguments, its
+`needs` ids and the guide topics it names.
+
 ### Why there is no `--tier` flag any more
 
 Earlier versions hid the "power" tools unless the client config passed

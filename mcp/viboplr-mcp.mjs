@@ -31,12 +31,12 @@ import http from "node:http";
 import { homedir } from "node:os";
 import { isAbsolute, join, win32 } from "node:path";
 import { pathToFileURL } from "node:url";
-import { DEFAULT_MS, INSTRUCTIONS, PROXY_DROP_GRACE_MS, PROXY_SEP, SLOW_MS, TOOLS, buildPluginProxies, mergeProxyRoster, pluginToolAnswer, runTool, toolsFor, versionCmp } from "./tools.mjs";
+import { DEFAULT_MS, INSTRUCTIONS, PROMPTS, PROXY_DROP_GRACE_MS, PROXY_SEP, SLOW_MS, TOOLS, buildPluginProxies, mergeProxyRoster, pluginToolAnswer, renderPrompt, runTool, toolsFor, versionCmp } from "./tools.mjs";
 
 // Re-exported for the tests and any caller that imported them from here.
-export { TOOLS, buildPluginProxies, mergeProxyRoster, pluginToolAnswer, versionCmp };
+export { PROMPTS, TOOLS, buildPluginProxies, mergeProxyRoster, pluginToolAnswer, versionCmp };
 
-const VERSION = "0.11.0";
+const VERSION = "0.12.0";
 const BUNDLE_ID = "com.alex.viboplr";
 const LATEST_PROTOCOL = "2025-06-18";
 const KNOWN_PROTOCOLS = ["2024-11-05", "2025-03-26", "2025-06-18"];
@@ -495,7 +495,7 @@ async function dispatch(msg) {
       const asked = msg.params?.protocolVersion;
       return {
         protocolVersion: KNOWN_PROTOCOLS.includes(asked) ? asked : LATEST_PROTOCOL,
-        capabilities: { tools: { listChanged: true } },
+        capabilities: { tools: { listChanged: true }, prompts: {} },
         serverInfo: { name: "viboplr", version: VERSION },
         instructions: INSTRUCTIONS,
       };
@@ -511,6 +511,30 @@ async function dispatch(msg) {
           annotations ? { name, description, inputSchema, annotations } : { name, description, inputSchema },
         ),
       };
+    }
+    // Ready-made requests (tools.mjs PROMPTS). Static: listed even when the
+    // app isn't running; a prompt that needs a plugin says so in its text.
+    case "prompts/list":
+      return {
+        prompts: PROMPTS.map(({ name, title, description, arguments: args }) => ({ name, title, description, arguments: args })),
+      };
+    case "prompts/get": {
+      const { name, arguments: args = {} } = msg.params ?? {};
+      const prompt = PROMPTS.find((p) => p.name === name);
+      if (!prompt) {
+        const e = new Error(`unknown prompt: ${name}`);
+        e.code = -32602;
+        throw e;
+      }
+      let text;
+      try {
+        text = renderPrompt(prompt, args);
+      } catch (err) {
+        const e = new Error(String(err?.message ?? err));
+        e.code = -32602;
+        throw e;
+      }
+      return { description: prompt.description, messages: [{ role: "user", content: { type: "text", text } }] };
     }
     case "tools/call": {
       const { name, arguments: args = {} } = msg.params ?? {};

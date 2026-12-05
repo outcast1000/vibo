@@ -78,6 +78,21 @@ export const TOOL_CATEGORIES: ToolCategory[];
 export const INSTRUCTIONS: string;
 export const GUIDES: Record<"renaming" | "tagging" | "upgrade" | "synced-lyrics" | "extensions" | "capabilities", string>;
 export const TOOLS: CatalogTool[];
+
+/** A ready-made request served over MCP `prompts/list` / `prompts/get`. */
+export interface CatalogPrompt {
+  name: string;
+  title: string;
+  description: string;
+  arguments: Array<{ name: string; description: string; required?: boolean }>;
+  /** Plugins it needs, by gallery service id; the text tells the model to check and offer them. */
+  needs?: Array<{ provides: string; label: string }>;
+  render(args: Record<string, string | undefined>): string;
+}
+export const PROMPTS: CatalogPrompt[];
+export function needsNote(needs: CatalogPrompt["needs"]): string;
+/** The prompt's full text; throws when a required argument is missing. */
+export function renderPrompt(prompt: CatalogPrompt, args?: Record<string, string | undefined>): string;
 export const PROXY_SEP: string;
 export const PROXY_DROP_GRACE_MS: number;
 export const SHEET_FILE_MAX_BYTES: number;

@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 // @ts-expect-error — plain .mjs script, no type declarations
-import { TOOLS, buildPluginProxies, mergeProxyRoster, discoveryPidAlive, parseCliArgs, versionCmp, launchCommands, readTextFile, httpCall, pluginToolAnswer } from "../../mcp/viboplr-mcp.mjs";
+import { PROMPTS, TOOLS, buildPluginProxies, mergeProxyRoster, discoveryPidAlive, parseCliArgs, versionCmp, launchCommands, readTextFile, httpCall, pluginToolAnswer } from "../../mcp/viboplr-mcp.mjs";
 
 // The MCP server is the one satellite that talks to the control API on the
 // user's behalf from clients we don't control, so the protocol handshake, the
@@ -428,6 +428,25 @@ describe("MCP server over stdio", () => {
     expect(result.protocolVersion).toBe("2025-06-18");
     expect(result.serverInfo.name).toBe("viboplr");
     expect(result.capabilities).toHaveProperty("tools");
+    expect(result.capabilities).toHaveProperty("prompts");
+  });
+
+  it("serves a prompt's text with the user's arguments, as one user message", async () => {
+    const res = await rpc.request("prompts/get", { name: "top_tracks", arguments: { artist: "Have Heart" } });
+    const r = res.result as { description: string; messages: Array<{ role: string; content: { type: string; text: string } }> };
+    expect(r.messages).toHaveLength(1);
+    expect(r.messages[0].role).toBe("user");
+    expect(r.messages[0].content.type).toBe("text");
+    expect(r.messages[0].content.text).toContain("Have Heart");
+    expect(r.messages[0].content.text).toContain("top 5");
+  });
+
+  it("refuses an unknown prompt or a missing required argument as invalid params", async () => {
+    const unknown = await rpc.request("prompts/get", { name: "nope" });
+    expect(unknown.error?.code).toBe(-32602);
+    const missing = await rpc.request("prompts/get", { name: "top_tracks", arguments: {} });
+    expect(missing.error?.code).toBe(-32602);
+    expect(missing.error?.message).toContain("artist");
   });
 
   it("lists every tool with no flag — including the ones --tier used to hide", async () => {
@@ -1126,6 +1145,23 @@ describe("plugin tools when the app starts after tools/list", () => {
 });
 
 describe("MCP server without a reachable app", () => {
+  it("still lists every prompt — they need nothing from the app", async () => {
+    const rpc = startServer(writeDiscovery(1));
+    try {
+      const res = await rpc.request("prompts/list");
+      const prompts = (res.result as { prompts: Array<{ name: string; title: string; arguments: unknown[] }> }).prompts;
+      expect(prompts.map((p) => p.name)).toEqual(PROMPTS.map((p: { name: string }) => p.name));
+      for (const p of prompts) {
+        expect(p.title).toBeTruthy();
+        expect(Array.isArray(p.arguments)).toBe(true);
+        expect(p).not.toHaveProperty("render");
+        expect(p).not.toHaveProperty("needs");
+      }
+    } finally {
+      rpc.kill();
+    }
+  });
+
   it("returns a friendly isError pointing at the Settings toggle", async () => {
     // A discovery file for a port nothing listens on — the crashed-app case.
     const rpc = startServer(writeDiscovery(1));

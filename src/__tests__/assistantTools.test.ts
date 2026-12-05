@@ -6,9 +6,10 @@
 // would either be invisible to every feature or run a write unasked.
 import { describe, expect, it, vi } from "vitest";
 import {
-  GUIDES, INSTRUCTIONS, TOOLS, TOOL_CATEGORIES, PROXY_SEP, SHEET_FILE_MAX_BYTES, argProblems, buildPluginProxies, isReadOnlyCall,
-  parseSheetFile, runTool, schemaFor, toolsFor,
+  GUIDES, INSTRUCTIONS, PROMPTS, TOOLS, TOOL_CATEGORIES, PROXY_SEP, SHEET_FILE_MAX_BYTES, argProblems, buildPluginProxies, isReadOnlyCall,
+  parseSheetFile, renderPrompt, runTool, schemaFor, toolsFor,
 } from "../../mcp/tools.mjs";
+import { FINE_SERVICE_ID, PLUGIN_SERVICES } from "../utils/extensionSummary";
 import { inProcessContext, invokeHostTool, listHostTools } from "../utils/hostAssistantTools";
 import { checkPermission, describePermission, PermissionError } from "../pluginWorker/permissions";
 
@@ -286,6 +287,66 @@ describe("instructions and guides", () => {
 
   it("points the recipes at each other through the guide tool, not at missing prose", () => {
     for (const text of Object.values(GUIDES)) expect(text).not.toMatch(/see the \w[\w-]* recipe/);
+  });
+});
+
+// Ready-made requests the user picks in their AI client (MCP prompts). They
+// are always listed, so one that needs a plugin must say so in its own text.
+describe("prompts", () => {
+  it("has unique snake_case names, a title and a description each, required arguments first", () => {
+    const names = PROMPTS.map((p) => p.name);
+    expect(new Set(names).size).toBe(names.length);
+    for (const p of PROMPTS) {
+      expect(p.name).toMatch(/^[a-z][a-z0-9_]*$/);
+      expect(p.title.length).toBeGreaterThan(3);
+      expect(p.description.length).toBeGreaterThan(10);
+      const required = p.arguments.map((a) => !!a.required);
+      expect(required).toEqual([...required].sort((x, y) => Number(y) - Number(x)));
+    }
+  });
+
+  it("renders with the user's arguments, and defaults for the rest", () => {
+    const top = PROMPTS.find((p) => p.name === "top_tracks")!;
+    const text = renderPrompt(top, { artist: "Have Heart", source: "soulseek", quality: "320 kbps MP3" });
+    expect(text).toContain("Have Heart");
+    expect(text).toContain("top 5");
+    expect(text).toContain("soulseek");
+    expect(text).toContain("320 kbps MP3");
+    expect(renderPrompt(top, { artist: "Have Heart", count: "3" })).toContain("top 3");
+    expect(renderPrompt(top, { artist: "Have Heart", count: "lots" })).toContain("top 5");
+    for (const p of PROMPTS) {
+      const args = Object.fromEntries(p.arguments.filter((a) => a.required).map((a) => [a.name, "X"]));
+      expect(renderPrompt(p, args).length).toBeGreaterThan(20);
+    }
+  });
+
+  it("refuses a missing required argument", () => {
+    const top = PROMPTS.find((p) => p.name === "top_tracks")!;
+    expect(() => renderPrompt(top, {})).toThrow(/"artist" is required/);
+    expect(() => renderPrompt(top, { artist: "  " })).toThrow(/"artist" is required/);
+  });
+
+  it("tells the model to check and offer every plugin a prompt needs, by a real gallery service id", () => {
+    for (const p of PROMPTS) {
+      for (const need of p.needs ?? []) {
+        expect(need.provides in PLUGIN_SERVICES || FINE_SERVICE_ID.test(need.provides)).toBe(true);
+        const args = Object.fromEntries(p.arguments.filter((a) => a.required).map((a) => [a.name, "X"]));
+        const text = renderPrompt(p, args);
+        expect(text).toContain(`"${need.provides}"`);
+        expect(text).toContain("guide topic=extensions");
+      }
+    }
+  });
+
+  it("points only at guide topics that exist", () => {
+    for (const p of PROMPTS) {
+      const args = Object.fromEntries(p.arguments.map((a) => [a.name, "X"]));
+      for (const m of renderPrompt(p, args).matchAll(/guide topic=([\w-]+)/g)) expect(Object.keys(GUIDES)).toContain(m[1]);
+    }
+  });
+
+  it("names every prompt in the capabilities recipe, so the answer and the menu agree", () => {
+    for (const p of PROMPTS) if (p.name !== "whats_possible") expect(GUIDES.capabilities).toContain(p.title);
   });
 });
 

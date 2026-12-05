@@ -69,6 +69,135 @@ export const INSTRUCTIONS = [
   "Cue sheets (notes, meanings or pictures on Now Playing, or a lyric video): get_cue_context; unless the user said what they want, offer its fitting styles; follow its recipe and guide/clipGuide, then cue_sheet action=set (queued songs too if asked). Never invent image URLs or facts.",
 ].join(" ");
 
+// ---------------------------------------------------------------------------
+// Prompts — ready-made requests the user picks in their client (MCP
+// `prompts/list`): Claude Code lists them as /mcp__viboplr__<name>, Claude
+// Desktop in the composer's attachment menu. Every prompt is ALWAYS listed,
+// whatever is installed (owner decision, 2026-12-05): one that needs a plugin
+// says so in its text, and the model checks and offers the gallery entry
+// before going on. Nothing here calls the app, so the list is there even
+// when Vibo isn't running. Arguments arrive as strings (MCP).
+//
+// `needs[].provides` is a gallery service id — the PLUGIN_SERVICES ids or a
+// fine `info:<typeId>` / `images:<entity>` (src/utils/extensionSummary.ts) —
+// the same vocabulary the extensions recipe searches the gallery by.
+
+/** The sentence a prompt with `needs` ends with. */
+export function needsNote(needs) {
+  if (!needs?.length) return "";
+  const parts = needs.map((n) => `${n.label} (gallery entries whose provides lists "${n.provides}")`);
+  return (
+    ` This needs ${parts.join(" and ")}. Check first (manage_extensions list); if one is missing or switched off, tell me ` +
+    "and offer to install or enable it (guide topic=extensions) before going on."
+  );
+}
+
+function arg(args, name, fallback) {
+  const v = args?.[name];
+  return typeof v === "string" && v.trim() ? v.trim() : fallback;
+}
+
+function count(args, name, fallback) {
+  const n = Number.parseInt(arg(args, name, ""), 10);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+const DOWNLOADS = { provides: "downloads", label: "a download plugin such as Soulseek or yt-dlp" };
+
+export const PROMPTS = [
+  {
+    name: "top_tracks",
+    title: "Top tracks of an artist",
+    description: "Find an artist's most-played songs and download them into your library.",
+    arguments: [
+      { name: "artist", description: "The artist or band", required: true },
+      { name: "count", description: "How many songs (default 5)" },
+      { name: "source", description: "Where to download from, e.g. soulseek (default: any installed download plugin)" },
+      { name: "quality", description: "e.g. 320 kbps MP3 or lossless (default: the best available)" },
+    ],
+    needs: [{ provides: "info:artist_top_tracks", label: "a plugin that knows an artist's top songs, such as Last.fm or Spotify" }, DOWNLOADS],
+    render: (a) =>
+      `Find ${arg(a, "artist")} on Spotify and Last.fm, rank their songs by play count, and download the top ${count(a, "count", 5)}` +
+      ` from ${arg(a, "source", "whichever download plugin I have")} into my library` +
+      ` (${arg(a, "quality", "the best quality available")}). Skip songs already in my library, retry another source if one refuses,` +
+      " and tell me what landed where.",
+  },
+  {
+    name: "fix_names",
+    title: "Fix an artist's names",
+    description: "Correct an artist's names across tags, files, history and likes: greeklish, typos, garbled accents, messy titles.",
+    arguments: [{ name: "artist", description: "The artist whose names need fixing", required: true }],
+    render: (a) =>
+      `Look through ${arg(a, "artist")} in my library for names that need fixing (greeklish, typos, garbled accents, messy downloaded titles,` +
+      " one artist under several spellings). Read guide topic=renaming first, and show me what you'd change before writing anything.",
+  },
+  {
+    name: "tag_library",
+    title: "Tag the library",
+    description: "Tag the whole library from community genres, artist by artist.",
+    arguments: [],
+    render: () =>
+      "Tag my library properly from community genres, biggest artists first. Read guide topic=tagging first, and show me the tags for the" +
+      " first few artists before applying them to the rest.",
+  },
+  {
+    name: "upgrade_track",
+    title: "Upgrade the playing track",
+    description: "Find a better copy of the song that's playing and replace the file, keeping likes, tags and history.",
+    arguments: [{ name: "quality", description: "What to look for, e.g. lossless or 320 kbps MP3 (default: anything better)" }],
+    needs: [DOWNLOADS],
+    render: (a) =>
+      `Find a better copy of the song that's playing (${arg(a, "quality", "anything better than what I have")}) and replace its file.` +
+      " Read guide topic=upgrade first, and show me current vs new before replacing.",
+  },
+  {
+    name: "radio",
+    title: "Start a radio station",
+    description: "Start a radio station from a mood, an artist or a song.",
+    arguments: [{ name: "seed", description: "A mood, an artist or a song", required: true }],
+    render: (a) => `Start a radio station from "${arg(a, "seed")}" — pick the best seed from my library if it's a mood, and tell me what you started it from.`,
+  },
+  {
+    name: "forgotten_favorites",
+    title: "Forgotten favorites",
+    description: "Make a playlist of liked songs you haven't played in a while.",
+    arguments: [{ name: "months", description: "Not played for at least this many months (default 6)" }],
+    render: (a) =>
+      `Find songs I liked but haven't played in the last ${count(a, "months", 6)} months, make a playlist of them called "Forgotten favorites",` +
+      " and tell me how many you found.",
+  },
+  {
+    name: "cue_cards",
+    title: "Cue cards for this song",
+    description: "Notes on the Now Playing screen explaining the playing song, timed to it — or a whole lyric-video clip.",
+    arguments: [{ name: "style", description: "notes, meanings or clip (default: offer the styles that fit)" }],
+    render: (a) => {
+      const style = arg(a, "style", "");
+      return (
+        "Make a cue sheet for the song that's playing" +
+        (style ? ` in the "${style}" style.` : ". Start with get_cue_context and offer me the styles that fit this song.") +
+        " Pictures need an image plugin such as Wikimedia Commons; if none is installed, tell me and offer it from the gallery" +
+        ' (guide topic=extensions, entries whose provides lists "context-images") — the cards work without one.'
+      );
+    },
+  },
+  {
+    name: "whats_possible",
+    title: "What can you do?",
+    description: "What the assistant can do with Vibo.",
+    arguments: [],
+    render: () => "What can you do with Vibo? Read guide topic=capabilities first.",
+  },
+];
+
+/** A prompt's text, its `needs` sentence included. Throws on a missing required argument. */
+export function renderPrompt(prompt, args = {}) {
+  for (const a of prompt.arguments) {
+    if (a.required && !arg(args, a.name, "")) throw new Error(`"${a.name}" is required for the ${prompt.name} prompt`);
+  }
+  return prompt.render(args) + needsNote(prompt.needs);
+}
+
 /** The recipes behind the guide tool — read on demand, not sent up front. */
 export const GUIDES = {
   renaming:
@@ -82,7 +211,8 @@ export const GUIDES = {
   extensions:
     "Extensions recipe (when the user wants something Vibo can't do with what's installed — scrobbling, a streaming catalog, YouTube videos, Soulseek or torrent downloads, artist photos, web search, audio analysis, a new look — or a tool reports that nothing installed provides it): check manage_extensions list first (it may be installed but off — then offer set_enabled), else manage_extensions gallery and pick the entry whose provides names the service (web-search, playback-fallback, downloads, catalog-search, images, scrobbling, …) or whose description fits. Tell the user in a sentence what it would add, who makes it, and if it's experimental; on their yes, call action=install — the app then asks them in its own dialog. Once it's installed and enabled, do what they originally asked with it (its tools are reachable through plugin_tools, its pages through navigate pluginView). Some plugins need a sign-in or an external program first: say so and open its settings rather than guessing. Never recommend an extension from outside the gallery.",
   capabilities:
-    "If the user asks what you (or this MCP server) can do with Vibo, answer warmly and in plain language, never as a list of tool names. Lead with the high-value jobs that are tedious by hand: fixing names across the library — greeklish back into Greek, mojibake (garbled accents like 'BjÃ¶rk'), typos, messy downloaded titles like 'Artist - Song (Official Video)', one artist split under several spellings — with the tags, the files and the play history all following (guide topic=renaming); tagging the whole library properly from community genres (guide topic=tagging); saving lyrics and cover art next to the files and tidying folders, always showing the plan first. Then the everyday things: play, queue or start a radio by mood or artist; build and edit playlists; answer questions about the library and listening history (most played per year, liked but forgotten, never played) and find a song from a half-remembered lyric (search_info); download a track from its own source or through a plugin such as yt-dlp; pack a playlist's worth of tracks into one .mixtape file they can send to a friend (manage_files create_mixtape — streamed tracks have to be downloaded first). If they want something none of the installed plugins does, mention that the gallery may have it (guide topic=extensions). And one the app has no button for: liner notes on the Now Playing screen — cue cards explaining the lyrics as they're sung, or a whole lyric-video clip (get_cue_context's guide), for the playing song or the rest of the queue; this needs no permission switch. Check accessLevel and writeScopes (app_version) first and mention which of these need Full access (or that permission under Custom) when the user hasn't allowed it yet. Close by asking which they'd like to start with — or offer to look through the library for names that need fixing.",
+    "If the user asks what you (or this MCP server) can do with Vibo, answer warmly and in plain language, never as a list of tool names. Lead with the high-value jobs that are tedious by hand: fixing names across the library — greeklish back into Greek, mojibake (garbled accents like 'BjÃ¶rk'), typos, messy downloaded titles like 'Artist - Song (Official Video)', one artist split under several spellings — with the tags, the files and the play history all following (guide topic=renaming); tagging the whole library properly from community genres (guide topic=tagging); saving lyrics and cover art next to the files and tidying folders, always showing the plan first. Then the everyday things: play, queue or start a radio by mood or artist; build and edit playlists; answer questions about the library and listening history (most played per year, liked but forgotten, never played) and find a song from a half-remembered lyric (search_info); download a track from its own source or through a plugin such as yt-dlp; pack a playlist's worth of tracks into one .mixtape file they can send to a friend (manage_files create_mixtape — streamed tracks have to be downloaded first). If they want something none of the installed plugins does, mention that the gallery may have it (guide topic=extensions). And one the app has no button for: liner notes on the Now Playing screen — cue cards explaining the lyrics as they're sung, or a whole lyric-video clip (get_cue_context's guide), for the playing song or the rest of the queue; this needs no permission switch. Check accessLevel and writeScopes (app_version) first and mention which of these need Full access (or that permission under Custom) when the user hasn't allowed it yet. Close by asking which they'd like to start with — or offer to look through the library for names that need fixing." +
+    ` Their AI app also offers these as ready-made requests (Claude Code: type /mcp__viboplr__ ; Claude Desktop: the attachment menu), worth naming as examples: ${PROMPTS.filter((p) => p.name !== "whats_possible").map((p) => `${p.title} — ${p.description}`).join("; ")}.`,
 };
 
 // ---------------------------------------------------------------------------
