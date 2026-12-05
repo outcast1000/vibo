@@ -136,10 +136,22 @@ fn home_dir() -> Option<PathBuf> {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
 }
 
-/// The server key for this profile. The default profile is `viboplr`; a named
+/// The server key for this profile. The default profile is `vibo`; a named
 /// one gets its own key, so installing from a second profile adds a server
-/// rather than repointing the default one.
+/// rather than repointing the default one. Clients name the tools and prompts
+/// after it (`mcp__vibo__search_library`, `/mcp__vibo__top_tracks`).
 pub fn server_key(profile: Option<&str>) -> String {
+    match profile {
+        Some(p) => format!("vibo-{p}"),
+        None => "vibo".to_string(),
+    }
+}
+
+/// The key installs used before the rename to `vibo` (2026-12-05). An entry
+/// under it is ours: it reads as outdated, Install renames it in place (its
+/// position and the user's own fields kept) and Remove takes it out too. It
+/// is never touched without a click — the user's config is theirs.
+pub fn legacy_server_key(profile: Option<&str>) -> String {
     match profile {
         Some(p) => format!("viboplr-{p}"),
         None => "viboplr".to_string(),
@@ -206,6 +218,8 @@ pub struct ClientStatus {
     pub detected: bool,
     pub state: InstallState,
     pub error: Option<String>,
+    /// The config still has an entry under the old key (`legacy_server_key`).
+    pub legacy_key: bool,
 }
 
 type RawMap = IndexMap<String, Box<RawValue>>;
@@ -231,14 +245,28 @@ fn parse_config(text: &str) -> Result<(RawMap, RawMap), String> {
     Ok((top, servers))
 }
 
-/// How the entry under `key` compares with `expected`. `expected` is `None`
-/// when this build can't say what it would write (no usable Node); then any
-/// entry counts as installed, since we have nothing better to replace it with.
-pub fn entry_state(text: Option<&str>, key: &str, expected: Option<&Entry>) -> Result<InstallState, String> {
+/// How our entry compares with `expected`. `expected` is `None` when this
+/// build can't say what it would write (no usable Node); then any entry counts
+/// as installed, since Install couldn't replace it with anything.
+///
+/// An entry under the old key `legacy` is ours too: alone, or beside the new
+/// one (two servers, every tool listed twice), it reads as outdated, because
+/// Install renames or drops it.
+pub fn entry_state(text: Option<&str>, key: &str, legacy: Option<&str>, expected: Option<&Entry>) -> Result<InstallState, String> {
     let Some(text) = text else { return Ok(InstallState::NotInstalled) };
     let (_, servers) = parse_config(text)?;
-    let Some(raw) = servers.get(key) else { return Ok(InstallState::NotInstalled) };
+    let legacy_present = legacy.is_some_and(|l| l != key && servers.contains_key(l));
+    let Some(raw) = servers.get(key) else {
+        return Ok(match (legacy_present, expected) {
+            (false, _) => InstallState::NotInstalled,
+            (true, None) => InstallState::Installed,
+            (true, Some(_)) => InstallState::Outdated,
+        });
+    };
     let Some(expected) = expected else { return Ok(InstallState::Installed) };
+    if legacy_present {
+        return Ok(InstallState::Outdated);
+    }
     let v: serde_json::Value = serde_json::from_str(raw.get()).map_err(|e| e.to_string())?;
     let command = v.get("command").and_then(|c| c.as_str());
     let args: Option<Vec<&str>> = v
@@ -289,8 +317,23 @@ fn servers_block(servers: &RawMap) -> Result<Box<RawValue>, String> {
 
 /// The file's new text with `key` set to `entry` (`Some`) or removed (`None`).
 /// Pure, so the merge can be tested without touching a real client's config.
-pub fn edit_config(text: Option<&str>, key: &str, entry: Option<&Entry>) -> Result<String, String> {
+pub fn edit_config(text: Option<&str>, key: &str, legacy: Option<&str>, entry: Option<&Entry>) -> Result<String, String> {
     let (mut top, mut servers) = parse_config(text.unwrap_or(""))?;
+    let mut legacy_removed = false;
+    if let Some(legacy) = legacy.filter(|l| *l != key && servers.contains_key(*l)) {
+        if entry.is_none() || servers.contains_key(key) {
+            // Removing, or the new key is already there: the old one just goes.
+            servers.shift_remove(legacy);
+            legacy_removed = true;
+        } else {
+            // Rename in place: same slot, same fields; the install below
+            // then rewrites command + args under the new key.
+            servers = servers
+                .into_iter()
+                .map(|(k, v)| if k == legacy { (key.to_string(), v) } else { (k, v) })
+                .collect();
+        }
+    }
     match entry {
         Some(entry) => {
             // Keep whatever else the user put in our entry (`env`, `disabled`).
@@ -306,7 +349,7 @@ pub fn edit_config(text: Option<&str>, key: &str, entry: Option<&Entry>) -> Resu
             servers.insert(key.to_string(), indented_raw(&obj, 2)?);
         }
         None => {
-            if servers.shift_remove(key).is_none() {
+            if servers.shift_remove(key).is_none() && !legacy_removed {
                 // Nothing to remove: hand the file back exactly as it was.
                 return Ok(text.unwrap_or("").to_string());
             }
@@ -346,11 +389,13 @@ fn write_with_backup(path: &Path, previous: Option<&str>, text: &str) -> Result<
     })
 }
 
-fn status_at(client: Client, path: &Path, detected: bool, key: &str, expected: Option<&Entry>) -> ClientStatus {
-    let (state, error) = match read_optional(path).and_then(|t| entry_state(t.as_deref(), key, expected)) {
+fn status_at(client: Client, path: &Path, detected: bool, key: &str, legacy: &str, expected: Option<&Entry>) -> ClientStatus {
+    let text = read_optional(path);
+    let (state, error) = match text.clone().and_then(|t| entry_state(t.as_deref(), key, Some(legacy), expected)) {
         Ok(s) => (s, None),
         Err(e) => (InstallState::Unreadable, Some(e)),
     };
+    let legacy_key = matches!(&text, Ok(Some(t)) if has_key(t, legacy));
     ClientStatus {
         id: client.id(),
         name: client.name(),
@@ -358,7 +403,12 @@ fn status_at(client: Client, path: &Path, detected: bool, key: &str, expected: O
         detected,
         state,
         error,
+        legacy_key,
     }
+}
+
+fn has_key(text: &str, key: &str) -> bool {
+    parse_config(text).is_ok_and(|(_, servers)| servers.contains_key(key))
 }
 
 /// Every known client, detected or not. Settings shows the detected ones and
@@ -367,12 +417,13 @@ fn status_at(client: Client, path: &Path, detected: bool, key: &str, expected: O
 pub fn statuses(info: &McpSetupInfo) -> Vec<ClientStatus> {
     let Some(home) = home_dir() else { return Vec::new() };
     let key = server_key(info.profile.as_deref());
+    let legacy = legacy_server_key(info.profile.as_deref());
     let expected = expected_entry(info).ok();
     ALL_CLIENTS
         .into_iter()
         .map(|c| {
             let (path, detected) = c.locate(&home);
-            status_at(c, &path, detected, &key, expected.as_ref())
+            status_at(c, &path, detected, &key, &legacy, expected.as_ref())
         })
         .collect()
 }
@@ -384,9 +435,10 @@ pub fn apply(info: &McpSetupInfo, client_id: &str, install: bool) -> Result<Clie
     let home = home_dir().ok_or("Couldn't find the home directory.")?;
     let (path, detected) = client.locate(&home);
     let key = server_key(info.profile.as_deref());
+    let legacy = legacy_server_key(info.profile.as_deref());
     let entry = if install { Some(expected_entry(info)?) } else { None };
     let previous = read_optional(&path)?;
-    let next = edit_config(previous.as_deref(), &key, entry.as_ref())
+    let next = edit_config(previous.as_deref(), &key, Some(&legacy), entry.as_ref())
         .map_err(|e| format!("{} isn't a config Vibo can edit ({e}). Use Copy config instead.", path.display()))?;
     // Removing from a file that isn't there is a no-op, not an empty file.
     let changed = match &previous {
@@ -397,7 +449,7 @@ pub fn apply(info: &McpSetupInfo, client_id: &str, install: bool) -> Result<Clie
         write_with_backup(&path, previous.as_deref(), &next)?;
     }
     let expected = expected_entry(info).ok();
-    Ok(status_at(client, &path, detected, &key, expected.as_ref()))
+    Ok(status_at(client, &path, detected, &key, &legacy, expected.as_ref()))
 }
 
 #[cfg(test)]
@@ -410,10 +462,10 @@ mod tests {
 
     #[test]
     fn test_install_into_a_missing_file_makes_a_valid_config() {
-        let out = edit_config(None, "viboplr", Some(&entry())).unwrap();
+        let out = edit_config(None, "vibo", None, Some(&entry())).unwrap();
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(v["mcpServers"]["viboplr"]["command"], "/opt/homebrew/bin/node");
-        assert_eq!(v["mcpServers"]["viboplr"]["args"][0], "/A/viboplr-mcp.mjs");
+        assert_eq!(v["mcpServers"]["vibo"]["command"], "/opt/homebrew/bin/node");
+        assert_eq!(v["mcpServers"]["vibo"]["args"][0], "/A/viboplr-mcp.mjs");
     }
 
     #[test]
@@ -421,75 +473,132 @@ mod tests {
         // ~/.claude.json is Claude Code's whole state file: a re-sort or a
         // reformat of anything we don't own is a diff the user never asked for.
         let before = "{\n  \"zeta\": 1,\n  \"mcpServers\": {\n    \"other\": {\"command\": \"x\",   \"args\": []}\n  },\n  \"alpha\": {\"b\": 2, \"a\": 1}\n}\n";
-        let out = edit_config(Some(before), "viboplr", Some(&entry())).unwrap();
+        let out = edit_config(Some(before), "vibo", None, Some(&entry())).unwrap();
         assert!(out.find("\"zeta\"").unwrap() < out.find("\"alpha\"").unwrap());
         assert!(out.contains("{\"command\": \"x\",   \"args\": []}"));
         assert!(out.contains("{\"b\": 2, \"a\": 1}"));
-        assert!(out.find("\"other\"").unwrap() < out.find("\"viboplr\"").unwrap());
+        assert!(out.find("\"other\"").unwrap() < out.find("\"vibo\"").unwrap());
+    }
+
+    #[test]
+    fn test_install_renames_a_legacy_entry_in_place() {
+        // An install from before the rename: same slot, the user's own
+        // fields kept, command + args refreshed, the old key gone.
+        let before = r#"{"mcpServers":{"a":{"command":"x"},"viboplr":{"command":"node","args":["old"],"env":{"K":"V"}},"z":{"command":"y"}}}"#;
+        let out = edit_config(Some(before), "vibo", Some("viboplr"), Some(&entry())).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert!(v["mcpServers"].get("viboplr").is_none());
+        assert_eq!(v["mcpServers"]["vibo"]["command"], "/opt/homebrew/bin/node");
+        assert_eq!(v["mcpServers"]["vibo"]["env"]["K"], "V");
+        let keys: Vec<&str> = v["mcpServers"].as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(keys.len(), 3);
+        assert!(out.find("\"a\"").unwrap() < out.find("\"vibo\"").unwrap());
+        assert!(out.find("\"vibo\"").unwrap() < out.find("\"z\"").unwrap());
+    }
+
+    #[test]
+    fn test_install_drops_the_legacy_entry_when_the_new_one_exists() {
+        let before = r#"{"mcpServers":{"viboplr":{"command":"node"},"vibo":{"command":"node"}}}"#;
+        let out = edit_config(Some(before), "vibo", Some("viboplr"), Some(&entry())).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert!(v["mcpServers"].get("viboplr").is_none());
+        assert_eq!(v["mcpServers"]["vibo"]["command"], "/opt/homebrew/bin/node");
+    }
+
+    #[test]
+    fn test_remove_takes_out_both_keys_and_leaves_the_rest() {
+        let before = r#"{"mcpServers":{"other":{"command":"x"},"viboplr":{"command":"node"},"vibo":{"command":"node"}}}"#;
+        let out = edit_config(Some(before), "vibo", Some("viboplr"), None).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let keys: Vec<&str> = v["mcpServers"].as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(keys, vec!["other"]);
+        let only_legacy = r#"{"mcpServers":{"viboplr":{"command":"node"}}}"#;
+        let out = edit_config(Some(only_legacy), "vibo", Some("viboplr"), None).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert!(v["mcpServers"].as_object().unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_a_legacy_entry_reads_as_outdated() {
+        let e = entry();
+        let legacy = edit_config(None, "viboplr", None, Some(&e)).unwrap();
+        assert_eq!(entry_state(Some(&legacy), "vibo", Some("viboplr"), Some(&e)).unwrap(), InstallState::Outdated);
+        // No usable Node: Install couldn't run, so don't offer it.
+        assert_eq!(entry_state(Some(&legacy), "vibo", Some("viboplr"), None).unwrap(), InstallState::Installed);
+        assert_eq!(entry_state(Some(&legacy), "vibo", None, Some(&e)).unwrap(), InstallState::NotInstalled);
+        let migrated = edit_config(Some(&legacy), "vibo", Some("viboplr"), Some(&e)).unwrap();
+        assert_eq!(entry_state(Some(&migrated), "vibo", Some("viboplr"), Some(&e)).unwrap(), InstallState::Installed);
+        // Both keys (a `claude mcp add vibo` beside an old install): the
+        // duplicate must surface, since Install is what drops it.
+        let both = edit_config(Some(&legacy), "vibo", None, Some(&e)).unwrap();
+        assert_eq!(entry_state(Some(&both), "vibo", None, Some(&e)).unwrap(), InstallState::Installed);
+        assert_eq!(entry_state(Some(&both), "vibo", Some("viboplr"), Some(&e)).unwrap(), InstallState::Outdated);
     }
 
     #[test]
     fn test_output_reads_like_a_hand_written_config() {
         let before = "{\n  \"mcpServers\": {\n    \"other\": {\n      \"command\": \"x\"\n    }\n  },\n  \"theme\": \"dark\"\n}\n";
-        let out = edit_config(Some(before), "viboplr", Some(&entry())).unwrap();
-        let expected = "{\n  \"mcpServers\": {\n    \"other\": {\n      \"command\": \"x\"\n    },\n    \"viboplr\": {\n      \"command\": \"/opt/homebrew/bin/node\",\n      \"args\": [\n        \"/A/viboplr-mcp.mjs\"\n      ]\n    }\n  },\n  \"theme\": \"dark\"\n}\n";
+        let out = edit_config(Some(before), "vibo", None, Some(&entry())).unwrap();
+        let expected = "{\n  \"mcpServers\": {\n    \"other\": {\n      \"command\": \"x\"\n    },\n    \"vibo\": {\n      \"command\": \"/opt/homebrew/bin/node\",\n      \"args\": [\n        \"/A/viboplr-mcp.mjs\"\n      ]\n    }\n  },\n  \"theme\": \"dark\"\n}\n";
         assert_eq!(out, expected);
     }
 
     #[test]
     fn test_reinstall_keeps_fields_we_do_not_write() {
-        let before = r#"{"mcpServers":{"viboplr":{"command":"node","args":["old"],"env":{"K":"V"}}}}"#;
-        let out = edit_config(Some(before), "viboplr", Some(&entry())).unwrap();
+        let before = r#"{"mcpServers":{"vibo":{"command":"node","args":["old"],"env":{"K":"V"}}}}"#;
+        let out = edit_config(Some(before), "vibo", None, Some(&entry())).unwrap();
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(v["mcpServers"]["viboplr"]["env"]["K"], "V");
-        assert_eq!(v["mcpServers"]["viboplr"]["command"], "/opt/homebrew/bin/node");
+        assert_eq!(v["mcpServers"]["vibo"]["env"]["K"], "V");
+        assert_eq!(v["mcpServers"]["vibo"]["command"], "/opt/homebrew/bin/node");
     }
 
     #[test]
     fn test_remove_drops_only_our_key() {
-        let before = r#"{"mcpServers":{"other":{"command":"x"},"viboplr":{"command":"node"}}}"#;
-        let out = edit_config(Some(before), "viboplr", None).unwrap();
+        let before = r#"{"mcpServers":{"other":{"command":"x"},"vibo":{"command":"node"}}}"#;
+        let out = edit_config(Some(before), "vibo", None, None).unwrap();
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
-        assert!(v["mcpServers"].get("viboplr").is_none());
+        assert!(v["mcpServers"].get("vibo").is_none());
         assert_eq!(v["mcpServers"]["other"]["command"], "x");
     }
 
     #[test]
     fn test_remove_without_our_key_returns_the_file_unchanged() {
         let before = "{ \"x\": 1 }";
-        assert_eq!(edit_config(Some(before), "viboplr", None).unwrap(), before);
+        assert_eq!(edit_config(Some(before), "vibo", None, None).unwrap(), before);
     }
 
     #[test]
     fn test_a_file_we_cannot_parse_is_refused() {
         // Cursor accepts comments in its JSON; we must not "fix" that file.
         let jsonc = "{\n  // mine\n  \"mcpServers\": {}\n}";
-        assert!(edit_config(Some(jsonc), "viboplr", Some(&entry())).is_err());
-        assert!(edit_config(Some("[1,2]"), "viboplr", Some(&entry())).is_err());
-        assert!(edit_config(Some(r#"{"mcpServers": 3}"#), "viboplr", Some(&entry())).is_err());
+        assert!(edit_config(Some(jsonc), "vibo", None, Some(&entry())).is_err());
+        assert!(edit_config(Some("[1,2]"), "vibo", None, Some(&entry())).is_err());
+        assert!(edit_config(Some(r#"{"mcpServers": 3}"#), "vibo", None, Some(&entry())).is_err());
     }
 
     #[test]
     fn test_bom_and_empty_files_are_accepted() {
-        assert!(edit_config(Some("\u{feff}{}"), "viboplr", Some(&entry())).is_ok());
-        assert!(edit_config(Some("  \n"), "viboplr", Some(&entry())).is_ok());
+        assert!(edit_config(Some("\u{feff}{}"), "vibo", None, Some(&entry())).is_ok());
+        assert!(edit_config(Some("  \n"), "vibo", None, Some(&entry())).is_ok());
     }
 
     #[test]
     fn test_state_tells_installed_from_outdated() {
         let e = entry();
-        let installed = edit_config(None, "viboplr", Some(&e)).unwrap();
-        assert_eq!(entry_state(Some(&installed), "viboplr", Some(&e)).unwrap(), InstallState::Installed);
+        let installed = edit_config(None, "vibo", None, Some(&e)).unwrap();
+        assert_eq!(entry_state(Some(&installed), "vibo", None, Some(&e)).unwrap(), InstallState::Installed);
         let moved = Entry { command: "/usr/local/bin/node".into(), ..e.clone() };
-        assert_eq!(entry_state(Some(&installed), "viboplr", Some(&moved)).unwrap(), InstallState::Outdated);
-        assert_eq!(entry_state(None, "viboplr", Some(&e)).unwrap(), InstallState::NotInstalled);
-        assert_eq!(entry_state(Some("{}"), "viboplr", Some(&e)).unwrap(), InstallState::NotInstalled);
+        assert_eq!(entry_state(Some(&installed), "vibo", None, Some(&moved)).unwrap(), InstallState::Outdated);
+        assert_eq!(entry_state(None, "vibo", None, Some(&e)).unwrap(), InstallState::NotInstalled);
+        assert_eq!(entry_state(Some("{}"), "vibo", None, Some(&e)).unwrap(), InstallState::NotInstalled);
     }
 
     #[test]
     fn test_named_profiles_get_their_own_key() {
-        assert_eq!(server_key(None), "viboplr");
-        assert_eq!(server_key(Some("perf")), "viboplr-perf");
+        assert_eq!(server_key(None), "vibo");
+        assert_eq!(server_key(Some("perf")), "vibo-perf");
+        assert_eq!(legacy_server_key(None), "viboplr");
+        assert_eq!(legacy_server_key(Some("perf")), "viboplr-perf");
     }
 
     #[test]
@@ -522,7 +631,7 @@ mod tests {
                 println!("{}: no config at {} (detected: {detected})", c.name(), path.display());
                 continue;
             };
-            let out = match edit_config(Some(&text), "viboplr-probe", Some(&entry())) {
+            let out = match edit_config(Some(&text), "viboplr-probe", None, Some(&entry())) {
                 Ok(o) => o,
                 Err(e) => {
                     println!("{}: unreadable ({e})", c.name());

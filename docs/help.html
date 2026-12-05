@@ -363,7 +363,7 @@
         <p><strong>Claude Desktop</strong> &mdash; open <em>Settings &rarr; Developer &rarr; Edit Config</em> and add the server. Use your real paths &mdash; for <code>command</code>, the output of <code>which node</code> in a terminal, not a bare <code>"node"</code> (the most common setup failure; see the troubleshooting note below):</p>
         <div class="docs-code"><pre>{
   "mcpServers": {
-    "viboplr": {
+    "vibo": {
       "command": "/opt/homebrew/bin/node",
       "args": ["/Users/you/viboplr/viboplr-mcp.mjs"]
     }
@@ -371,8 +371,8 @@
 }</pre></div>
         <p>Then <strong>fully quit</strong> Claude Desktop (not just the window) and relaunch &mdash; MCP servers connect at startup. The Vibo tools appear under the tools icon beneath the message box.</p>
         <p><strong>Claude Code</strong> &mdash; one command in the terminal, then start a new session:</p>
-        <div class="docs-code"><pre>claude mcp add viboplr -- node /Users/you/viboplr/viboplr-mcp.mjs</pre></div>
-        <p><strong>What can you ask for?</strong> Anything the app can do, in plain language. Your AI app also lists ready-made requests from Vibo &mdash; in Claude Code type <code>/mcp__viboplr__</code>, in Claude Desktop open the attachment menu under the message box. A request that needs a plugin you don't have says so and offers to install it. Some places to start:</p>
+        <div class="docs-code"><pre>claude mcp add vibo -- node /Users/you/viboplr/viboplr-mcp.mjs</pre></div>
+        <p><strong>What can you ask for?</strong> Anything the app can do, in plain language. Your AI app also lists ready-made requests from Vibo &mdash; in Claude Code type <code>/mcp__vibo__</code>, in Claude Desktop open the attachment menu under the message box. A request that needs a plugin you don't have says so and offers to install it. Some places to start:</p>
         <ul class="docs-list">
           <li><strong>Listening</strong> &mdash; <em>&ldquo;What's playing?&rdquo;</em>, <em>&ldquo;Play something mellow&rdquo;</em>, <em>&ldquo;Queue the rest of this album&rdquo;</em>, <em>&ldquo;Start a radio station from this track&rdquo;</em>, <em>&ldquo;Make a playlist of my forgotten favorites&rdquo;</em>.</li>
           <li><strong>Knowing your library</strong> &mdash; <em>&ldquo;Which artists did I play most this year?&rdquo;</em>, <em>&ldquo;Find liked tracks I haven't heard in months&rdquo;</em>, <em>&ldquo;Which song has the lyric &hellip;?&rdquo;</em> The assistant can run read-only queries over your library and history, so it answers questions the app has no button for.</li>

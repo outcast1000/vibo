@@ -34,6 +34,7 @@ import {
   mcpSetupProblem,
   visibleMcpClients,
   describeMcpClient,
+  MCP_LEGACY_COPY_NOTE,
 } from "../utils/mcpConfig";
 import {
   CORE_FOLDER_PROVIDER,
@@ -1146,8 +1147,8 @@ function ControlApiSection({
                 >
                   {mcpProblem ??
                     (shownClients.length > 0
-                      ? "Install Vibo's server into an assistant below. For any other MCP client, copy the config or the command."
-                      : `Copy the config into your client (Claude Desktop → Settings → Developer → Edit Config), then fully quit and relaunch it. For Claude Code, copy the command and run it in a terminal.${mcp?.scriptPath ? ` Bundled server: ${mcp.scriptPath}` : ""}`)}
+                      ? `Install Vibo's server into an assistant below. For any other MCP client, copy the config or the command. ${MCP_LEGACY_COPY_NOTE}`
+                      : `Copy the config into your client (Claude Desktop → Settings → Developer → Edit Config), then fully quit and relaunch it. For Claude Code, copy the command and run it in a terminal. ${MCP_LEGACY_COPY_NOTE}${mcp?.scriptPath ? ` Bundled server: ${mcp.scriptPath}` : ""}`)}
                 </span>
               </div>
               <div className="settings-row-actions">

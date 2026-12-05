@@ -61,17 +61,29 @@ or a downloaded copy of this file:
 **Claude Code**
 
 ```bash
-claude mcp add viboplr -- /absolute/path/to/node /path/to/mcp/viboplr-mcp.mjs
+claude mcp add vibo -- /absolute/path/to/node /path/to/mcp/viboplr-mcp.mjs
 ```
 
 **Claude Desktop** (`claude_desktop_config.json` → `mcpServers`)
 
 ```json
-"viboplr": {
+"vibo": {
   "command": "/absolute/path/to/node",
   "args": ["/path/to/mcp/viboplr-mcp.mjs"]
 }
 ```
+
+The key (`vibo` here) is what clients name the tools and prompts after —
+`mcp__vibo__search_library`, `/mcp__vibo__top_tracks`. A named profile
+installs as `vibo-<profile>`.
+
+**Upgrading from `viboplr`.** Earlier versions registered the server as
+`viboplr`. Vibo leaves your config alone until you ask: Settings → AI control
+shows such a client as outdated, and **Update** renames the entry to `vibo` in
+place (your own fields such as `env` are kept). A config you wrote by hand keeps
+working under the old name; rename the key yourself to get the new prefix.
+Either way, permission rules written for `mcp__viboplr__*` need the new
+`mcp__vibo__*` name.
 
 The app doesn't need to be running when the client starts — tools answer with a
 pointer at the Settings toggle until it is, and the `launch_app` tool starts the
@@ -138,7 +150,7 @@ in their description that they need the **Plugin actions** switch.
 
 The server also offers ready-made requests (MCP `prompts`), so a user can see
 what to ask without knowing the tools: Claude Code lists them as slash commands
-(`/mcp__viboplr__top_tracks Have Heart 5 soulseek`), Claude Desktop in the
+(`/mcp__vibo__top_tracks Have Heart 5 soulseek`), Claude Desktop in the
 composer's attachment menu with a small form for the arguments. Picking one
 puts its full request into the conversation as the user's message.
 

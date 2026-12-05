@@ -82,8 +82,8 @@ describe("buildMcpCliCommand", () => {
   it("registers a named profile under its own key", () => {
     // Same key the Install button writes (mcp_clients::server_key), so a
     // second profile adds a server instead of repointing the default one.
-    expect(buildMcpCliCommand({ ...ok, profile: "perf" })).toContain(" viboplr-perf -- ");
-    expect(JSON.parse(buildMcpConfigSnippet({ ...ok, profile: "perf" })!).mcpServers).toHaveProperty("viboplr-perf");
+    expect(buildMcpCliCommand({ ...ok, profile: "perf" })).toContain(" vibo-perf -- ");
+    expect(JSON.parse(buildMcpConfigSnippet({ ...ok, profile: "perf" })!).mcpServers).toHaveProperty("vibo-perf");
   });
 
   it("quotes a path containing spaces", () => {
@@ -144,6 +144,16 @@ describe("MCP client rows", () => {
   it("tells the user how the client picks the change up", () => {
     expect(describeMcpClient(client({ state: "installed" }))).toMatch(/Quit Claude Desktop/);
     expect(describeMcpClient(client({ id: "claude-code", name: "Claude Code", state: "installed" }))).toMatch(/new Claude Code session/);
+  });
+
+  it("says when an entry is only outdated by the rename, and what Update does to permission rules", () => {
+    const renamed = describeMcpClient(client({ state: "outdated", legacyKey: true }));
+    expect(renamed).toContain("“viboplr”");
+    expect(renamed).toContain("mcp__vibo__");
+    expect(renamed).toContain("permission rules");
+    expect(renamed).not.toContain("different Node");
+    expect(describeMcpClient(client({ state: "outdated" }))).toContain("different Node");
+    expect(describeMcpClient(client({ state: "installed", legacyKey: true }))).toContain("old name");
   });
 
   it("names the parse error and points at Copy config when a config can't be edited", () => {

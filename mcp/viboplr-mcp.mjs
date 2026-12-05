@@ -496,7 +496,7 @@ async function dispatch(msg) {
       return {
         protocolVersion: KNOWN_PROTOCOLS.includes(asked) ? asked : LATEST_PROTOCOL,
         capabilities: { tools: { listChanged: true }, prompts: {} },
-        serverInfo: { name: "viboplr", version: VERSION },
+        serverInfo: { name: "vibo", version: VERSION },
         instructions: INSTRUCTIONS,
       };
     }

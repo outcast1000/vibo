@@ -9,7 +9,7 @@
 // final answer. Tool calls carry most of the weight because they are
 // deterministic to check; the answer checks are substring/regex only.
 
-export const MCP_PREFIX = "mcp__viboplr__";
+export const MCP_PREFIX = "mcp__vibo__";
 
 /** One `claude -p --output-format stream-json` turn → what the grader needs.
  *  Hook, thinking and rate-limit events are ignored; a run whose MCP server
@@ -38,7 +38,7 @@ export function parseStream(lines) {
     if (m.type === "system" && m.subtype === "init") {
       turn.model = m.model ?? null;
       turn.toolCount = (m.tools ?? []).filter((t) => t.startsWith(MCP_PREFIX)).length;
-      turn.mcpConnected = (m.mcp_servers ?? []).some((s) => s.name === "viboplr" && s.status === "connected");
+      turn.mcpConnected = (m.mcp_servers ?? []).some((s) => s.name === "vibo" && s.status === "connected");
     } else if (m.type === "system" && /^hook_/.test(m.subtype ?? "")) {
       turn.hookEvents++;
     } else if (m.type === "assistant") {
@@ -98,7 +98,7 @@ export function liveLines(line) {
 
 const shorten = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
-/** `mcp__viboplr__browse` → `browse`; a plugin proxy keeps its own `__`. */
+/** `mcp__vibo__browse` → `browse`; a plugin proxy keeps its own `__`. */
 export function toolName(name) {
   return name?.startsWith(MCP_PREFIX) ? name.slice(MCP_PREFIX.length) : name ?? "";
 }

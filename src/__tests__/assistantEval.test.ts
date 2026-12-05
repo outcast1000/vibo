@@ -67,7 +67,7 @@ describe("parseStream (a real claude -p stream, trimmed)", () => {
 
   it("reports a server that didn't connect", () => {
     const t = ev.parseStream([
-      JSON.stringify({ type: "system", subtype: "init", model: "m", tools: [], mcp_servers: [{ name: "viboplr", status: "failed" }] }),
+      JSON.stringify({ type: "system", subtype: "init", model: "m", tools: [], mcp_servers: [{ name: "vibo", status: "failed" }] }),
     ]);
     expect(t.mcpConnected).toBe(false);
   });
@@ -93,7 +93,7 @@ describe("liveLines (progress while a turn runs)", () => {
   });
 
   it("cuts long arguments short", () => {
-    const line = JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "mcp__viboplr__query_library", input: { sql: "x".repeat(300) } }] } });
+    const line = JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "mcp__vibo__query_library", input: { sql: "x".repeat(300) } }] } });
     expect(ev.liveLines(line)[0].length).toBeLessThanOrEqual(130);
     expect(ev.liveLines(line)[0]).toMatch(/…$/);
   });

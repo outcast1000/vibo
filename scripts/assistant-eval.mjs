@@ -179,7 +179,7 @@ function claudeVersion() {
 }
 
 /** One `claude -p` turn, in an empty work dir (no project CLAUDE.md) with
- *  only the viboplr MCP server and none of the built-in tools, so the model
+ *  only the vibo MCP server and none of the built-in tools, so the model
  *  can't reach around the server. `--setting-sources project` keeps the
  *  user's own hooks out. */
 function runTurn({ work, mcpConfig, prompt, sessionId, resume, model, budget, logFile }) {
@@ -189,7 +189,7 @@ function runTurn({ work, mcpConfig, prompt, sessionId, resume, model, budget, lo
     "--output-format", "stream-json", "--verbose",
     "--setting-sources", "project",
     "--strict-mcp-config", "--mcp-config", mcpConfig,
-    "--allowedTools", "mcp__viboplr",
+    "--allowedTools", "mcp__vibo",
     "--tools", "",
     "--max-budget-usd", String(budget),
   ];
@@ -277,7 +277,7 @@ async function runEval() {
   const mcpConfig = join(runDir, "mcp.json");
   const serverPath = mcpServerPath();
   if (!existsSync(serverPath)) throw new Error(`MCP server not found at ${serverPath}`);
-  writeFileSync(mcpConfig, JSON.stringify({ mcpServers: { viboplr: { command: process.execPath, args: [serverPath, `--profile=${PROFILE}`] } } }, null, 2));
+  writeFileSync(mcpConfig, JSON.stringify({ mcpServers: { vibo: { command: process.execPath, args: [serverPath, `--profile=${PROFILE}`] } } }, null, 2));
 
   console.log(`Assistant eval — ${cases.length} case${cases.length === 1 ? "" : "s"} × ${repeat}, ${version}, model ${model ?? "(CLI default)"}`);
   console.log(`MCP server ${serverPath}\nTranscripts ${runDir}\n`);

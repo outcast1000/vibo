@@ -426,7 +426,7 @@ describe("MCP server over stdio", () => {
     });
     const result = init.result as { protocolVersion: string; capabilities: object; serverInfo: { name: string } };
     expect(result.protocolVersion).toBe("2025-06-18");
-    expect(result.serverInfo.name).toBe("viboplr");
+    expect(result.serverInfo.name).toBe("vibo");
     expect(result.capabilities).toHaveProperty("tools");
     expect(result.capabilities).toHaveProperty("prompts");
   });
