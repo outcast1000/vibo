@@ -132,9 +132,11 @@ fn dir(app_dir: &Path) -> PathBuf {
 /// from a cached sheet whether its source was anamorphic. `v3` is the 36-tile cap:
 /// a `v2` sheet of a long video carries 100 tiles at 200px, softer in the bubble.
 /// `v4` cuts each tile at the middle of its slice (`tile_time`); a `v3` tile is the
-/// slice's first instant.
+/// slice's first instant. `v5` reads the source's real video stream rather than its
+/// cover art (`video_stream_ordinal`): a `v4` sheet of a file with an attached picture
+/// is that picture over and over.
 fn key(track_path: &str) -> String {
-    format!("{:x}", md5::compute(format!("v4::{}", track_path)))
+    format!("{:x}", md5::compute(format!("v5::{}", track_path)))
 }
 
 fn sheet_path(app_dir: &Path, k: &str) -> PathBuf {
@@ -295,7 +297,7 @@ fn entry_key(path: &Path) -> Option<String> {
 /// Bump when anything about the tiles themselves changes — the interval/grid maths,
 /// the scale filter, the encoder. A partial cut by an older recipe cannot be extended
 /// by a newer one, and the seam would be the only symptom.
-const RESUME_RECIPE: u32 = 3;
+const RESUME_RECIPE: u32 = 4;
 
 /// Only keep a partial when the pass had already been running this long. What a
 /// resume saves is roughly the time already spent, and a typical music video's whole
@@ -570,13 +572,37 @@ enum PassMode {
 /// listed.
 const DECODERS_IGNORING_SKIP_FRAME: &[&str] = &["libaom-av1"];
 
-/// The decoder ffmpeg names for the first video stream in its `-i` banner:
+/// The source's real video stream in an `-i` banner: its ordinal among the video
+/// streams (what `0:v:N` names) and its banner line. Cover art is a video stream too
+/// — an MJPEG/PNG marked `(attached pic)`, often stream 0 of a WMV, MKV or MP4 — and
+/// so is a `(timed thumbnails)` track; both are skipped. `None` when the banner names
+/// no other video stream. Only `Stream #…: Video:` lines count — a metadata line
+/// (`title : Video: …`) would shift the ordinal onto a stream that isn't there.
+fn real_video_stream(ffmpeg_banner: &str) -> Option<(usize, &str)> {
+    ffmpeg_banner
+        .lines()
+        .filter(|l| l.trim_start().starts_with("Stream #") && l.contains(": Video: "))
+        .enumerate()
+        .find(|(_, l)| !l.contains("(attached pic)") && !l.contains("(timed thumbnails)"))
+}
+
+/// The ordinal (`0:v:N`) of the source's real video stream (see
+/// `real_video_stream`), 0 when the banner names none. Every storyboard ffmpeg names
+/// it: the concat demuxer drops the attached-pic disposition, so an unlabeled filter
+/// input — and even `0:V` — bound to the cover art, which the demuxer emits once per
+/// list entry (every tile the same picture), and a direct input leaves the choice to
+/// ffmpeg's default stream selection, which not every build makes against covers.
+fn video_stream_ordinal(ffmpeg_banner: &str) -> usize {
+    real_video_stream(ffmpeg_banner).map_or(0, |(n, _)| n)
+}
+
+/// The decoder ffmpeg names for the real video stream in its `-i` banner:
 /// `Video: av1 (libaom-av1) (Main) (av01 / …)` → `libaom-av1`. ffmpeg prints the
 /// decoder only when its name differs from the codec's, so for most streams the
 /// first parenthesis is the profile (`h264 (High)` → `High`) — harmless, since the
 /// answer is only ever compared against `DECODERS_IGNORING_SKIP_FRAME`.
 fn parse_video_decoder(ffmpeg_banner: &str) -> Option<String> {
-    let line = ffmpeg_banner.lines().find(|l| l.contains("Video: "))?;
+    let (_, line) = real_video_stream(ffmpeg_banner)?;
     let after = &line[line.find("Video: ")? + "Video: ".len()..];
     let rest = after.split_once(' ')?.1;
     let inner = rest.strip_prefix('(')?;
@@ -590,14 +616,17 @@ fn pass_mode_for(decoder: Option<&str>) -> PassMode {
     }
 }
 
-/// Asks ffmpeg which decoder it would use. Anything unreadable keeps the seek
-/// pass, which is right for every decoder not known to ignore `skip_frame`.
-fn probe_pass_mode(video_path: &Path) -> PassMode {
+/// Asks ffmpeg which decoder it would use, and which stream is the video (see
+/// `video_stream_ordinal`). Anything unreadable keeps the seek pass over the first
+/// video stream, which is right for every decoder not known to ignore `skip_frame`.
+fn probe_source(video_path: &Path) -> (PassMode, usize) {
     let mut cmd = ffmpeg_command();
     cmd.args(["-hide_banner", "-i", &video_path.to_string_lossy()]);
     cmd.stdin(std::process::Stdio::null());
-    let Ok(out) = cmd.output() else { return PassMode::Seeks };
-    let decoder = parse_video_decoder(&String::from_utf8_lossy(&out.stderr));
+    let Ok(out) = cmd.output() else { return (PassMode::Seeks, 0) };
+    let banner = String::from_utf8_lossy(&out.stderr);
+    let input = video_stream_ordinal(&banner);
+    let decoder = parse_video_decoder(&banner);
     let mode = pass_mode_for(decoder.as_deref());
     if mode == PassMode::SeekPerTile {
         log::info!(
@@ -606,7 +635,7 @@ fn probe_pass_mode(video_path: &Path) -> PassMode {
             decoder.as_deref().unwrap_or("?")
         );
     }
-    mode
+    (mode, input)
 }
 
 /// The error `generate_with_progress` returns when its ffmpeg pass was killed
@@ -1017,11 +1046,18 @@ enum TileRun {
     Failed(String),
 }
 
+/// The file a pass reads and which of its video streams is the video.
+struct TileSource<'a> {
+    path: &'a Path,
+    /// `0:v:N` — see `video_stream_ordinal`.
+    video: usize,
+}
+
 /// One short `-noaccurate_seek` ffmpeg for the frame at `at` seconds, written to
 /// `file`. Shared by the per-tile pass and the seek pass's repair of the tiles it
 /// left empty.
 fn extract_one_tile(
-    video_path: &Path,
+    source: &TileSource,
     at: f64,
     scale: &str,
     threads: &str,
@@ -1036,6 +1072,7 @@ fn extract_one_tile(
         return TileRun::Abandoned;
     }
     let at = format!("{:.4}", at);
+    let map = format!("0:v:{}", source.video);
     let mut cmd = ffmpeg_command();
     cmd.args([
         "-hide_banner", "-loglevel", "error", "-y",
@@ -1045,7 +1082,9 @@ fn extract_one_tile(
         // The keyframe is also what the seek pass shows for this slot.
         "-noaccurate_seek",
         "-ss", &at,
-        "-i", &video_path.to_string_lossy(),
+        "-i", &source.path.to_string_lossy(),
+        // The real video, never the cover art (`video_stream_ordinal`).
+        "-map", &map,
         "-an",
         "-frames:v", "1",
         "-vf", scale,
@@ -1178,7 +1217,9 @@ fn generate(
     // undoes it, rounded to even for yuvj420p; `setsar=1` then stops the encoder
     // recording a non-square ratio that nothing downstream reads anyway.
     let scale = format!("scale={w}:trunc({w}/dar/2)*2,setsar=1", w = g.tile_w);
-    let mode = match mode_override.unwrap_or_else(|| probe_pass_mode(video_path)) {
+    let (probed_mode, video) = probe_source(video_path);
+    let source = TileSource { path: video_path, video };
+    let mode = match mode_override.unwrap_or(probed_mode) {
         // An ffconcat entry is one line, so a path with a line break can't be listed.
         PassMode::Seeks if video_path.to_string_lossy().contains(['\n', '\r']) => PassMode::SeekPerTile,
         m => m,
@@ -1227,9 +1268,11 @@ fn generate(
             // from the files by number once the run is done. A spot that yields nothing
             // leaves a hole rather than shifting later frames, and a second keyframe
             // inside the 1 ms cut would just overwrite its own slot's file.
+            // The input is named (`video_stream_ordinal`): unlabeled, it bound to a
+            // file's cover art, and every tile was that one picture.
             let pick = format!(
-                "settb=1,setpts='round(T/{slot})+1',{scale}[strip]",
-                slot = CONCAT_SLOT_SECS, scale = scale
+                "[0:v:{video}]settb=1,setpts='round(T/{slot})+1',{scale}[strip]",
+                video = source.video, slot = CONCAT_SLOT_SECS, scale = scale
             );
             let mut cmd = ffmpeg_command();
             cmd.args([
@@ -1308,7 +1351,7 @@ fn generate(
                     let tile = start_tile + n - 1;
                     let file = fdir.join(format!("{:03}.jpg", n));
                     match extract_one_tile(
-                        video_path, tile_time(&g, duration_secs, tile), &scale, &threads,
+                        &source, tile_time(&g, duration_secs, tile), &scale, &threads,
                         &file, track_path, cancellable,
                     ) {
                         TileRun::Written => {
@@ -1354,7 +1397,7 @@ fn generate(
                 // `tile_frames` and the progress events read both alike.
                 let file = fdir.join(format!("{:03}.jpg", n + 1));
                 match extract_one_tile(
-                    video_path, tile_time(&g, duration_secs, tile), &scale, &threads,
+                    &source, tile_time(&g, duration_secs, tile), &scale, &threads,
                     &file, track_path, cancellable,
                 ) {
                     TileRun::Written => {}
@@ -2666,6 +2709,37 @@ mod tests {
         assert_eq!(parse_video_decoder("no streams at all"), None);
     }
 
+    /// Cover art is a video stream too, and often stream 0 (a WMV, verbatim from the
+    /// gyan.dev build). The seek pass must name the real one — over the concat
+    /// demuxer an unlabeled input took the cover, and every tile was that picture —
+    /// and the decoder probe must read the real stream's line, not the cover's.
+    #[test]
+    fn test_the_seek_pass_reads_the_video_not_its_cover_art() {
+        let wmv = "Input #0, asf, from 'In control.wmv':\n  \
+            Stream #0:0: Video: mjpeg (Baseline), yuvj420p(pc, bt470bg/unknown/unknown), 1280x720, 90k tbr, 90k tbn (attached pic)\n  \
+            Stream #0:1: Video: wmv3 (Main) (WMV3 / 0x33564D57), yuv420p, 1280x720, 2200 kb/s, 30 fps, 30 tbr, 1k tbn\n  \
+            Stream #0:2: Audio: wmapro (b[1][0][0] / 0x0162), 48000 Hz, stereo, fltp, 128 kb/s";
+        assert_eq!(video_stream_ordinal(wmv), 1);
+        assert_eq!(parse_video_decoder(wmv).as_deref(), Some("Main"));
+
+        // Only stream lines count: a metadata value containing "Video: " must not
+        // shift the ordinal onto a stream that doesn't exist.
+        let titled = "Input #0, matroska,webm, from 'x.mkv':\n  Metadata:\n    \
+            title           : Video: the making of\n  \
+            Stream #0:0: Video: h264 (High), yuv420p, 1920x1080";
+        assert_eq!(video_stream_ordinal(titled), 0);
+        assert_eq!(parse_video_decoder(titled).as_deref(), Some("High"));
+
+        let av1_with_cover = "  Stream #0:0: Video: png, rgb24, 600x600 (attached pic)\n  \
+            Stream #0:1: Video: av1 (libaom-av1) (Main) (av01 / 0x31307661), yuv420p";
+        assert_eq!(pass_mode_for(parse_video_decoder(av1_with_cover).as_deref()), PassMode::SeekPerTile);
+
+        let plain = "  Stream #0:0: Video: h264 (High), yuv420p, 1920x1080\n  Stream #0:1: Audio: aac";
+        assert_eq!(video_stream_ordinal(plain), 0);
+        // Nothing readable: the first video stream, as before.
+        assert_eq!(video_stream_ordinal(""), 0);
+    }
+
     /// The per-tile pass must produce the same board the seek pass does: same
     /// geometry, same sheet size, and each tile sampling its own moment. The block
     /// clip's brightness encodes its own timeline, so tile greys are compared tile by
@@ -2741,7 +2815,7 @@ mod tests {
         let dur = crate::video_frames::get_video_duration(&f).expect("duration");
         let dir = tempfile::tempdir().unwrap();
         let track_path = format!("file://{}", f.to_string_lossy());
-        let mode = probe_pass_mode(&f);
+        let (mode, _) = probe_source(&f);
         let started = std::time::Instant::now();
         let b = generate_with_progress(dir.path(), &track_path, &f, dur, None, |_, _| {}).expect("generate");
         let sheet = image::open(&b.sheets[0]).expect("sheet").to_rgb8();
