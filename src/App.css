@@ -821,57 +821,38 @@
   animation: row-in 200ms var(--ease-out-quart) both;
 }
 
+/* Row states (owner pick, 2026-12-07, "option A"): the accent means PLAYING
+   and nothing else. Hover and selection are neutral greys mixed from the
+   skin's text colour, so they read the same in every skin and never share a
+   hue with the playing row. The earlier solid-accent selection (2026-11-29)
+   put the accent on both the selection block and the playing row's pill, and
+   the eye matched them by colour. Hover used to be --bg-hover, which in
+   several skins is itself a dull accent. */
+:root {
+  --row-hover: color-mix(in srgb, var(--text-primary) 7%, transparent);
+  --row-selected: color-mix(in srgb, var(--text-primary) 17%, transparent);
+  --row-selected-hover: color-mix(in srgb, var(--text-primary) 22%, transparent);
+  /* The keyboard cursor: a thin neutral ring, not the accent. */
+  --row-cursor-ring: color-mix(in srgb, var(--text-primary) 55%, transparent);
+}
+
 .track-row:hover,
 .entity-table-row:hover,
 .track-row.highlighted,
 .entity-table-row.highlighted {
-  background: var(--bg-hover);
+  background: var(--row-hover);
 }
 
-/* Selection is a solid accent block (owner pick, 2026-11-29). The playing row
-   has no fill at all (it carries a "Playing" badge), so the two can no longer
-   be mistaken for two shades of the same tint. Everything on a selected row
-   switches to the skin's on-accent colour — secondary columns a step quieter;
-   the like icon keeps its shape (filled / outline / ban) but loses its hue,
-   which wouldn't read on the accent. */
 .track-row.selected,
 .entity-table-row.selected,
 .entity-list-item.selected {
-  background: var(--accent);
-  color: var(--accent-text);
+  background: var(--row-selected);
 }
 
 .track-row.selected:hover,
 .entity-table-row.selected:hover,
 .entity-list-item.selected:hover {
-  background: color-mix(in srgb, var(--accent) 88%, var(--text-primary));
-}
-
-.track-row.selected > span,
-.entity-table-row.selected > span,
-.entity-list-item.selected .entity-list-secondary,
-.entity-list-item.selected .entity-list-count,
-.track-row.selected .popularity-count,
-.track-row.selected .track-missing-badge {
-  color: color-mix(in srgb, var(--accent-text) 80%, transparent);
-}
-
-.track-row.selected > .col-title,
-.track-row.selected .track-link:hover,
-.entity-table-row.selected > .entity-table-name,
-.entity-list-item.selected .entity-list-name,
-.track-row.selected .ds-like-control .ds-like-status,
-.entity-table-row.selected .ds-like-control .ds-like-status,
-.entity-list-item.selected .ds-like-control .ds-like-status {
-  color: var(--accent-text);
-}
-
-.track-row.selected .popularity-fill {
-  background: var(--accent-text);
-}
-
-.track-row.selected .track-missing-badge {
-  border-color: color-mix(in srgb, var(--accent-text) 45%, transparent);
+  background: var(--row-selected-hover);
 }
 
 /* The outline around the rows an open right-click menu acts on
@@ -910,48 +891,32 @@
   box-shadow: inset 2px 0 0 var(--menu-target-ring), inset -2px 0 0 var(--menu-target-ring);
 }
 
-/* "Playing" / "Paused" on the playing row (NowPlayingBadge) — every track
-   list, list mode and the queue. Words in a pill rather than a tint or an
-   animated icon (owner pick, 2026-11-29). Paused is the outline. On a
-   selected row it inverts, so it still stands out on the solid accent. */
-.now-playing-badge {
+/* The playing row's mark (NowPlayingMark): a static ▶, or ❚❚ while paused,
+   in the accent, beside an accent title. No fill, no pill, nothing animates
+   (owner pick, 2026-12-07). In track tables it takes the # cell's place; with
+   no # column it sits before the title; in the queue it is drawn on the
+   cover. */
+.now-playing-mark {
   flex-shrink: 0;
-  margin-left: 6px;
-  padding: 0 7px;
-  border-radius: var(--ds-radius-pill);
-  font-size: var(--fs-2xs);
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  line-height: 16px;
-  text-transform: uppercase;
-  white-space: nowrap;
-  background: var(--accent);
-  color: var(--accent-text);
-}
-
-.now-playing-badge.is-paused {
-  background: transparent;
-  color: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--accent);
-}
-
-.selected .now-playing-badge {
-  background: var(--accent-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: var(--accent);
 }
 
-.selected .now-playing-badge.is-paused {
-  background: transparent;
-  color: var(--accent-text);
-  box-shadow: inset 0 0 0 1px var(--accent-text);
+.now-playing-mark svg {
+  width: 10px;
+  height: 10px;
+  display: block;
 }
 
-/* The queue's title line already spaces its items with a gap. */
-.queue-item-line1 .now-playing-badge {
-  margin-left: 0;
+/* Before the title (no # column, list mode). */
+.col-title-main > .now-playing-mark,
+.entity-list-name-row > .now-playing-mark {
+  margin-right: 6px;
 }
 
-/* List mode: the title and its badge share the name line. */
+/* List mode: the mark and the title share the name line. */
 .entity-list-name-row {
   display: flex;
   align-items: center;
@@ -965,6 +930,7 @@
 
 .entity-list-item.playing .entity-list-name {
   font-weight: 600;
+  color: var(--accent);
 }
 
 .entity-table-like {
@@ -1041,7 +1007,7 @@
 }
 
 .entity-list-item:hover {
-  background: var(--bg-hover);
+  background: var(--row-hover);
 }
 
 .entity-list-content {
@@ -1058,7 +1024,7 @@
 }
 
 .entity-list-item.highlighted {
-  background: var(--bg-hover);
+  background: var(--row-hover);
 }
 
 .entity-list-img {

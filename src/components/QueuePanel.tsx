@@ -14,7 +14,7 @@ import { resolveTrackImage } from "../utils/trackImage";
 import { useImageCache } from "../hooks/useImageCache";
 import { useFlipList } from "../hooks/useFlipList";
 import { useQueueVideoFrames, shelfVideoKey } from "../hooks/useShelfVideoFrames";
-import { NowPlayingBadge } from "./NowPlayingBadge";
+import { NowPlayingMark } from "./NowPlayingMark";
 import { armMenuTarget, menuTargetClass, useActiveMenuTarget } from "../utils/menuTarget";
 import { TrackArtFallback } from "./TrackArtFallback";
 import { LikeDislikeButtons } from "./LikeDislikeButtons";
@@ -159,6 +159,7 @@ const QueueRow = memo(function QueueRow({
             entityFallback={visible ? getEntityImage : null}
             track={t}
           />
+          {isCurrent && <NowPlayingMark paused={!isPlaying} />}
         </div>
         <div
           className="queue-item-info"
@@ -172,8 +173,8 @@ const QueueRow = memo(function QueueRow({
                 title={resolving.error ? `${resolving.error} · Trying ${resolving.trying}…` : `Trying ${resolving.trying}…`}
               />
             ) : null}
+            {isCurrent && <NowPlayingMark paused={!isPlaying} />}
             <span className="queue-item-title">{t.title}</span>
-            {isCurrent && <NowPlayingBadge paused={!isPlaying} />}
             <span className="queue-item-duration">{formatDuration(t.duration_secs)}</span>
           </div>
           <div className="queue-item-line2">
@@ -548,7 +549,7 @@ export function QueuePanel({
     setSelected: setSelectedIndices,
     enabled: !collapsed,
     startIndex: () => (queueIndex >= 0 ? queueIndex : 0),
-    onEnter: (i) => { const t = queue[i]; if (t) onPlay(t, i); },
+    onEnter: (i) => { const t = queue[i]; if (t) { setSelectedIndices(new Set()); onPlay(t, i); } },
   });
   // A click on the blank space below the rows drops the selection.
   useClearSelectionOnEmptyClick(queueListRef, {
@@ -727,7 +728,13 @@ export function QueuePanel({
   const latestRef = useRef({ selectedIndices, onPlay, onTogglePlayPause, onStartRadio, onLocateTrack, onToggleLike, onToggleDislike, onMoveMultiple, onContextMenu, onShowFailure, onShowSource, onNavigateToArtist, onNavigateToAlbum });
   useAssignRef(latestRef, { selectedIndices, onPlay, onTogglePlayPause, onStartRadio, onLocateTrack, onToggleLike, onToggleDislike, onMoveMultiple, onContextMenu, onShowFailure, onShowSource, onNavigateToArtist, onNavigateToAlbum });
 
-  const rowPlay = useCallback((t: QueueTrack, i: number) => latestRef.current.onPlay(t, i), []);
+  // Playing a row clears the selection, as in the track lists: left behind, the
+  // grey block would keep marking the song that just ended.
+  const rowPlay = useCallback((t: QueueTrack, i: number) => {
+    setSelectedIndices(new Set());
+    lastClickedIndexRef.current = null;
+    latestRef.current.onPlay(t, i);
+  }, []);
   const rowTogglePlayPause = useCallback(() => latestRef.current.onTogglePlayPause(), []);
   const rowStartRadio = useCallback((t: QueueTrack) => latestRef.current.onStartRadio?.(t), []);
   const rowLocateTrack = useCallback((t: QueueTrack) => latestRef.current.onLocateTrack?.(t), []);

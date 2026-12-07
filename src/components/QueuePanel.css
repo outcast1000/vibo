@@ -384,20 +384,37 @@
 }
 
 .queue-item:hover {
-  background: var(--bg-hover);
+  background: var(--row-hover);
 }
 
-/* The playing row is marked by its "Playing" / "Paused" badge and a bold
-   title — no fill: the row background belongs to the selection, and two tints
-   of one accent were what made the two hard to tell apart. */
+/* The playing row: an accent title and the ▶ / ❚❚ mark on its cover
+   (NowPlayingMark), no fill. The accent means "playing" and nothing else;
+   hover and selection are neutral greys (owner pick, 2026-12-07). */
 .queue-item.queue-current {
-  /* Always rendered: under content-visibility: auto its badge could miss a
+  /* Always rendered: under content-visibility: auto its mark could miss a
      play/pause repaint. One row, so large queues stay cheap. */
   content-visibility: visible;
 }
 
 .queue-item.queue-current .queue-item-title {
   font-weight: 600;
+  color: var(--accent);
+}
+
+/* The mark on the playing row's cover: a dark scrim so the white glyph reads
+   on any artwork. */
+.queue-item-art-wrapper > .now-playing-mark {
+  position: absolute;
+  inset: 0;
+  border-radius: 4px;
+  background: rgb(0 0 0 / 0.5);
+  color: #fff;
+  pointer-events: none;
+}
+
+.queue-item-art-wrapper > .now-playing-mark svg {
+  width: 14px;
+  height: 14px;
 }
 
 /* The resolve status and the failure note take the same trailing slot as
@@ -421,31 +438,14 @@
   border-color: var(--error);
 }
 
-/* Selection is a solid accent block (owner pick, 2026-11-29): it can't be
-   mistaken for the playing row, which has no fill at all. Everything on the
-   row switches to the skin's on-accent colour. */
+/* Selection: a neutral grey fill (shared tokens in App.css); the text keeps
+   its own colours. */
 .queue-item.selected {
-  background: var(--accent);
-  color: var(--accent-text);
+  background: var(--row-selected);
 }
 
 .queue-item.selected:hover {
-  background: color-mix(in srgb, var(--accent) 88%, var(--text-primary));
-}
-
-.queue-item.selected .queue-item-artist-album,
-.queue-item.selected .queue-item-artist,
-.queue-item.selected .queue-item-album,
-.queue-item.selected .queue-item-sep,
-.queue-item.selected .queue-item-duration,
-.queue-item.selected .queue-item-size {
-  color: color-mix(in srgb, var(--accent-text) 80%, transparent);
-}
-
-/* The like icon keeps its shape (filled / outline / ban) but not its hue,
-   which wouldn't read on the accent. */
-.queue-item.selected .ds-like-control .ds-like-status {
-  color: var(--accent-text);
+  background: var(--row-selected-hover);
 }
 
 .queue-item.queue-current.selected {
@@ -957,6 +957,8 @@
 
 @container queue (min-width: 270px) {
   .queue-item-art-wrapper { display: block; }
+  /* The cover carries the playing mark from here on. */
+  .queue-item-line1 > .now-playing-mark { display: none; }
 }
 
 @container queue (min-width: 330px) {

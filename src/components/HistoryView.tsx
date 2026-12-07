@@ -44,7 +44,7 @@ import { EntityArtFallback } from "./EntityArtFallback";
 import { ViewModeToggle } from "./ViewModeToggle";
 import { SortButton, LoadMoreSentinel, PlayAllButton } from "./search/searchShared";
 import "./TrackList.css";
-import { NowPlayingBadge } from "./NowPlayingBadge";
+import { NowPlayingMark } from "./NowPlayingMark";
 import { useMenuTarget } from "../utils/menuTarget";
 import "./HistoryView.css";
 
@@ -633,12 +633,12 @@ export function HistoryView({
               onDoubleClick={() => playRows(rows, i)}
               onContextMenu={(e) => handleContextMenu(e, i)}
             >
-              {!isRecent && <span className="col-num">{(t as HistoryMostPlayed).rank}</span>}
+              {!isRecent && <span className="col-num">{isPlayingRow(t) ? <NowPlayingMark paused={!playing} /> : (t as HistoryMostPlayed).rank}</span>}
               <span className="col-like">{likeFor(t)}</span>
               <span className="col-title">
                 <span className="col-title-main">
+                  {isRecent && isPlayingRow(t) && <NowPlayingMark paused={!playing} />}
                   <span className="col-title-text" title={t.display_title}>{t.display_title}</span>
-                  {isPlayingRow(t) && <NowPlayingBadge paused={!playing} />}
                   {ghost && <span className="track-missing-badge">Not in library</span>}
                 </span>
                 <RowHoverActions onPlay={() => playOne(t)} onEnqueue={() => enqueueOne(t)} onStartRadio={radioFor(t)} onDetails={() => openTrackPage(t)} />

@@ -7,7 +7,7 @@ import { isPlayingLibraryRow } from "../queueEntry";
 import { trackLikeId } from "../utils/likeReconcile";
 import { LikeDislikeButtons } from "./LikeDislikeButtons";
 import { RowHoverActions } from "./RowHoverActions";
-import { NowPlayingBadge } from "./NowPlayingBadge";
+import { NowPlayingMark } from "./NowPlayingMark";
 import { armMenuTarget, menuTargetClass, useActiveMenuTarget } from "../utils/menuTarget";
 import { showNativeMenu, type MenuItemSpec } from "../nativeMenu";
 import { useAssignRef, useLatestRef } from "../hooks/useLatestRef";
@@ -770,6 +770,8 @@ const TrackRow = memo(function TrackRow({
   visibleColumns, presence, popularity, maxPopularity, popularitySource, handlers,
 }: TrackRowProps) {
   const showRowActions = presence.play || presence.enqueue;
+  // The playing mark takes the # cell when it is shown, else it leads the title.
+  const hasNumColumn = visibleColumns.some(c => c.id === "num");
 
   function renderCell(col: ColumnConfig) {
     switch (col.id) {
@@ -789,7 +791,7 @@ const TrackRow = memo(function TrackRow({
       case "num": {
         return (
           <span key="num" className="col-num">
-            {isVideoTrack(t) ? "🎬" : (t.track_number || index + 1)}
+            {isCurrent ? <NowPlayingMark paused={paused} /> : isVideoTrack(t) ? "🎬" : (t.track_number || index + 1)}
           </span>
         );
       }
@@ -797,8 +799,8 @@ const TrackRow = memo(function TrackRow({
         return (
           <span key="title" className="col-title">
             <span className="col-title-main">
+              {isCurrent && !hasNumColumn && <NowPlayingMark paused={paused} />}
               <span className="col-title-text">{t.title}</span>
-              {isCurrent && <NowPlayingBadge paused={paused} />}
             </span>
             {showRowActions && (
               <RowHoverActions
@@ -893,6 +895,7 @@ interface MissingRowProps {
  *  keyboard cursor. */
 const MissingRow = memo(function MissingRow({ row, isCurrent, paused, menuClass, visibleColumns, presence, maxPopularity, popularitySource, handlers }: MissingRowProps) {
   const t = row.track;
+  const hasNumColumn = visibleColumns.some(c => c.id === "num");
   function renderCell(col: ColumnConfig) {
     switch (col.id) {
       case "like":
@@ -910,13 +913,13 @@ const MissingRow = memo(function MissingRow({ row, isCurrent, paused, menuClass,
           </span>
         );
       case "num":
-        return <span key="num" className="col-num">{row.number ?? ""}</span>;
+        return <span key="num" className="col-num">{isCurrent ? <NowPlayingMark paused={paused} /> : (row.number ?? "")}</span>;
       case "title":
         return (
           <span key="title" className="col-title">
             <span className="col-title-main">
+              {isCurrent && !hasNumColumn && <NowPlayingMark paused={paused} />}
               <span className="col-title-text">{t.title}</span>
-              {isCurrent && <NowPlayingBadge paused={paused} />}
               <span className="track-missing-badge">Not in library</span>
             </span>
             <RowHoverActions

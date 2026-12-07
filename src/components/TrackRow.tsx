@@ -10,7 +10,7 @@
 // every surface's reveal rule (`.<row>:hover .row-hover-actions`) is a
 // descendant selector and still matches.
 import type { ReactNode } from "react";
-import { NowPlayingBadge } from "./NowPlayingBadge";
+import { NowPlayingMark } from "./NowPlayingMark";
 import { useEffect, useState } from "react";
 import { VideoRowThumb } from "./VideoRowThumb";
 import { RowHoverActions, type RowHoverActionsProps } from "./RowHoverActions";
@@ -120,8 +120,8 @@ export function TrackRow({
               to read the rest of a long one. Costs nothing when it fits. */}
           {playing ? (
             <span className="entity-list-name-row">
+              <NowPlayingMark paused={paused} />
               <span className="entity-list-name" title={title}>{title}</span>
-              <NowPlayingBadge paused={paused} />
             </span>
           ) : (
             <span className="entity-list-name" title={title}>{title}</span>

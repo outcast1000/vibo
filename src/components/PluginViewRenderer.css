@@ -527,33 +527,17 @@
 }
 
 .ptr-row:hover {
-  background: var(--bg-hover);
+  background: var(--row-hover);
 }
 
-/* Selection matches the library list (.track-row.selected, App.css): a solid
-   accent block with the text in the on-accent colour. */
+/* Selection matches the library list (.track-row.selected, App.css): a
+   neutral grey fill; the text keeps its own colours. */
 .ptr-row-selected {
-  background: var(--accent);
-  color: var(--accent-text);
+  background: var(--row-selected);
 }
 
 .ptr-row-selected:hover {
-  background: color-mix(in srgb, var(--accent) 88%, var(--text-primary));
-}
-
-.ptr-row-selected .entity-list-name,
-.ptr-row-selected .ds-like-control .ds-like-status {
-  color: var(--accent-text);
-}
-
-.ptr-row-selected .entity-list-secondary,
-.ptr-row-selected .entity-list-count {
-  color: color-mix(in srgb, var(--accent-text) 80%, transparent);
-}
-
-/* The keyboard cursor's accent ring would vanish on the accent fill. */
-.ptr-row-selected.ptr-row-active:not(.menu-target) {
-  box-shadow: inset 0 0 0 2px var(--accent-text);
+  background: var(--row-selected-hover);
 }
 
 /* Library-style selectable listbox: click/Cmd/Shift multi-select replaces the
@@ -621,10 +605,10 @@
   overflow-wrap: anywhere;
 }
 
-/* Keyboard cursor row (aria-activedescendant): the library's full inset accent
+/* Keyboard cursor row (aria-activedescendant): the library's thin neutral
    ring (.track-row.active), not a left rail. */
 .ptr-row-active {
-  box-shadow: inset 0 0 0 2px var(--accent);
+  box-shadow: inset 0 0 0 1.5px var(--row-cursor-ring);
   border-radius: var(--ds-radius);
 }
 
