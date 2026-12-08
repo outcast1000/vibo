@@ -5,6 +5,7 @@ import { isVideoTrack } from "../utils";
 import { schemeOf, worthGeneratingStoryboard, type Storyboard } from "../utils/storyboard";
 import { useLatestRef } from "./useLatestRef";
 import { mediaServerOf } from "../queueEntry";
+import { waitWhileOpening, pokeOpeningWaiters } from "../playback/startGate";
 
 interface StoryboardResult {
   status: string; // "ok" | "unavailable" | "unsupported" | "cancelled"
@@ -69,8 +70,10 @@ let nextRequestId = 0;
  *   storyboard (YouTube ships sprite sheets, so nothing is decoded or re-streamed).
  * - `file://` runs one local ffmpeg pass, cache-read first then generate on a miss.
  *
- * Generation starts when the track starts rather than on first hover — it's fast but
- * a user already hovering the seek bar wants the tile now.
+ * Generation starts when the track starts playing rather than on first hover — it's
+ * fast but a user already hovering the seek bar wants the tile now. Not while the
+ * player is still opening the file, though: the pass waits for the engine's first
+ * frame (`playback/startGate.ts`) so the two don't compete for the same reads.
  *
  * Returns null for audio, for sources with no storyboard, and when ffmpeg is missing.
  * Callers treat null as "no preview" and keep the plain time bubble.
@@ -153,6 +156,15 @@ export function useStoryboard(
       if (!worthGeneratingStoryboard(durationRef.current)) {
         setState({ board: null, status: "unsupported", partial: null });
         return;
+      }
+      // A play still opening this file goes first: the pass decodes the same
+      // file, and reading it alongside the player's open doubles the reads on a
+      // slow disk or share right when the first frame needs them. Waits only
+      // for a file being opened by the player (any track, any surface asking);
+      // a source-published sheet decodes nothing and doesn't wait.
+      if (!sourcePublished) {
+        await waitWhileOpening(target, () => cancelled);
+        if (cancelled) return;
       }
       // Generation streams the frames it has extracted so far, so the filmstrip can
       // fill in progressively. Subscribed before the extract invoke so no early
@@ -250,6 +262,8 @@ export function useStoryboard(
 
     return () => {
       cancelled = true;
+      // Lets a pass still waiting for the player's open notice it is unwanted.
+      pokeOpeningWaiters();
       unlistenPartial?.();
       if (pending) {
         invoke("cancel_storyboard", pending).catch(e =>

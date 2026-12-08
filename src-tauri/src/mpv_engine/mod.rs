@@ -474,6 +474,11 @@ struct EngineState {
     expecting_start: [bool; 2],
     /// Seek to apply once the active deck's file is loaded.
     pending_seek: Option<f64>,
+    /// The explicit play still waiting for its first frame (or first audio):
+    /// its key and when `play` was asked. Taken at the first `PlaybackRestart`
+    /// to log how long the open took; a new play finding it still set logs
+    /// that the previous one never started.
+    open_started: Option<(String, Instant)>,
     duration: Option<f64>,
     /// User volume (0..1) and mute — the ramp thread scales from these.
     volume: f64,
@@ -509,6 +514,55 @@ struct EngineState {
     /// Bumped when a fade starts or is snapped; a ramp whose generation is
     /// stale exits without touching the decks.
     fade_gen: u64,
+}
+
+/// An open slower than this is logged as a warning (local files start in
+/// well under a second; a stream or a share that takes longer is worth seeing).
+const SLOW_START: Duration = Duration::from_secs(3);
+
+/// Log how long the current track's explicit play took to reach its first
+/// `PlaybackRestart` (first frame on screen for video, first audio otherwise).
+/// Only the first restart after a play counts — later ones are seeks.
+fn log_time_to_start(state: &Mutex<EngineState>, key: &str, has_video: bool) {
+    let started = {
+        let mut st = state.lock().unwrap();
+        match &st.open_started {
+            Some((k, _)) if k == key => st.open_started.take(),
+            _ => None,
+        }
+    };
+    let Some((_, at)) = started else { return };
+    let elapsed = at.elapsed();
+    let what = if has_video { "first frame" } else { "started" };
+    if elapsed >= SLOW_START {
+        log::warn!("mpv-engine: key={key} {what} after {} ms (slow)", elapsed.as_millis());
+    } else {
+        log::info!("mpv-engine: key={key} {what} after {} ms", elapsed.as_millis());
+    }
+}
+
+/// What kind of source a play URL is, for the log — never the path itself
+/// (file names are personal, and a `split(':')` of `D:\…` read as scheme `D`
+/// while a share path printed whole).
+fn source_kind(url: &str) -> &str {
+    let b = url.as_bytes();
+    if url.starts_with(r"\\") || url.starts_with("//") {
+        return "share";
+    }
+    if (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b.len() == 2 || b[2] == b'\\' || b[2] == b'/'))
+        || url.starts_with('/')
+    {
+        return "file";
+    }
+    match url.split_once(':') {
+        Some((scheme, _))
+            if !scheme.is_empty()
+                && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')) =>
+        {
+            scheme
+        }
+        _ => "file",
+    }
 }
 
 struct Deck {
@@ -866,7 +920,7 @@ impl Engine {
         muted: bool,
         video: bool,
     ) -> Result<(), String> {
-        log::info!("mpv-engine: play key={track_key} video={video} audio_track={} url_scheme={}", audio_url.is_some(), url.split(':').next().unwrap_or("(path)"));
+        log::info!("mpv-engine: play key={track_key} video={video} audio_track={} source={}", audio_url.is_some(), source_kind(url));
         if video {
             #[cfg(any(target_os = "macos", windows))]
             self.ensure_video_layer()?;
@@ -894,6 +948,15 @@ impl Engine {
             st.expecting_start[active] = true;
             st.pending_seek = seek_secs.filter(|s| *s > 0.1);
             st.duration = None;
+            if let Some((prev, at)) = st.open_started.replace((track_key.to_string(), Instant::now())) {
+                // The previous play never showed a frame or made a sound before
+                // this one replaced it — the "skipped because nothing happened"
+                // case. Worth a line: nothing else records it.
+                log::warn!(
+                    "mpv-engine: key={prev} replaced after {} ms without starting",
+                    at.elapsed().as_millis()
+                );
+            }
             (active, had_xfade || video, out)
         };
         let standby = 1 - active;
@@ -1225,6 +1288,12 @@ impl Engine {
             st.duration = None;
             st.current_load = None;
             st.device_busy = None;
+            if let Some((key, at)) = st.open_started.take() {
+                log::warn!(
+                    "mpv-engine: key={key} stopped after {} ms without starting",
+                    at.elapsed().as_millis()
+                );
+            }
         }
         self.set_video_layer_visible(false);
         let mut result = Ok(());
@@ -1934,6 +2003,7 @@ fn run_event_loop(
                 };
                 if let Some(key) = key {
                     let has_video = client.get_property::<bool>("vo-configured").unwrap_or(false);
+                    log_time_to_start(&state, &key, has_video);
                     sink(
                         "engine-playback-restart",
                         json!({ "trackKey": key, "hasVideo": has_video }),
@@ -2103,6 +2173,24 @@ fn run_event_loop(
                     let load_pending = st.expecting_start[deck];
                     if deck == st.active {
                         st.gapless_key = None;
+                        // The open this failure ends never started: say so now,
+                        // or the next play reports it as "replaced without
+                        // starting". Not while a newer load is pending — then
+                        // the open on record is that newer play's.
+                        if !load_pending {
+                            let failed = match (&st.current_key, &st.open_started) {
+                                (Some(k), Some((open, _))) => k == open,
+                                _ => false,
+                            };
+                            if failed {
+                                if let Some((open, at)) = st.open_started.take() {
+                                    log::warn!(
+                                        "mpv-engine: key={open} failed after {} ms without starting",
+                                        at.elapsed().as_millis()
+                                    );
+                                }
+                            }
+                        }
                         ("active", st.current_key.take(), load_pending)
                     } else {
                         // Standby arming failure — report the armed key so the
@@ -2175,6 +2263,29 @@ mod tests {
     /// What mpv actually plays at, given the property value we send it.
     fn mpv_applied_gain(property: f64) -> f64 {
         (property / 100.0).powi(3)
+    }
+
+    #[test]
+    fn test_source_kind_names_the_kind_never_the_path() {
+        assert_eq!(source_kind(r"D:\Videos\clip.mp4"), "file");
+        assert_eq!(source_kind("D:/Videos/clip.mp4"), "file");
+        assert_eq!(source_kind("/Users/me/Music/a.flac"), "file");
+        assert_eq!(source_kind(r"\\nas\share\Videos/a.mp4"), "share");
+        assert_eq!(source_kind("//nas/share/a.mp4"), "share");
+        assert_eq!(source_kind("https://example.com/a.mp3"), "https");
+        assert_eq!(source_kind("slice://0-10@/tmp/a.mixtape"), "slice");
+        assert_eq!(source_kind("relative name: with colon.mp3"), "file");
+    }
+
+    #[test]
+    fn test_time_to_start_counts_only_the_first_restart_of_its_play() {
+        let state = Mutex::new(EngineState::default());
+        state.lock().unwrap().open_started = Some(("q:1".into(), Instant::now()));
+        // A restart for another key (a stale deck) leaves the pending open alone.
+        log_time_to_start(&state, "q:2", true);
+        assert!(state.lock().unwrap().open_started.is_some());
+        log_time_to_start(&state, "q:1", true);
+        assert!(state.lock().unwrap().open_started.is_none(), "taken at the first restart");
     }
 
     #[test]

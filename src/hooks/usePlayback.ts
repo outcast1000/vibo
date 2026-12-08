@@ -46,6 +46,7 @@ import { setPlaybackPosition, getPlaybackPosition } from "../playback/positionSt
 import { noteNativeFailure, clearNativeRetries, streamLadderStep, fallBackFromFailedSource } from "../playback/playbackRetry";
 import type { EqClipProtection, EqMode } from "../eqPresets";
 import { useAssignRef } from "./useLatestRef";
+import { beginOpening, endOpening } from "../playback/startGate";
 import { CHAIN_EXHAUSTED_MESSAGE, type TrackFailureStage } from "../playback/trackFailures";
 
 /** What usePlayback tells the per-entry failure record (see its last param). */
@@ -464,6 +465,8 @@ export function usePlayback(
    *  replaces or hands it over). Clears every per-session readout. */
   function endNativeSession() {
     nativeSessionRef.current = null;
+    // Whatever was opening isn't any more — release work waiting on it.
+    endOpening();
     nativePreloadedRef.current = null;
     nativeFadingRef.current = false;
     setNativeVideoActive(false);
@@ -721,6 +724,12 @@ export function usePlayback(
         // shows the desktop through the transparent window. The hole stays
         // opaque instead; a late video output re-sends with hasVideo.
         if (nativeSessionRef.current?.key !== payload.trackKey) return;
+        // The open is over: release work held for it (playback/startGate.ts).
+        // This, not the first position tick — mpv can report a position past 0
+        // before any frame (a resumed play, a stream not starting at 0), and it
+        // still restarts when paused mid-open, which never ticks. Every open,
+        // a retry or Repeat One reopening the same key included.
+        endOpening(payload.trackKey);
         if (!payload.hasVideo) return;
         markNativeVideoPresenting();
       }),
@@ -1070,6 +1079,12 @@ export function usePlayback(
     nativeFadingRef.current = false;
     nativeLastPositionRef.current = seekTo > 0 ? seekTo : 0;
     nativeSessionRef.current = { key: track.key, track };
+    // Background work on this file (the storyboard pass) waits until the
+    // engine shows its first frame — see playback/startGate.ts.
+    beginOpening(track.key, [
+      track.path,
+      engineSource.kind === "file" || engineSource.kind === "slice" ? engineSource.path : null,
+    ]);
     resetNativeVideoPresentation();
     try {
       await nativeEngine.play({
