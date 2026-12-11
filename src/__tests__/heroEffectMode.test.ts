@@ -26,21 +26,21 @@ beforeEach(() => {
 });
 
 describe("heroEffectMode store", () => {
-  it("defaults to by-artist before any load", () => {
-    expect(getHeroEffectModeSnapshot()).toBe("by-artist");
+  it("defaults to daydream before any load", () => {
+    expect(getHeroEffectModeSnapshot()).toBe("daydream");
   });
 
   it("setHeroEffectMode updates the snapshot and persists the string", () => {
-    setHeroEffectMode("daydream");
-    expect(getHeroEffectModeSnapshot()).toBe("daydream");
-    expect(setMock).toHaveBeenCalledWith("heroEffectMode", "daydream");
+    setHeroEffectMode("aurora-drift");
+    expect(getHeroEffectModeSnapshot()).toBe("aurora-drift");
+    expect(setMock).toHaveBeenCalledWith("heroEffectMode", "aurora-drift");
   });
 
   it("notifies subscribers when the value changes", () => {
     const cb = vi.fn();
     const unsub = subscribeHeroEffectMode(cb);
     cb.mockClear();
-    setHeroEffectMode("daydream");
+    setHeroEffectMode("aurora-drift");
     expect(cb).toHaveBeenCalledTimes(1);
     unsub();
   });
@@ -49,7 +49,7 @@ describe("heroEffectMode store", () => {
     const cb = vi.fn();
     const unsub = subscribeHeroEffectMode(cb);
     cb.mockClear();
-    setHeroEffectMode("by-artist"); // already default
+    setHeroEffectMode("daydream"); // already default
     expect(cb).not.toHaveBeenCalled();
     expect(setMock).not.toHaveBeenCalled();
     unsub();
@@ -66,16 +66,16 @@ describe("heroEffectMode store", () => {
 
   it("falls back to default when a removed look id is stored", async () => {
     // A user who had `worn-tape` saved before it was removed. The stored value
-    // fails isValidMode -> default by-artist.
+    // fails isValidMode -> default daydream.
     getMock.mockResolvedValueOnce("worn-tape");
     await loadHeroEffectModeForTest();
-    expect(getHeroEffectModeSnapshot()).toBe("by-artist");
+    expect(getHeroEffectModeSnapshot()).toBe("daydream");
   });
 
-  it("keeps default (by-artist) when nothing is stored", async () => {
+  it("keeps default (daydream) when nothing is stored", async () => {
     getMock.mockResolvedValueOnce(undefined);
     await loadHeroEffectModeForTest();
-    expect(getHeroEffectModeSnapshot()).toBe("by-artist");
+    expect(getHeroEffectModeSnapshot()).toBe("daydream");
   });
 
   it("does not persist the default on a fresh install", async () => {

@@ -43,7 +43,7 @@ export interface HeroLook {
   layers: HeroLayers;
 }
 
-const DEFAULT_MODE: HeroEffectMode = "by-artist";
+const DEFAULT_MODE: HeroEffectMode = "daydream";
 
 function layers(partial: Partial<HeroLayers>): HeroLayers {
   return {

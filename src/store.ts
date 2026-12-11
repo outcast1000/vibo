@@ -56,7 +56,7 @@ const STORE_DEFAULTS = {
   streamResolverOrder: null,
   webSearchOrder: null,
   minimizeToMiniPlayer: false,
-  heroEffectMode: "by-artist",
+  heroEffectMode: "daydream",
   pluginRecommendationsShown: false,
   onboardingComplete: false,
   uiZoom: 1,

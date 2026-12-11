@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { render, cleanup, fireEvent } from "@testing-library/react";
 import { DetailHero } from "../components/DetailHero";
 import { __resetHeroEffectModeForTest } from "../heroEffectMode";
-import { EFFECT_MODE_OPTIONS, resolveHeroLook, getLook } from "../heroLooks";
+import { EFFECT_MODE_OPTIONS, getLook } from "../heroLooks";
 
 vi.mock("../store", () => ({
   store: {
@@ -56,13 +56,10 @@ describe("DetailHero effect picker", () => {
     expect(EFFECT_MODE_OPTIONS).toHaveLength(11);
   });
 
-  it("defaults to by-artist and renders the resolved look's overlay + motion", () => {
+  it("defaults to Daydream and renders its overlay + motion", () => {
     const { container } = renderHero();
-    expect(getSelect(container).value).toBe("by-artist");
-    // by-artist resolves deterministically from the hero title ("Test Title").
-    const lookId = resolveHeroLook("by-artist", "Test Title", 0);
-    expect(lookId).not.toBeNull(); // by-artist never resolves to null
-    const motion = getLook(lookId!).motion;
+    expect(getSelect(container).value).toBe("daydream");
+    const motion = getLook("daydream").motion;
     expect(container.querySelector(".detail-hero-effect")).not.toBeNull();
     expect(container.querySelector(`.detail-hero.hero-motion-${motion}`)).not.toBeNull();
   });
