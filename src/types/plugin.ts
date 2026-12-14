@@ -3024,6 +3024,48 @@ export interface PluginCuesAPI {
   onChanged(handler: (change: CueSheetChange) => void): () => void;
 }
 
+/** A listening session another of the user's devices left to continue: what
+ *  it was playing, the entries around it, and where it stopped (Vibo
+ *  Community's private `GET /v1/me/session`, as the Community plugin reads
+ *  it). Entries go by name; one the other device played from a Subsonic or
+ *  Jellyfin server also names that server (`servers`, by `ref`) and the item
+ *  there, so a device on the same server plays the very same file. */
+export interface ContinuitySession {
+  deviceId: string;
+  deviceName: string;
+  state: "playing" | "paused";
+  /** Where the playing entry stopped; meaningful when `state` is `paused`. */
+  positionSecs: number;
+  /** The playing entry in `entries`. */
+  index: number;
+  /** The same entry in the other device's whole queue, of `queueLength`. */
+  queueIndex: number;
+  queueLength: number;
+  /** When the other device last updated it (unix seconds). */
+  updatedAt: number;
+  /** `address` is host[:port][/path] — no scheme, as a `subsonic://` path spells it. */
+  servers: { ref: string; kind: "subsonic" | "jellyfin"; address: string }[];
+  entries: {
+    title: string;
+    artistName: string | null;
+    albumName: string | null;
+    albumArtistName?: string | null;
+    durationSecs: number | null;
+    mediaType?: "audio" | "video" | null;
+    server?: { ref: string; itemId: string } | null;
+  }[];
+}
+
+export interface PluginContinuityAPI {
+  /** Offer the session another of the user's devices left, for the host's
+   *  "Continue from …" card (Vibo Mobile's Home). The host asks when it shows
+   *  the card; answer `null` when there is none, the user is signed out, or
+   *  the session is this device's own. One handler per plugin. No
+   *  permission: it hands the host data, it reads nothing. Not served by the
+   *  desktop yet — feature-detect. */
+  onFetch(handler: () => ContinuitySession | null | Promise<ContinuitySession | null>): () => void;
+}
+
 export interface PluginEnvAPI {
   get(key: string): Promise<string | null>;
 }
@@ -3064,6 +3106,8 @@ export interface ViboplrPluginAPI {
   assistant: PluginAssistantAPI;
   /** Read-only discovery of the other installed plugins. */
   plugins: PluginPluginsAPI;
+  /** Hand the host a session another device left to continue (Vibo Mobile). */
+  continuity?: PluginContinuityAPI;
 }
 
 // -- Gallery types --

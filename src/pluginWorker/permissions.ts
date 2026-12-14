@@ -230,6 +230,9 @@ export const PERMISSION_TABLE: Record<string, PermissionCheck | null> = {
   "nowPlayingInfo.unregisterItem": OWN,
   "nowPlayingInfo.onFetch": OWN,
 
+  // Hands the host data (a session another device left); reads nothing.
+  "continuity.onFetch": OWN,
+
   "imageProviders.onFetch": OWN,
 
   "downloads.reportProgress": OWN,
