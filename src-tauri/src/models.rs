@@ -521,6 +521,22 @@ pub struct LikeExportRow {
     pub updated_at: i64,
 }
 
+/// One like, dislike or "no rating" another device made, as a plugin hands it
+/// over (`api.library.applyLikes`), and one row of `api.library.listLikes`.
+/// By name, like `entity_likes` itself: `artist_name` is a track's artist or
+/// an album's album artist. `liked` is `1`, `-1` or (applying only) `0`;
+/// `updated_at` is when the change was made, unix seconds.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncedLike {
+    pub kind: String,
+    pub name: String,
+    #[serde(default)]
+    pub artist_name: Option<String>,
+    pub liked: i32,
+    pub updated_at: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HistoryArtistStats {
     pub history_artist_id: i64,

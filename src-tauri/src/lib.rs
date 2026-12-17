@@ -300,6 +300,8 @@ macro_rules! invoke_handler {
             commands::plugin_getenv,
             commands::plugin_record_history_plays_batch,
             commands::plugin_set_track_likes_batch,
+            commands::plugin_list_likes,
+            commands::plugin_apply_likes,
             commands::plugin_apply_tags_bulk,
             commands::info_sync_types,
             commands::info_get_types_for_entity,

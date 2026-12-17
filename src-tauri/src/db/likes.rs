@@ -394,6 +394,82 @@ impl Database {
         Ok(applied)
     }
 
+    /// Every like and dislike in the durable store by name, with when it was
+    /// set: what a plugin sending this device's likes to the user's other
+    /// devices reads (`api.library.listLikes`). A row whose metadata names
+    /// nothing (an old import) is left out — it can't be matched elsewhere.
+    pub fn list_likes_for_sync(&self) -> SqlResult<Vec<SyncedLike>> {
+        Ok(self
+            .export_all_likes()?
+            .into_iter()
+            .filter_map(|r| {
+                let meta: serde_json::Value = serde_json::from_str(r.metadata.as_deref()?).ok()?;
+                let field = |k: &str| meta.get(k).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+                let name = field("name").or_else(|| field("title"))?;
+                let artist_name = if matches!(r.kind.as_str(), "track" | "album") { field("artist_name") } else { None };
+                Some(SyncedLike { kind: r.kind, name, artist_name, liked: r.liked, updated_at: r.updated_at })
+            })
+            .collect())
+    }
+
+    /// Apply likes another device made (`api.library.applyLikes`): each one
+    /// only when it is newer than what this store has for the same entity, so
+    /// the newest change wins on every device. `liked == 0` is "no rating": it
+    /// removes a like or dislike set before it, and does nothing to an entity
+    /// with neither. The library's `.liked` mirrors follow. Returns how many
+    /// changed something. Sends no `like:changed`: the change was the user's
+    /// on another device, already sent from there.
+    pub fn apply_synced_likes(&self, rows: &[SyncedLike]) -> SqlResult<usize> {
+        let mut applied: Vec<&SyncedLike> = Vec::new();
+        {
+            let conn = self.conn.lock().unwrap();
+            let tx = conn.unchecked_transaction()?;
+            for row in rows {
+                if !matches!(row.kind.as_str(), "track" | "artist" | "album" | "tag") || row.name.trim().is_empty() {
+                    continue;
+                }
+                let key = build_entity_key(&row.kind, &row.name, row.artist_name.as_deref());
+                let have: Option<(i32, i64)> = tx
+                    .query_row(
+                        "SELECT liked, updated_at FROM entity_likes WHERE kind = ?1 AND entity_key = ?2",
+                        params![row.kind, key],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()?;
+                let newer = have.is_none_or(|(_, at)| row.updated_at > at);
+                let changed = match (row.liked.signum(), have) {
+                    (_, _) if !newer => false,
+                    (0, None) => false,
+                    (0, Some(_)) => tx.execute("DELETE FROM entity_likes WHERE kind = ?1 AND entity_key = ?2", params![row.kind, key])? > 0,
+                    (liked, _) => {
+                        let metadata = serde_json::json!({ "title": row.name, "name": row.name, "artist_name": row.artist_name }).to_string();
+                        tx.execute(
+                            "INSERT INTO entity_likes (kind, entity_key, liked, metadata, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
+                             ON CONFLICT(kind, entity_key) DO UPDATE SET liked = excluded.liked, updated_at = excluded.updated_at,
+                               metadata = COALESCE(entity_likes.metadata, excluded.metadata)",
+                            params![row.kind, key, liked, metadata, row.updated_at],
+                        )?;
+                        // A newer time with the same state is kept, but changes nothing to show.
+                        have.map(|(l, _)| l) != Some(liked)
+                    }
+                };
+                if changed {
+                    applied.push(row);
+                }
+            }
+            tx.commit()?;
+        }
+        if applied.iter().any(|r| r.kind == "track") {
+            self.reconcile_track_likes_from_entity_likes()?;
+        }
+        for row in applied.iter().filter(|r| r.kind != "track") {
+            if let Err(e) = self.mirror_entity_like_to_library(&row.kind, &row.name, row.artist_name.as_deref(), None, row.liked.signum()) {
+                log::warn!("Failed to mirror a synced {} like into the library: {}", row.kind, e);
+            }
+        }
+        Ok(applied.len())
+    }
+
     /// Create the two protected system playlists if missing, and keep their
     /// display names at the canonical value. Idempotent — runs every startup, so
     /// databases created before a rename (e.g. the legacy "Liked Songs" /
@@ -782,6 +858,40 @@ mod tests {
         assert_eq!(joga.liked, 1);
         assert_eq!(joga.updated_at, 100);
         assert!(joga.metadata.as_deref().unwrap().contains("Jóga"));
+    }
+
+    fn synced(kind: &str, name: &str, artist: Option<&str>, liked: i32, at: i64) -> SyncedLike {
+        SyncedLike { kind: kind.into(), name: name.into(), artist_name: artist.map(Into::into), liked, updated_at: at }
+    }
+
+    #[test]
+    fn synced_likes_apply_newest_wins_and_no_rating_removes() {
+        let db = test_db();
+        db.set_entity_like("track", "track:bjork:joga", 1, Some(r#"{"title":"Jóga","name":"Jóga","artist_name":"Björk"}"#), 100).unwrap();
+        db.set_entity_like("artist", "artist:bjork", -1, Some(r#"{"title":"Björk","name":"Björk"}"#), 500).unwrap();
+        let applied = db
+            .apply_synced_likes(&[
+                synced("track", "Joga", Some("Bjork"), 0, 200),       // un-liked later elsewhere: removed
+                synced("artist", "Björk", None, 1, 300),               // older than the local dislike: ignored
+                synced("album", "Homogenic", Some("Björk"), 1, 400),   // new: added
+                synced("tag", "trip hop", None, -1, 400),              // tags too
+                synced("track", "Hunter", Some("Björk"), 0, 900),      // no rating on nothing: nothing
+                synced("playlist", "x", None, 1, 900),                 // not a kind
+            ])
+            .unwrap();
+        assert_eq!(applied, 3);
+        assert_eq!(db.get_entity_like_state("track", "track:bjork:joga").unwrap(), 0);
+        assert_eq!(db.get_entity_like_state("artist", "artist:bjork").unwrap(), -1);
+        assert_eq!(db.get_entity_like_state("album", "album:bjork:homogenic").unwrap(), 1);
+        assert_eq!(db.get_entity_like_state("tag", "tag:trip hop").unwrap(), -1);
+        // Applying the same again changes nothing.
+        assert_eq!(db.apply_synced_likes(&[synced("album", "Homogenic", Some("Björk"), 1, 400)]).unwrap(), 0);
+
+        let listed = db.list_likes_for_sync().unwrap();
+        assert!(listed.contains(&synced("album", "Homogenic", Some("Björk"), 1, 400)));
+        assert!(listed.contains(&synced("artist", "Björk", None, -1, 500)));
+        assert!(listed.contains(&synced("tag", "trip hop", None, -1, 400)));
+        assert_eq!(listed.len(), 3);
     }
 
     #[test]

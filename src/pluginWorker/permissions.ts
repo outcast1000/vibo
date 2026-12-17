@@ -82,6 +82,7 @@ export const PERMISSION_TABLE: Record<string, PermissionCheck | null> = {
   "library.findTrack": need("library:read"),
   "library.planImport": need("library:read"),
   "library.getTrackLikeStates": need("library:read"),
+  "library.listLikes": need("library:read"),
   "library.onTrackAdded": need("library:read"),
   "library.onTrackRemoved": need("library:read"),
   "library.onScanComplete": need("library:read"),
@@ -97,6 +98,7 @@ export const PERMISSION_TABLE: Record<string, PermissionCheck | null> = {
   // never a song already there unless it asks for a copy.
   "library.importFile": need("library:write"),
   "library.setTrackLikesBatch": need("library:write"),
+  "library.applyLikes": need("library:write"),
 
   "playback.getCurrentTrack": need("playback:read"),
   "playback.isPlaying": need("playback:read"),

@@ -88,6 +88,7 @@ import type {
   PluginDownloadInit,
   PluginAutoContinueRequest,
   PluginDependencyInstalled,
+  SyncedLike,
 } from "../types/plugin";
 import { sanitizePluginRms, type WaveformPluginBridge } from "../waveform/pluginProvider";
 import { PLUGIN_AUTO_CONTINUE_TIMEOUT_MS, type AutoContinuePluginBridge } from "../utils/autoContinue";
@@ -1282,6 +1283,20 @@ export function usePlugins(
           async getTrackLikeStates(tracks) {
             return invoke<number[]>("get_track_like_states", {
               tracks: tracks.map(t => ({ title: t.title, artistName: t.artistName ?? null })),
+            });
+          },
+          async listLikes() {
+            return invoke<SyncedLike[]>("plugin_list_likes");
+          },
+          async applyLikes(likes) {
+            return invoke<number>("plugin_apply_likes", {
+              likes: (likes ?? []).map((l) => ({
+                kind: l.kind,
+                name: l.name,
+                artistName: l.artistName ?? null,
+                liked: l.liked,
+                updatedAt: Math.floor(l.updatedAt),
+              })),
             });
           },
           async setTrackLikesBatch(tracks) {

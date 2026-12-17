@@ -309,6 +309,28 @@ fn plugin_track_like_default() -> i32 {
     1
 }
 
+/// Every like and dislike this device has, any kind, by name and with when it
+/// was set. Backs `api.library.listLikes` (the Community plugin sending this
+/// device's likes to the user's other devices).
+#[tauri::command]
+pub async fn plugin_list_likes(state: State<'_, AppState>) -> Result<Vec<SyncedLike>, String> {
+    with_db(&state, move |db| db.list_likes_for_sync()).await
+}
+
+/// Likes the user made on another device, any kind, like / dislike / no
+/// rating, each applied only when newer than this device's own (see
+/// `Database::apply_synced_likes`). Backs `api.library.applyLikes`. Emits
+/// `entity-likes-changed { kind: "bulk" }` when anything changed, and never
+/// `like:changed`. Returns how many changed something.
+#[tauri::command]
+pub async fn plugin_apply_likes(app: AppHandle, state: State<'_, AppState>, likes: Vec<SyncedLike>) -> Result<usize, String> {
+    let applied = with_db(&state, move |db| db.apply_synced_likes(&likes)).await?;
+    if applied > 0 {
+        let _ = app.emit("entity-likes-changed", serde_json::json!({ "kind": "bulk" }));
+    }
+    Ok(applied)
+}
+
 /// Persist a batch of track likes/dislikes from a plugin, funnelled through the
 /// same newer-wins merge as the Import-likes file path. Backs
 /// `api.library.setTrackLikesBatch`. Emits `entity-likes-changed { kind: "bulk" }`.

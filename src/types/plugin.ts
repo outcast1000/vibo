@@ -144,6 +144,17 @@ export interface PluginDependencyInstalled {
  * (`setTrackLikesBatch`) do not send it. Likes are keyed by metadata, so this
  * carries names, never ids.
  */
+/** A like as `api.library.listLikes` / `applyLikes` carry it. */
+export interface SyncedLike {
+  kind: "track" | "artist" | "album" | "tag";
+  name: string;
+  artistName?: string | null;
+  /** `1` liked, `-1` disliked, `0` no rating (applyLikes only). */
+  liked: number;
+  /** When the change was made, unix seconds. */
+  updatedAt: number;
+}
+
 export interface LikeChange {
   kind: "track" | "artist" | "album" | "tag";
   /** Track title, artist / tag name, or album title. */
@@ -1235,6 +1246,22 @@ export interface PluginLibraryAPI {
    * number of rows actually applied.
    */
   setTrackLikesBatch(tracks: { title: string; artistName?: string | null; liked?: number; updatedAt?: number }[]): Promise<number>;
+  /**
+   * Every like and dislike this device has — songs, albums, artists and tags —
+   * by name, with when each was set (unix seconds). `artistName` is a song's
+   * artist or an album's album artist, null otherwise. For a plugin keeping
+   * the user's likes the same across their devices. Feature-detect.
+   */
+  listLikes(): Promise<SyncedLike[]>;
+  /**
+   * Apply likes the user made on another device. Each row is applied only when
+   * its `updatedAt` is newer than this device's own for that entity, so the
+   * newest change wins everywhere; `liked: 0` (no rating) removes an older like
+   * or dislike. Hearts and library lists update; **no** `like:changed` is sent
+   * (the change was already sent from the device that made it). Resolves with
+   * how many changed something. Feature-detect.
+   */
+  applyLikes(likes: SyncedLike[]): Promise<number>;
   onTrackAdded(handler: (track: { trackId: number; path: string; title: string; artistName: string | null; albumTitle: string | null; collectionId: number }) => void): () => void;
   onTrackRemoved(handler: (track: { trackId: number; path: string }) => void): () => void;
   onScanComplete(handler: (result: { collectionId: number; newTracks: number; removedTracks: number }) => void): () => void;
