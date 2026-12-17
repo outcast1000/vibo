@@ -3,6 +3,12 @@
 use super::*;
 use std::collections::{HashMap, HashSet};
 use crate::db::likes::norm_segment;
+use crate::models::RadioPick;
+
+/// Label every track of a radio pool with why it is in it.
+fn with_pick(tracks: Vec<Track>, pick: RadioPick) -> Vec<(Track, RadioPick)> {
+    tracks.into_iter().map(|t| (t, pick)).collect()
+}
 
 // The audio/video SQL clauses (VIDEO_FORMAT_CLAUSE / AUDIO_FORMAT_CLAUSE /
 // media_type_clause) live in db/mod.rs, shared by every surface that splits
@@ -618,7 +624,7 @@ impl Database {
         target_count: u32,
         opts: &RadioOptions,
     ) -> SqlResult<RadioStation> {
-        let empty = |seed_in_library| RadioStation { seed_in_library, tracks: Vec::new() };
+        let empty = |seed_in_library| RadioStation { seed_in_library, tracks: Vec::new(), picks: Vec::new() };
         if target_count == 0 {
             return Ok(empty(false));
         }
@@ -659,7 +665,8 @@ impl Database {
             }
         };
         if slots == 0 {
-            return Ok(RadioStation { seed_in_library, tracks: seed.into_iter().collect() });
+            let picks = if seed.is_some() { vec![RadioPick::Seed] } else { Vec::new() };
+            return Ok(RadioStation { seed_in_library, tracks: seed.into_iter().collect(), picks });
         }
 
         // Every tag ever applied to any track by this artist, not just the
@@ -704,13 +711,14 @@ impl Database {
             Some(aid) if share > 0 => Self::radio_artist_pool(&conn, seed_id, aid, format_clause, opts.taste, slots)?,
             _ => Vec::new(),
         };
+        let artist_pool = with_pick(artist_pool, RadioPick::SameArtist);
         // The spread cap skips candidates, so over-fetch to keep the station
         // full when one artist dominates the neighbourhood.
         let tag_limit = if opts.spread_artists { slots * 3 } else { slots };
-        let mut neighbour_pool: Vec<Track> = if tag_pool.is_empty() {
+        let mut neighbour_pool: Vec<(Track, RadioPick)> = if tag_pool.is_empty() {
             Vec::new()
         } else {
-            Self::radio_neighbour_pool(&conn, seed_id, seed_artist_id, &tag_pool, format_clause, opts.taste, tag_limit)?
+            with_pick(Self::radio_neighbour_pool(&conn, seed_id, seed_artist_id, &tag_pool, format_clause, opts.taste, tag_limit)?, RadioPick::SharedTag)
         };
         // A video station doesn't stop when tags run out: videos are often
         // named only by their file (no artist, no tags), so it goes on to
@@ -722,9 +730,9 @@ impl Database {
         if let (true, Some(seed_track)) = (seed_is_video, seed.as_ref()) {
             let words = Self::radio_distinctive_words(&conn, &radio_title_words(&seed_track.title))?;
             if !words.is_empty() {
-                neighbour_pool.extend(Self::radio_title_word_pool(&conn, seed_id, seed_artist_id, &words, tag_limit)?);
+                neighbour_pool.extend(with_pick(Self::radio_title_word_pool(&conn, seed_id, seed_artist_id, &words, tag_limit)?, RadioPick::SimilarTitle));
             }
-            neighbour_pool.extend(Self::radio_random_video_pool(&conn, seed_id, seed_artist_id, opts.taste, tag_limit)?);
+            neighbour_pool.extend(with_pick(Self::radio_random_video_pool(&conn, seed_id, seed_artist_id, opts.taste, tag_limit)?, RadioPick::AnyVideo));
         }
         // One SQLite RANDOM() seeds the coin flips; no extra crate.
         let rng_seed: i64 = conn.query_row("SELECT RANDOM()", [], |row| row.get(0))?;
@@ -733,8 +741,8 @@ impl Database {
         // A seed the library lacks still takes the first slot — the caller
         // plays it — so the station it gets back is one shorter.
         let fill_to = if seed_in_library { target_count as usize } else { target_count as usize - 1 };
-        let tracks = Self::mix_radio_pools(seed, &artist_pool, &neighbour_pool, share, opts.spread_artists, fill_to, rng_seed);
-        Ok(RadioStation { seed_in_library, tracks })
+        let (tracks, picks) = Self::mix_radio_pools(seed, &artist_pool, &neighbour_pool, share, opts.spread_artists, fill_to, rng_seed);
+        Ok(RadioStation { seed_in_library, tracks, picks })
     }
 
     /// A station for a seed whose song **and** artist the library lacks
@@ -750,8 +758,9 @@ impl Database {
     /// seed-artist share governs it), the **neighbour pool** is tracks by the
     /// similar artists or carrying any hint tag — or any tag the credited
     /// artists already have here — excluding the credited artists. Returns up
-    /// to `target_count` tracks; the caller plays the seed ahead of them.
-    /// Audio only, never a disliked track. Empty when no name matched.
+    /// to `target_count` tracks; the caller plays the seed ahead of them, so
+    /// `seed_in_library` is always false. Audio only, never a disliked track.
+    /// Empty when no name matched.
     pub fn build_radio_from_hints(
         &self,
         seed_artists: &[String],
@@ -759,9 +768,10 @@ impl Database {
         tags: &[String],
         target_count: u32,
         opts: &RadioOptions,
-    ) -> SqlResult<Vec<Track>> {
+    ) -> SqlResult<RadioStation> {
+        let empty = || RadioStation { seed_in_library: false, tracks: Vec::new(), picks: Vec::new() };
         if target_count == 0 {
-            return Ok(Vec::new());
+            return Ok(empty());
         }
         let conn = self.reader();
         let seed_ids = Self::ids_by_folded_name(&conn, "artists", seed_artists)?;
@@ -784,14 +794,14 @@ impl Database {
             }
         }
         if seed_ids.is_empty() && similar_ids.is_empty() && tag_ids.is_empty() {
-            return Ok(Vec::new());
+            return Ok(empty());
         }
 
         let format_clause = AUDIO_FORMAT_CLAUSE.as_str();
         let slots = target_count as i64;
         let share = opts.artist_share.min(100) as u64;
         let artist_pool = if share > 0 && !seed_ids.is_empty() {
-            Self::radio_artists_pool(&conn, &seed_ids, format_clause, opts.taste, slots)?
+            with_pick(Self::radio_artists_pool(&conn, &seed_ids, format_clause, opts.taste, slots)?, RadioPick::SameArtist)
         } else {
             Vec::new()
         };
@@ -799,12 +809,20 @@ impl Database {
         let neighbour_pool = if similar_ids.is_empty() && tag_ids.is_empty() {
             Vec::new()
         } else {
+            // A similar artist's track says so even when it carries a hint tag too.
             Self::radio_hint_pool(&conn, &seed_ids, &similar_ids, &tag_ids, format_clause, opts.taste, hint_limit)?
+                .into_iter()
+                .map(|t| {
+                    let pick = if t.artist_id.is_some_and(|a| similar_ids.contains(&a)) { RadioPick::SimilarArtist } else { RadioPick::SharedTag };
+                    (t, pick)
+                })
+                .collect()
         };
         let rng_seed: i64 = conn.query_row("SELECT RANDOM()", [], |row| row.get(0))?;
         drop(conn);
 
-        Ok(Self::mix_radio_pools(None, &artist_pool, &neighbour_pool, share, opts.spread_artists, target_count as usize, rng_seed))
+        let (tracks, picks) = Self::mix_radio_pools(None, &artist_pool, &neighbour_pool, share, opts.spread_artists, target_count as usize, rng_seed);
+        Ok(RadioStation { seed_in_library: false, tracks, picks })
     }
 
     /// Fill a station from the two pools: `head` (a library seed) first, then
@@ -812,23 +830,26 @@ impl Database {
     /// falling back to the other, until `fill_to` tracks or both run dry. The
     /// artist pool is the seed's own artist, which the share governs and the
     /// spread cap never touches; the neighbour pool excludes that artist, so
-    /// the cap applies to all of it.
+    /// the cap applies to all of it. Returns the tracks and, alongside, the
+    /// pool label each one was picked from.
     fn mix_radio_pools(
         head: Option<Track>,
-        artist_pool: &[Track],
-        neighbour_pool: &[Track],
+        artist_pool: &[(Track, RadioPick)],
+        neighbour_pool: &[(Track, RadioPick)],
         share: u64,
         spread_artists: bool,
         fill_to: usize,
         rng_seed: i64,
-    ) -> Vec<Track> {
+    ) -> (Vec<Track>, Vec<RadioPick>) {
         let mut rng = Xorshift64::new(rng_seed as u64);
         let cap = if spread_artists { Some(RADIO_SPREAD_MAX_PER_ARTIST) } else { None };
         let mut result: Vec<Track> = Vec::with_capacity(fill_to);
+        let mut reasons: Vec<RadioPick> = Vec::with_capacity(fill_to);
         let mut picked: HashSet<i64> = HashSet::new();
         if let Some(seed) = head {
             picked.insert(seed.id);
             result.push(seed);
+            reasons.push(RadioPick::Seed);
         }
         let mut per_artist: HashMap<i64, usize> = HashMap::new();
         let mut artist_cursor = 0usize;
@@ -848,14 +869,15 @@ impl Database {
                 }
             }
             match pick {
-                Some(t) => {
+                Some((t, why)) => {
                     picked.insert(t.id);
                     result.push(t);
+                    reasons.push(why);
                 }
                 None => break,
             }
         }
-        result
+        (result, reasons)
     }
 
     /// Ids of the `artists` / `tags` rows whose folded name matches any of
@@ -932,14 +954,14 @@ impl Database {
     /// not already in the station and — when `cap` is set — whose artist has
     /// not hit it. Records the pick's artist so the cap is shared across pools.
     fn take_radio_candidate(
-        pool: &[Track],
+        pool: &[(Track, RadioPick)],
         cursor: &mut usize,
         picked: &HashSet<i64>,
         per_artist: &mut HashMap<i64, usize>,
         cap: Option<usize>,
-    ) -> Option<Track> {
+    ) -> Option<(Track, RadioPick)> {
         while *cursor < pool.len() {
-            let t = &pool[*cursor];
+            let (t, why) = &pool[*cursor];
             *cursor += 1;
             if picked.contains(&t.id) {
                 continue;
@@ -952,7 +974,7 @@ impl Database {
             if let Some(aid) = t.artist_id {
                 *per_artist.entry(aid).or_insert(0) += 1;
             }
-            return Some(t.clone());
+            return Some((t.clone(), *why));
         }
         None
     }

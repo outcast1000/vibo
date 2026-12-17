@@ -4741,7 +4741,7 @@ export function usePlugins(
             clearTimeout(timer);
           }
           if (!Array.isArray(answer) || answer.length === 0) continue;
-          const accepted = await accept(lp.id, answer);
+          const accepted = await accept(lp.id, answer, lp.manifest.name);
           if (accepted !== null) return accepted;
         }
         return null;

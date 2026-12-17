@@ -1,3 +1,4 @@
+import type { QueuePick } from "./utils/queuePick";
 export interface Artist {
   id: number;
   name: string;
@@ -117,6 +118,10 @@ export interface QueueTrack {
    *  tracks a plugin or a path names, fall back to the format and the path. */
   media_type?: MediaType | null;
   image_url?: string;
+  /** Why radio or auto-continue picked this entry, shown in the queue row's
+   *  details. Session-only — `buildManifest` lists the saved fields, and this
+   *  isn't one. */
+  pick?: QueuePick;
   // No `liked`, deliberately: a like belongs to the song, not to a queue entry.
   // Read it from the track-like store (`useTrackLike`, `TrackLikeStore.lookup`)
   // by title + artist — the one answer every surface shares.

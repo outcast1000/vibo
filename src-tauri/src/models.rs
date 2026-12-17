@@ -150,14 +150,36 @@ pub enum RadioTaste {
     Discovery,
 }
 
-/// What `Database::build_radio_station` returns: the station, and whether
-/// its seed is in the library. When it isn't, `tracks` leaves the seed's slot
-/// for the caller (who plays the seed itself) and holds `target - 1` tracks.
+/// What `Database::build_radio_station` (and `build_radio_from_hints`)
+/// returns: the station, and whether its seed is in the library. When it
+/// isn't, `tracks` leaves the seed's slot for the caller (who plays the seed
+/// itself) and holds `target - 1` tracks. `picks[i]` says why `tracks[i]` is
+/// in the station — shown in the queue row's details, never persisted.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RadioStation {
     pub seed_in_library: bool,
     pub tracks: Vec<Track>,
+    pub picks: Vec<RadioPick>,
+}
+
+/// Which pool a radio track came from. Mirrors `QueuePickKind` in
+/// `src/utils/queuePick.ts`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RadioPick {
+    /// The station's seed.
+    Seed,
+    /// Another track by the seed's artist (hints radio: a credited artist).
+    SameArtist,
+    /// Another artist's track sharing a tag with the seed or its artist.
+    SharedTag,
+    /// Hints radio: an artist the info provider called similar.
+    SimilarArtist,
+    /// Video station: a video whose title shares the seed's words.
+    SimilarTitle,
+    /// Video station: any video, nothing closer was left.
+    AnyVideo,
 }
 
 /// User-facing knobs for `Database::build_radio_for_track`. Every field has a

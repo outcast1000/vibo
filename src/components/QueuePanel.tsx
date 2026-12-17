@@ -24,6 +24,7 @@ import { useAssignRef } from "../hooks/useLatestRef";
 import { useClearSelectionOnEmptyClick } from "../hooks/useClearSelectionOnEmptyClick";
 import { useListKeyboardNav } from "../hooks/useListKeyboardNav";
 import { useFileSize } from "../hooks/useFileSize";
+import { describeQueuePick } from "../utils/queuePick";
 import "./QueuePanel.css";
 
 
@@ -1189,6 +1190,7 @@ export function QueuePanel({
                   ["artist", t.artist_name], ["album", t.album_title],
                   ["duration_secs", t.duration_secs], ["format", t.format],
                   ["image_url", t.image_url],
+                  ["pick", describeQueuePick(t.pick)],
                 ] as [string, unknown][]).map(([k, v]) => (
                   <div key={k} className="ds-tooltip-row">
                     <span className="ds-tooltip-key">{k}</span>
@@ -1201,6 +1203,7 @@ export function QueuePanel({
                 {[
                   [t.artist_name, t.album_title].filter(Boolean).join(" — "),
                   t.format?.toUpperCase(),
+                  describeQueuePick(t.pick),
                 ].filter(Boolean).join("\n")}
               </div>
             )}

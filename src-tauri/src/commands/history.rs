@@ -193,7 +193,7 @@ pub async fn build_radio_from_hints(
     tags: Vec<String>,
     target_count: u32,
     options: Option<RadioOptions>,
-) -> Result<Vec<Track>, String> {
+) -> Result<RadioStation, String> {
     let options = options.unwrap_or_default();
     with_db(&state, move |db| db.build_radio_from_hints(&seed_artists, &similar_artists, &tags, target_count, &options)).await
 }

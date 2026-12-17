@@ -17,7 +17,9 @@ export interface AutoContinuePluginBridge {
   hasProviders(): boolean;
   suggest<T>(
     request: PluginAutoContinueRequest,
-    accept: (pluginId: string, tracks: PluginTrack[]) => Promise<T | null>,
+    /** `pluginName` is the plugin's display name, for the queue row's
+     *  "suggested by X" line. */
+    accept: (pluginId: string, tracks: PluginTrack[], pluginName?: string) => Promise<T | null>,
   ): Promise<T | null>;
 }
 

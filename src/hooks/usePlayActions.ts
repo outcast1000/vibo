@@ -10,7 +10,21 @@ import type { Notify } from "./useToasts";
 import type { BackfillOpts } from "../utils/queueOps";
 import { errorText } from "../utils/errorKind";
 import type { InvokeInfoFetch } from "../utils/infoFetchChain";
+import { withRadioPicks, type RadioPickKind } from "../utils/queuePick";
 import { gatherRadioHints, hasRadioHints } from "../utils/radioHints";
+
+/** What `build_radio_station` / `build_radio_from_hints` answer: the tracks
+ *  and, index by index, the pool each came from. */
+interface RadioStationResult {
+  seedInLibrary: boolean;
+  tracks: Track[];
+  picks?: RadioPickKind[];
+}
+
+/** A seed the caller plays itself (not in the library) is labelled here. */
+function radioSeed(seed: QueueTrack): QueueTrack {
+  return { ...seed, pick: { via: "radio", kind: "seed" } };
+}
 
 interface PlayActionsArgs {
   // Raw `Track`s are fine — useQueue converts at the door (`toQueueTracks`).
@@ -434,15 +448,18 @@ export function usePlayActions({
           try {
             const hints = await gatherRadioHints({ title: seed.title, artistName: seed.artistName, invokeInfoFetch, pluginNames });
             const rest = hasRadioHints(hints)
-              ? await invoke<Track[]>("build_radio_from_hints", {
+              ? await invoke<RadioStationResult>("build_radio_from_hints", {
                 seedArtists: hints.seedArtists,
                 similarArtists: hints.similarArtists,
                 tags: hints.tags,
                 targetCount: 29,
                 options: radioOptions,
               })
-              : [];
-            return rest.length === 0 ? [] : [externalSeed, ...rest.map(trackToQueueTrack)];
+              : null;
+            const tracks = rest?.tracks ?? [];
+            return tracks.length === 0
+              ? []
+              : [radioSeed(externalSeed), ...withRadioPicks(tracks.map(trackToQueueTrack), rest?.picks)];
           } catch (e) {
             console.error("Failed to build a radio station from hints:", e);
             failed = true;
@@ -454,7 +471,7 @@ export function usePlayActions({
     };
 
     try {
-      const station = await invoke<{ seedInLibrary: boolean; tracks: Track[] }>("build_radio_station", {
+      const station = await invoke<RadioStationResult>("build_radio_station", {
         seedTitle: seed.title,
         seedArtist: seed.artistName,
         targetCount: 30,
@@ -467,9 +484,10 @@ export function usePlayActions({
       const externalSeed: QueueTrack | null = station?.seedInLibrary
         ? null
         : buildExternalQueueTrack(seed.title, seed.artistName, { albumTitle: seed.albumTitle });
+      const stationTracks = withRadioPicks(tracks.map(trackToQueueTrack), station.picks);
       const queueTracks: QueueTrack[] = externalSeed
-        ? [externalSeed, ...tracks.map(trackToQueueTrack)]
-        : tracks.map(trackToQueueTrack);
+        ? [radioSeed(externalSeed), ...stationTracks]
+        : stationTracks;
       playTracks(queueTracks, 0, {
         name: contextName,
         imagePath: seed.coverPath ?? null,

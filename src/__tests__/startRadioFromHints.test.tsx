@@ -36,7 +36,7 @@ function mount(fromHints: Track[] | Error, opts: { live?: boolean } = {}) {
     if (cmd === "build_radio_station") return { seedInLibrary: false, tracks: [] };
     if (cmd === "build_radio_from_hints") {
       if (fromHints instanceof Error) throw fromHints;
-      return fromHints;
+      return { seedInLibrary: false, tracks: fromHints, picks: fromHints.map(() => "similar_artist") };
     }
     return null;
   });
@@ -74,6 +74,8 @@ describe("startRadio from hints", () => {
     const queue = playTracks.mock.calls[0][0] as QueueTrack[];
     expect(queue[0]).toMatchObject({ title: "Nimerudi", artist_name: "Goat, MC Yallah", path: null });
     expect(queue[1].libraryId).toBe(1);
+    expect(queue[0].pick).toEqual({ via: "radio", kind: "seed" });
+    expect(queue[1].pick).toEqual({ via: "radio", kind: "similar_artist" });
     expect(playTracks.mock.calls[0][2]).toMatchObject({ name: "Radio: Nimerudi", source: "radio" });
     expect(vi.mocked(invoke)).toHaveBeenCalledWith("build_radio_from_hints", expect.objectContaining({
       seedArtists: ["Goat", "MC Yallah"], similarArtists: ["Gnoomes"], tags: ["psychedelic"], targetCount: 29,

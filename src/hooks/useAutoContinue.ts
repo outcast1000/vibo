@@ -7,6 +7,7 @@ import { usePersistMirror } from "./usePersistedSetting";
 import { isVideoTrack } from "../utils";
 import { pluginTrackToQueueTrack, trackToQueueTrack } from "../queueEntry";
 import { trackLikeId } from "../utils/likeReconcile";
+import type { AutoContinuePickKind } from "../utils/queuePick";
 import {
   coerceWeights,
   DEFAULT_AUTO_CONTINUE_WEIGHTS,
@@ -82,7 +83,7 @@ export function useAutoContinue(
         currentArtist: current.artist_name,
         formatFilter,
       });
-      return track ? trackToQueueTrack(track) : null;
+      return track ? { ...trackToQueueTrack(track), pick: { via: "auto-continue", kind: strategy as AutoContinuePickKind } } : null;
     } catch (e) {
       console.error(`Auto-continue (${strategy}) failed to pick from the library:`, e);
       return null;
@@ -100,7 +101,7 @@ export function useAutoContinue(
     const recentIds = new Set(recent.map((t) => trackLikeId(t.title, t.artist_name)));
     // Each plugin's answer is filtered here; an answer with nothing usable
     // left returns null and the bridge asks the next plugin.
-    const accept = async (pluginId: string, tracks: PluginTrack[]): Promise<QueueTrack | null> => {
+    const accept = async (pluginId: string, tracks: PluginTrack[], pluginName?: string): Promise<QueueTrack | null> => {
       let likeStates: number[] = [];
       try {
         likeStates = await invoke<number[]>("get_track_like_states", {
@@ -115,7 +116,7 @@ export function useAutoContinue(
         return null;
       }
       console.debug(`[auto-continue] ${pluginId} suggested "${tracks[index].title}"`);
-      return pluginTrackToQueueTrack(tracks[index]);
+      return { ...pluginTrackToQueueTrack(tracks[index]), pick: { via: "auto-continue", kind: "plugin", plugin: pluginName ?? pluginId } };
     };
     return bridge.suggest({
       current: {

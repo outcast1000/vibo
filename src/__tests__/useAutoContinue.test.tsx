@@ -92,6 +92,24 @@ describe("useAutoContinue", () => {
     expect(b.requests).toHaveLength(0);
   });
 
+  it("labels the pick with the strategy that actually answered", async () => {
+    storeValues.autoContinueWeights = { random: 0, sameArtist: 0, sameTag: 100, mostPlayed: 0, liked: 0, similar: 0 };
+    // Same tag finds nothing; the random fallback answers — and says so.
+    mockedInvoke.mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "get_auto_continue_track") return (args as { strategy: string }).strategy === "random" ? libraryTrack : null;
+      throw new Error(`unexpected ${cmd}`);
+    });
+    const { result } = mount(null);
+    await waitFor(() => expect(result.current.weights.sameTag).toBe(100));
+    expect((await pick(result))?.pick).toEqual({ via: "auto-continue", kind: "random" });
+  });
+
+  it("names the plugin that suggested the pick", async () => {
+    backend(null);
+    const { result } = mount(bridge([[{ title: "Hunter", artist_name: "Björk" }]]));
+    expect((await pick(result))?.pick).toEqual({ via: "auto-continue", kind: "plugin", plugin: "plugin-0" });
+  });
+
   it("asks the plugins when the library has nothing, skipping what was just played", async () => {
     backend(null);
     const b = bridge([[{ title: "Jóga", artist_name: "Björk" }, { title: "Hunter", artist_name: "Björk" }]]);

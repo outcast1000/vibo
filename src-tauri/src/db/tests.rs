@@ -7,7 +7,7 @@
 use super::*;
 use crate::db::collections::{TagEdit, TagMode};
 use crate::db::history::{radio_seed_quotas, RadioSeedPool};
-use crate::models::FieldUpdate;
+use crate::models::{FieldUpdate, RadioPick};
 use std::collections::HashMap;
 
 fn test_db() -> Database {
@@ -286,6 +286,34 @@ fn test_build_radio_sparse_seed_returns_only_seed() {
     let station = db.build_radio_for_track("Shadowplay", Some("Joy Division"), 10, &RadioOptions::default()).unwrap();
     assert_eq!(station.len(), 1, "sparse seed yields only the seed track");
     assert_eq!(station[0].title, "Shadowplay");
+}
+
+#[test]
+fn test_build_radio_station_labels_each_pick_by_its_pool() {
+    // The queue row's details say why a radio track is there: the seed, the
+    // seed's artist, or a tag shared with it.
+    let db = test_db();
+    let jd = db.get_or_create_artist("Joy Division").unwrap();
+    let seed = insert_track(&db, "jd/shadowplay.mp3", "Shadowplay", Some(jd), None);
+    insert_track(&db, "jd/atmosphere.mp3", "Atmosphere", Some(jd), None);
+    let cure = db.get_or_create_artist("The Cure").unwrap();
+    let neighbour = insert_track(&db, "cure/a-forest.mp3", "A Forest", Some(cure), None);
+    let post_punk = db.get_or_create_tag("post-punk").unwrap();
+    db.add_track_tag(seed, post_punk).unwrap();
+    db.add_track_tag(neighbour, post_punk).unwrap();
+
+    let station = db.build_radio_station("Shadowplay", Some("Joy Division"), 10, &RadioOptions::default()).unwrap();
+    assert_eq!(station.picks.len(), station.tracks.len());
+    for (t, pick) in station.tracks.iter().zip(&station.picks) {
+        let expected = match t.title.as_str() {
+            "Shadowplay" => RadioPick::Seed,
+            "Atmosphere" => RadioPick::SameArtist,
+            "A Forest" => RadioPick::SharedTag,
+            other => panic!("unexpected {other}"),
+        };
+        assert_eq!(*pick, expected, "{}", t.title);
+    }
+    assert_eq!(station.tracks.len(), 3);
 }
 
 #[test]
@@ -3705,6 +3733,15 @@ fn test_build_radio_from_hints_draws_from_similar_artists_and_tags() {
         29,
         &opts,
     ).unwrap();
+    assert!(!station.seed_in_library);
+    assert_eq!(station.picks.len(), station.tracks.len());
+    for (t, pick) in station.tracks.iter().zip(&station.picks) {
+        let expected = if t.artist_id == Some(goat) { RadioPick::SameArtist }
+            else if t.artist_id == Some(similar) { RadioPick::SimilarArtist }
+            else { RadioPick::SharedTag };
+        assert_eq!(*pick, expected, "{}", t.title);
+    }
+    let station = station.tracks;
     let artists: std::collections::HashSet<Option<i64>> = station.iter().map(|t| t.artist_id).collect();
     assert_eq!(station.len(), 5, "every matching track, nothing else");
     assert!(artists.contains(&Some(goat)), "the credited artist's own tracks");
@@ -3714,11 +3751,11 @@ fn test_build_radio_from_hints_draws_from_similar_artists_and_tags() {
 
     // Seed-artist share 0 keeps the credited artist out, as it does for a library seed.
     let no_seed = RadioOptions { artist_share: 0, ..RadioOptions::default() };
-    let station = db.build_radio_from_hints(&["Goat".into()], &["Gnoomes".into()], &[], 29, &no_seed).unwrap();
+    let station = db.build_radio_from_hints(&["Goat".into()], &["Gnoomes".into()], &[], 29, &no_seed).unwrap().tracks;
     assert!(station.iter().all(|t| t.artist_id == Some(similar)));
 
     // Nothing matches → empty.
-    assert!(db.build_radio_from_hints(&["Nobody".into()], &[], &["no such tag".into()], 29, &opts).unwrap().is_empty());
+    assert!(db.build_radio_from_hints(&["Nobody".into()], &[], &["no such tag".into()], 29, &opts).unwrap().tracks.is_empty());
 }
 
 #[test]

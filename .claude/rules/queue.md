@@ -31,8 +31,11 @@ interface QueueTrack {
   duration_secs: number | null;
   format: string | null;
   image_url?: string;       // Album art path/URL, set by plugin or async resolution
+  pick?: QueuePick;         // Why radio / auto-continue chose it — session-only
 }
 ```
+
+**`pick` — why this entry was chosen** (`utils/queuePick.ts`, owner decision 2026-12-17): radio labels each track with the pool it came from (`RadioStation.picks`, index-aligned with `tracks`, from `mix_radio_pools`: seed / same artist / shared tag / similar artist (hints) / similar title / any video (video stations)), auto-continue with the strategy **that actually answered** — a "same tag" roll that fell back to random says random — or the plugin that suggested it. Shown as one plain line in the queue row's details tooltip (`describeQueuePick`); no tag names, no taste weighting. **Never persisted** (`buildManifest` lists saved fields; a restored queue has none).
 
 **No `liked` either.** A like belongs to the song, not to a queue entry: every surface reads it from the track-like store (`useTrackLike` / `TrackLikeStore.lookup`, by title + artist — frontend.md → `utils/trackLikeStore.ts`). It used to be a field, seeded with a guessed `0` by most builders and corrected after the fact by several reconcile passes; don't bring it back.
 
