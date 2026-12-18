@@ -203,6 +203,11 @@ export function buildContextMenuSpecs(target: ContextMenuTarget, d: ContextMenuD
         specs.push({ kind: "item", text: "Move to bottom", action: d.contextMenuActions.handleQueueMoveToBottom });
       }
 
+      // A live station is not a song: no radio from it, no lyrics, no page, and
+      // a saved playlist can't record that it is live. The same for a selection
+      // holding one: these actions would take the station along as a song.
+      if (selectedTracks.some((t) => t.is_live)) return specs.length === 0 ? null : specs;
+
       // Add to Playlist — queue entries are QueueTracks resolved in place, so
       // this works for id-less external entries too, not just library rows.
       specs.push({ kind: "separator" });

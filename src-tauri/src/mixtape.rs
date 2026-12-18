@@ -276,6 +276,7 @@ where
                 format: None,
                 image_url: None,
                 media_type: None,
+                is_live: None,
             });
         }
 
@@ -833,6 +834,7 @@ mod tests {
                 format: None,
                 image_url: None,
                 media_type: None,
+                is_live: None,
             }],
         );
         assert_eq!(manifest.version, 1);
@@ -1109,6 +1111,7 @@ mod tests {
                 format: None,
                 image_url: None,
                 media_type: None,
+                is_live: None,
             }],
         );
         {
@@ -1237,6 +1240,7 @@ mod tests {
                     format: None,
                     image_url: None,
                     media_type: None,
+                    is_live: None,
                 }],
             );
             let mut zip = ZipWriter::new(File::create(&path).unwrap());
@@ -1288,6 +1292,7 @@ mod tests {
             format: None,
             image_url: None,
             media_type: None,
+            is_live: None,
         };
         let manifest = build_manifest(
             "Gap".into(),

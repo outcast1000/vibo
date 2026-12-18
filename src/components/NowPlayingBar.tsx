@@ -107,6 +107,9 @@ interface NowPlayingBarProps {
   /** Live ICY StreamTitle for internet-radio streams (mpv engine) — shown in
    * place of the static Artist · Album line, which is empty for stations. */
   icyTitle?: string | null;
+  /** The song the heart rates: the current track, or for a live station the
+   *  song on the air — null while it names none, and then there is no heart. */
+  likeTrack: QueueTrack | null;
   trackRank: number | null;
   volume: number;
   muted: boolean;
@@ -218,7 +221,7 @@ export const NowPlayingBar = memo(function NowPlayingBar({
   seekMarkers,
   currentTrack, playing,
   durationSecs, scrobbled,
-  icyTitle,
+  icyTitle, likeTrack,
   trackRank,
   volume, muted,
   artSrc, miniMode, miniExpanded, miniRestingSize, titleScroll, miniWidthSize, onCancelCollapseTimer, onBeginMiniDrag, onCycleRestingSize, onCycleMiniWidth, onToggleMiniMode, onClose,
@@ -259,7 +262,7 @@ export const NowPlayingBar = memo(function NowPlayingBar({
   const miniVolumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // The heart beside the mini player's title reads the same store as the
   // like buttons, so the two can't disagree.
-  const currentLiked = useTrackLike(currentTrack);
+  const currentLiked = useTrackLike(likeTrack);
   const [showMiniVolume, setShowMiniVolume] = useState(false);
   // Cycle phase for the info line, shared by every cycler instance — the mini
   // player's compact (ultra) and expanded rows and the full bar. Each renders
@@ -495,13 +498,13 @@ export const NowPlayingBar = memo(function NowPlayingBar({
               }}>
                 <div className="mini-seek-fill" style={{ width: `${progress}%` }} />
               </div>
-              <span className="mini-seek-time mini-seek-total">{formatDuration(durationSecs)}</span>
+              <span className="mini-seek-time mini-seek-total">{currentTrack?.is_live ? "Live" : formatDuration(durationSecs)}</span>
             </div>
             <div className="mini-extra-row">
               <div className="mini-extra-left">
-                {currentTrack && (
+                {likeTrack && (
                   <LikeDislikeButtons
-                    track={currentTrack}
+                    track={likeTrack}
                     onToggleLike={onToggleLike}
                     onToggleDislike={onToggleDislike}
                     disabled={likeDisabled}
@@ -600,7 +603,7 @@ export const NowPlayingBar = memo(function NowPlayingBar({
             )}
           </div>
           <span className="now-seek-time now-seek-total">
-            {formatDuration(durationSecs)}
+            {currentTrack?.is_live ? "Live" : formatDuration(durationSecs)}
             {scrobbled && <span className="now-scrobbled" title="Scrobbled">{"\u2713"}</span>}
           </span>
         </div>
@@ -622,9 +625,9 @@ export const NowPlayingBar = memo(function NowPlayingBar({
             ) : artPlaceholder}
           </div>
           <div className="now-like-col">
-            {currentTrack && (
+            {likeTrack && (
               <LikeDislikeButtons
-                track={currentTrack}
+                track={likeTrack}
                 onToggleLike={onToggleLike}
                 onToggleDislike={onToggleDislike}
                 disabled={likeDisabled}
@@ -679,6 +682,8 @@ export const NowPlayingBar = memo(function NowPlayingBar({
                     <span className="now-artist-album" title={icyTitle}>
                       <span className="slide-text-enter" key={icyTitle}>{icyTitle}</span>
                     </span>
+                  ) : currentTrack.is_live ? (
+                    <span className="now-artist-album">Live</span>
                   ) : nowPlayingInfoInBar && nowPlayingInfo.length > 0 ? (
                     <NowPlayingInfoCycler
                       plain

@@ -971,3 +971,7 @@
   .queue-item-size { display: block; }
 }
 
+/* A live station has no heart; keep its slot so the artwork stays in column. */
+.queue-item-like--none {
+  width: 20px;
+}

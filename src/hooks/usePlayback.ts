@@ -46,6 +46,7 @@ import { setPlaybackPosition, getPlaybackPosition } from "../playback/positionSt
 import { noteNativeFailure, clearNativeRetries, streamLadderStep, fallBackFromFailedSource } from "../playback/playbackRetry";
 import type { EqClipProtection, EqMode } from "../eqPresets";
 import { useAssignRef } from "./useLatestRef";
+import { LIVE_STABLE_SECS, cleanStreamTitle, isLiveTrack, liveReconnectDelay } from "../utils/liveStream";
 import { beginOpening, endOpening } from "../playback/startGate";
 import { CHAIN_EXHAUSTED_MESSAGE, type TrackFailureStage } from "../playback/trackFailures";
 
@@ -318,6 +319,55 @@ export function usePlayback(
   // re-rendered the whole tree per move. Fed below; drawn by the surfaces
   // that subscribe via usePlaybackBuffer().
 
+  // Live streams (`QueueTrack.is_live`): the reconnects made for this station
+  // since it last held a connection, and the timer of the one being waited for.
+  const liveReconnectRef = useRef<{ key: string; attempts: number; played: boolean } | null>(null);
+  const liveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  /** Drop a reconnect that hasn't started. True when there was one. */
+  function cancelLiveReconnect(): boolean {
+    if (liveTimerRef.current === null) return false;
+    clearTimeout(liveTimerRef.current);
+    liveTimerRef.current = null;
+    return true;
+  }
+  useEffect(() => () => { if (liveTimerRef.current !== null) clearTimeout(liveTimerRef.current); }, []);
+
+  /** A live stream's connection ended — dropped, refused, or closed by the
+   *  station. Open it again after a growing pause, and only report a failure
+   *  once the schedule is spent. The queue never advances by itself here, and
+   *  no resolver is asked for the station by name (useStreamResolution). */
+  function reconnectLive(track: QueueTrack, reason: string) {
+    cancelLiveReconnect();
+    const state = liveReconnectRef.current?.key === track.key
+      ? liveReconnectRef.current
+      : { key: track.key, attempts: 0, played: false };
+    liveReconnectRef.current = state;
+    const delay = liveReconnectDelay(state.attempts, state.played);
+    if (delay === null) {
+      logPlayback(`Live stream "${track.title}" — giving up after ${state.attempts} reconnect(s): ${reason}`);
+      setPlaying(false);
+      setLoadingTrack(null);
+      surfacePlaybackFailureRef.current(engineErrorMessage(reason, track.path), track, lastPlaySrcRef.current, "playback", {
+        engineError: reason,
+        tries: state.attempts + 1,
+      });
+      return;
+    }
+    state.attempts += 1;
+    logPlayback(`Live stream "${track.title}" ended (${reason}) — reconnect ${state.attempts} in ${delay}ms`);
+    // The station's address may be a short-lived one: resolve it afresh.
+    noteNativeFailure(track.key);
+    setLoadingTrack(track);
+    const generation = playGenerationRef.current;
+    liveTimerRef.current = setTimeout(() => {
+      liveTimerRef.current = null;
+      // A newer play (or a stop) took over while we waited.
+      if (playGenerationRef.current !== generation || nativeSessionRef.current) return;
+      handlePlayRef.current(track, "auto").catch((e) => console.error("Live reconnect failed:", e));
+    }, delay);
+  }
+
   /** Readouts that describe *this* stream and nothing else. Reset together at
    *  every session boundary (explicit play, stop, engine track change, engine
    *  error) so a new track can never inherit the last one's radio title or
@@ -501,12 +551,14 @@ export function usePlayback(
     }).catch(console.error);
   }, [rgMode, rgPreampDb, rgPreventClip]);
 
+  const liveCurrent = isLiveTrack(currentTrack);
   // Push the playback rate to the engine. mpv applies it to BOTH decks — the
   // idle one is what gapless preloads into, and a deck left at 1.0 would snap
   // back to normal speed at the track change.
   useEffect(() => {
-    nativeEngine.setSpeed(playbackRate).catch(console.error);
-  }, [playbackRate]);
+    // A live stream arrives in real time: any other speed only drains its buffer.
+    nativeEngine.setSpeed(liveCurrent ? 1 : playbackRate).catch(console.error);
+  }, [playbackRate, liveCurrent]);
 
   const lastLoggedKeyRef = useRef<string | null>(null);
   useEffect(() => {
@@ -572,6 +624,8 @@ export function usePlayback(
       return;
     }
     if (unarmableKeysRef.current.has(next.key)) return;
+    // A station armed ahead would start on audio that is already old.
+    if (isLiveTrack(next)) return;
     nativePreloadingRef.current = true;
     logPlayback(`Native preload: resolving "${next.artist_name ?? "?"} — ${next.title}"`);
     try {
@@ -623,6 +677,22 @@ export function usePlayback(
           startedReportedKeyRef.current = payload.trackKey;
           const session = nativeSessionRef.current;
           if (session) playbackOutcomeRef?.current?.started(payload.trackKey, session.track);
+        }
+
+        // A live stream has no length (some report a growing one), so none of
+        // the end-of-track work below applies: no scrobble, preload or fade.
+        const liveSession = nativeSessionRef.current?.track;
+        if (isLiveTrack(liveSession)) {
+          if (payload.positionSecs > 1) autoSkipStreakRef.current = 0;
+          if (payload.positionSecs > 0) {
+            const before = liveReconnectRef.current?.key === payload.trackKey ? liveReconnectRef.current.attempts : 0;
+            const stable = payload.positionSecs >= LIVE_STABLE_SECS;
+            // A good connection wipes the slate: the reconnect schedule, and the
+            // failure count that steps a video stream down in quality.
+            if (stable && before > 0) clearNativeRetries(payload.trackKey);
+            liveReconnectRef.current = { key: payload.trackKey, played: true, attempts: stable ? 0 : before };
+          }
+          return;
         }
 
         const track = currentTrackRef.current;
@@ -682,6 +752,7 @@ export function usePlayback(
       }),
       subscribe<EngineDurationEvent>("engine-duration", ({ payload }) => {
         if (nativeSessionRef.current?.key !== payload.trackKey) return;
+        if (isLiveTrack(nativeSessionRef.current.track)) return;
         if (payload.durationSecs > 0) setDurationSecs(payload.durationSecs);
       }),
       subscribe<EngineTrackChangedEvent>("engine-track-changed", ({ payload }) => {
@@ -711,7 +782,15 @@ export function usePlayback(
       }),
       subscribe<EngineEndedEvent>("engine-ended", ({ payload }) => {
         if (nativeSessionRef.current?.key !== payload.trackKey) return;
+        const ended = nativeSessionRef.current.track;
         endNativeSession();
+        // A live stream doesn't finish, it drops.
+        if (isLiveTrack(ended)) {
+          // Unless the user has already picked something else, still resolving:
+          // reconnecting would supersede that pick.
+          if (!livePendingPlay()) reconnectLiveRef.current(ended, "the stream ended");
+          return;
+        }
         onNativeAutoEndedRef.current();
       }),
       subscribe<EnginePlaybackRestartEvent>("engine-playback-restart", ({ payload }) => {
@@ -757,6 +836,11 @@ export function usePlayback(
       subscribe<EngineIcyTitleEvent>("engine-icy-title", ({ payload }) => {
         if (nativeSessionRef.current?.key !== payload.trackKey) return;
         const title = payload.title.trim();
+        const session = nativeSessionRef.current.track;
+        if (isLiveTrack(session)) {
+          setIcyTitle(cleanStreamTitle(title, session.title, [session.path, lastPlaySrcRef.current]));
+          return;
+        }
         const track = currentTrackRef.current;
         // Only direct http(s) sources can be live streams; local/scheme tracks
         // report their own tag title (or filename) here — not a live feed.
@@ -828,6 +912,11 @@ export function usePlayback(
             engineError: payload.message,
             tries: 2,
           });
+          return;
+        }
+        if (session && isLiveTrack(session.track)) {
+          endNativeSession();
+          if (!livePendingPlay()) reconnectLiveRef.current(session.track, payload.message);
           return;
         }
         const failures = noteNativeFailure(payload.trackKey);
@@ -906,7 +995,9 @@ export function usePlayback(
     // ladder again — a track that stepped down to 480p an hour ago must not stay
     // there for the session. The engine-error replay comes through as "auto",
     // which is exactly the path that must NOT reset the ladder it just advanced.
+    cancelLiveReconnect();
     if (source === "user") {
+      liveReconnectRef.current = null;
       clearNativeRetries(track.key);
       unarmableKeysRef.current.delete(track.key);
     }
@@ -981,6 +1072,12 @@ export function usePlayback(
       // track that's no longer current. Discard it.
       if (!isCurrentPlayGeneration(generation, playGenerationRef.current)) return;
       console.error("Playback error:", e);
+      // A station whose address couldn't be resolved while reconnecting (the
+      // network is down): the same schedule as a drop, not a failed play.
+      if (isLiveTrack(track) && source === "auto" && liveReconnectRef.current?.key === track.key && !nativeSessionRef.current) {
+        reconnectLive(track, e instanceof Error ? e.message : String(e));
+        return;
+      }
       // A session still open here belongs to the previous track (this one never
       // opened) — it would otherwise keep playing underneath the error modal.
       if (nativeSessionRef.current) {
@@ -998,7 +1095,8 @@ export function usePlayback(
       surfacePlaybackFailure(message, track, lastPlaySrcRef.current, stage);
     } finally {
       if (pendingPlayRef.current?.generation === generation) pendingPlayRef.current = null;
-      if (isCurrentPlayGeneration(generation, playGenerationRef.current)) {
+      // Kept while a live reconnect is being waited for.
+      if (isCurrentPlayGeneration(generation, playGenerationRef.current) && liveTimerRef.current === null) {
         setLoadingTrack(null);
       }
     }
@@ -1020,6 +1118,7 @@ export function usePlayback(
   /** Retire whatever play is in flight: a handlePlay still resolving bails on
    *  the stale generation when it lands, as does the audio-output retry timer. */
   function retirePendingPlays() {
+    cancelLiveReconnect();
     pendingPlayRef.current = null;
     playGenerationRef.current++;
     setLoadingTrack(null);
@@ -1040,13 +1139,17 @@ export function usePlayback(
   useAssignRef(handlePlayRef, handlePlay);
   const playWithSrcRef = useRef(playWithSrc);
   useAssignRef(playWithSrcRef, playWithSrc);
+  const reconnectLiveRef = useRef(reconnectLive);
+  useAssignRef(reconnectLiveRef, reconnectLive);
 
   function setPendingSeek(secs: number) {
     pendingSeekRef.current = secs;
   }
 
   async function playWithSrc(track: QueueTrack, src: string, source: "user" | "auto", engineSource: EngineSource | null) {
-    const seekTo = pendingSeekRef.current;
+    // A live stream has no place to resume from — it always joins the present.
+    const live = isLiveTrack(track);
+    const seekTo = live ? 0 : pendingSeekRef.current;
 
     trackChangeSourceRef.current = source;
     setCurrentTrack(track);
@@ -1057,7 +1160,7 @@ export function usePlayback(
     lastPlaySrcRef.current = src;
     lastEngineSourceRef.current = engineSource;
     setPlaybackPosition(seekTo > 0 ? seekTo : 0);
-    setDurationSecs(track.duration_secs ?? 0);
+    setDurationSecs(live ? 0 : track.duration_secs ?? 0);
     clearStreamReadouts();
     // A session resuming on a replaced file (swapCurrentFile) keeps its
     // scrobble state; any other play starts fresh. Consumed either way.
@@ -1126,6 +1229,23 @@ export function usePlayback(
       cueCancelledTrack(pending);
       return;
     }
+    // A live stream waiting to reconnect: the button shows Pause, and pausing
+    // means "leave it". The next press connects again.
+    if (liveTimerRef.current !== null) {
+      retirePendingPlays();
+      setPlaying(false);
+      return;
+    }
+    // A live stream can't be held: a paused connection is closed by the station
+    // or resumes minutes behind. Disconnect; the next press joins it live.
+    if (nativeSessionRef.current && isLiveTrack(nativeSessionRef.current.track) && playing) {
+      endNativeSession();
+      nativeEngine.stop().catch(console.error);
+      setPlaying(false);
+      pendingSeekRef.current = 0;
+      setPlaybackPosition(0);
+      return;
+    }
     // Open session: the engine owns play/pause. Optimistic UI flip;
     // engine-state reconciles.
     if (nativeSessionRef.current) {
@@ -1162,6 +1282,7 @@ export function usePlayback(
    */
   function loadPaused(track: QueueTrack, positionSecs = 0) {
     invalidatePreload();
+    if (cancelLiveReconnect()) setLoadingTrack(null);
     if (nativeSessionRef.current) {
       endNativeSession();
       nativeEngine.stop().catch(console.error);
@@ -1289,6 +1410,8 @@ export function usePlayback(
     // A main play still resolving (a slow yt-dlp lookup) was asked for before
     // this clip: retire it, or it would land on top of the clip seconds later.
     // Its handlePlay sees the newer generation and bails without an error.
+    // A station waiting to reconnect is retired the same way.
+    cancelLiveReconnect();
     playGenerationRef.current++;
     setLoadingTrack(null);
     yieldEngine();
@@ -1433,6 +1556,7 @@ export function usePlayback(
   }
 
   function handleSeek(secs: number) {
+    if (isLiveTrack(nativeSessionRef.current?.track ?? currentTrackRef.current)) return;
     nativeLastPositionRef.current = secs;
     setPlaybackPosition(secs);
     if (nativeSessionRef.current) {

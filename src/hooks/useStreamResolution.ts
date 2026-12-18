@@ -18,6 +18,7 @@ import {
 } from "../playback/trackFailures";
 import type { PlaybackFailureInfo, ResolveTrackOptions } from "./usePlayback";
 
+import { isLiveTrack } from "../utils/liveStream";
 import { useAssignRef } from "./useLatestRef";
 import type { Notify } from "./useToasts";
 
@@ -671,7 +672,10 @@ export function useStreamResolution({
       };
 
       // Append user-configured stream resolvers as fallbacks.
-      for (const sr of streamResolversRef.current) {
+      // Never for a live stream: its title is a station's name, and a search for
+      // "Groove Salad" would play some unrelated video.
+      const byName = isLiveTrack(track) ? [] : streamResolversRef.current;
+      for (const sr of byName) {
         if (nativeSchemeOwner && sr.source === nativeSchemeOwner) continue;
         chain.push(buildResolverEntry(sr, false));
       }
@@ -688,7 +692,7 @@ export function useStreamResolution({
       // null and the pass moves on. A plugin that owns the track's own scheme
       // is skipped (its by-id entry already ran / would just re-search).
       let triedVideoFirst = false;
-      if (preferVideoRef.current && !isVideoTrack(track)) {
+      if (preferVideoRef.current && !isVideoTrack(track) && !isLiveTrack(track)) {
         const videoFirst: ResolverEntry[] = [];
         for (const sr of streamResolversRef.current) {
           if (nativeSchemeOwner && sr.source === nativeSchemeOwner) continue;

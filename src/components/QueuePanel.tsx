@@ -143,14 +143,15 @@ const QueueRow = memo(function QueueRow({
     >
       <div className="queue-item-content">
         {showLikes && (
-          <div className="queue-item-like">
-            <LikeDislikeButtons
+          <div className={`queue-item-like${t.is_live ? " queue-item-like--none" : ""}`}>
+            {/* A station isn't a song; the player bar's heart rates what it plays. */}
+            {!t.is_live && <LikeDislikeButtons
               track={t}
               onToggleLike={() => onToggleLike(t)}
               onToggleDislike={showDislike ? () => onToggleDislike(t) : undefined}
               variant="inline"
               size={13}
-            />
+            />}
           </div>
         )}
         <div className="queue-item-art-wrapper">
@@ -176,7 +177,7 @@ const QueueRow = memo(function QueueRow({
             ) : null}
             {isCurrent && <NowPlayingMark paused={!isPlaying} />}
             <span className="queue-item-title">{t.title}</span>
-            <span className="queue-item-duration">{formatDuration(t.duration_secs)}</span>
+            <span className="queue-item-duration">{t.is_live ? "Live" : formatDuration(t.duration_secs)}</span>
           </div>
           <div className="queue-item-line2">
             <span className="queue-item-artist-album">
@@ -190,7 +191,7 @@ const QueueRow = memo(function QueueRow({
                   onDoubleClick={(e) => e.stopPropagation()}
                 >{t.artist_name}</span>
               ) : (
-                <span className="queue-item-artist">{t.artist_name || "Unknown"}</span>
+                <span className="queue-item-artist">{t.artist_name || (t.is_live ? "Radio station" : "Unknown")}</span>
               )}
               {t.album_title && (
                 <>
@@ -1137,8 +1138,8 @@ export function QueuePanel({
             onShowFailure={rowShowFailure}
             sourceNote={sourceNotes?.[t.key] ?? null}
             onShowSource={rowShowSource}
-            showRadio={!!onStartRadio}
-            showLocate={!!onLocateTrack}
+            showRadio={!!onStartRadio && !t.is_live}
+            showLocate={!!onLocateTrack && !t.is_live}
             showLikes={!!onToggleLike}
             showDislike={!!onToggleDislike}
             getTrackImage={getTrackImage}

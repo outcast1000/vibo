@@ -102,6 +102,7 @@ pub fn export_mixtape_playlist_only(
             format: None,
             image_url: None,
             media_type: None,
+            is_live: None,
         }
     }).collect();
 
@@ -209,6 +210,10 @@ fn run_full_export_in(
 
         let mut skip_reason: Option<&'static str> = None;
         let audio_path: Option<String> = match track.path.as_deref() {
+            Some(_) if track.is_live => {
+                skip_reason = Some("not available offline");
+                None
+            }
             Some(path) if path.starts_with("file://") => {
                 packing(i, &track.title);
                 let fs_path = &path[7..];
@@ -687,4 +692,29 @@ pub fn import_mixtape(
 pub fn cancel_mixtape_operation(state: State<'_, AppState>) -> Result<(), String> {
     state.mixtape_cancel.store(true, Ordering::Relaxed);
     Ok(())
+}
+
+#[cfg(test)]
+mod live_export_tests {
+    use super::*;
+
+    /// A station is skipped without a request: its stream never ends, so a
+    /// download would hold the export until the client's timeout.
+    #[test]
+    fn test_full_export_never_downloads_a_live_stream() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}/live", listener.local_addr().unwrap());
+        let options: crate::models::MixtapeFullExportOptions = serde_json::from_value(serde_json::json!({
+            "title": "Radio", "mixtapeType": "custom", "metadata": {}, "includeThumbs": false,
+            "tracks": [{ "title": "Station", "path": url, "isLive": true }],
+        })).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(Database::new_in_memory().unwrap());
+        let dest = dir.path().join("out.mixtape");
+        let err = run_full_export_in(&db, dir.path(), dir.path(), options, dest.to_str().unwrap(), &AtomicBool::new(false), &|_| {})
+            .err().expect("nothing to pack");
+        assert!(err.contains("Station (not available offline)"), "{err}");
+        assert!(listener.accept().is_err(), "the station was contacted");
+    }
 }

@@ -16,6 +16,8 @@ export interface QueueEntry {
   format: string | null;
   /** `"audio"` / `"video"` when known — optional, see `QueueTrack.media_type`. */
   media_type?: "audio" | "video" | null;
+  /** A live stream — see `QueueTrack.is_live`. */
+  is_live?: boolean;
   image_url?: string;
 }
 
@@ -74,6 +76,7 @@ export function pluginTrackToQueueTrack(info: PluginTrack): QueueTrack {
     format: null,
     media_type: info.kind === "video" ? "video" : info.kind === "audio" ? "audio" : null,
     image_url: info.image_url ?? undefined,
+    ...(info.is_live === true ? { is_live: true } : {}),
   };
 }
 
@@ -88,6 +91,7 @@ export function trackRowToQueueTrack(row: TrackRowItem): QueueTrack {
     duration_secs: row.durationSecs ?? null,
     image_url: row.imageUrl,
     kind: row.kind,
+    is_live: row.isLive,
   });
 }
 
@@ -246,6 +250,7 @@ export function trackToQueueEntry(track: Track | QueueTrack): QueueEntry {
     format: track.format,
     media_type: track.media_type ?? null,
     image_url: track.image_url,
+    ...("is_live" in track && track.is_live ? { is_live: true } : {}),
   };
 }
 
@@ -402,6 +407,7 @@ export function queueEntryToQueueTrack(entry: QueueEntry): QueueTrack {
     format: entry.format,
     media_type: entry.media_type ?? null,
     image_url: entry.image_url,
+    ...(entry.is_live ? { is_live: true } : {}),
   };
 }
 

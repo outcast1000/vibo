@@ -118,6 +118,8 @@ export type PluginEventName =
   | "scan:complete"
   // A like, dislike or un-like the user made (see `LikeChange`).
   | "like:changed"
+  // The playing live stream named another song (see `PluginStreamTitle`).
+  | "stream:title-changed"
   // A song's lyrics were put in place (see `LyricsChange`).
   | "lyrics:changed"
   // A song's cue sheet was saved or deleted (see `CueSheetChange`).
@@ -588,6 +590,9 @@ export interface TrackRowItem {
   // Audio-or-video, when the plugin knows — same advisory claim as
   // PluginTrack.kind, so a row dragged into the queue classifies pre-play.
   kind?: "audio" | "video";
+  // The row is a live stream — same claim as PluginTrack.is_live, so playing
+  // or dragging the row queues a station.
+  isLive?: boolean;
   // A short state word ("Waiting", "Failed", "Ready") drawn as a chip at the
   // start of the subtitle line, so a list can be scanned for state instead of
   // read row by row. The variant is a colour hint over skin tokens; the label
@@ -1298,6 +1303,17 @@ export interface PluginPlaybackLevel {
   rmsDb: number[];
 }
 
+/** What a live stream says it is playing now. */
+export interface PluginStreamTitle {
+  /** The station: the playing queue entry (`is_live`). */
+  station: QueueTrack;
+  /** The stream's own text, cleaned of whitespace. */
+  text: string;
+  /** `text` read as "Artist - Title", or null when it isn't one (a jingle, a
+   *  show name). A guess: stations type these by hand. */
+  song: { artistName: string; title: string } | null;
+}
+
 export interface PluginPlaybackAPI {
   /** Draw ticks on the seek bar for the playing track (both bars and
    *  fullscreen). `trackKey` is the current track's `key` (from
@@ -1374,7 +1390,13 @@ export interface PluginPlaybackAPI {
   // QueueTrack (no DB ids) — NOT a library Track. Plugins must act on metadata
   // (title/artist_name/album_title/duration_secs); id/album_id/artist_id are
   // absent at runtime. Resolve a library row on demand via find_track_by_metadata.
+  // Not sent for a live stream (`is_live`): a station starting isn't a song
+  // starting. Use `onStreamTitle` for what it plays.
   onTrackStarted(handler: (track: QueueTrack) => void): () => void;
+  /** The playing live stream named a song (or a show). Sent once per change —
+   *  a reconnect that repeats the same title doesn't send it again. Permission
+   *  `playback:read`. Feature-detect. */
+  onStreamTitle?(handler: (change: PluginStreamTitle) => void): () => void;
   /** Subscribing makes the plugin a scrobbler (a row in Settings →
    *  Scrobbling, which decides which plays reach it). The handler may return
    *  — or resolve with — a `ScrobbleReport` saying what it did with the play;
@@ -1548,6 +1570,12 @@ export interface PluginTrack {
    * `video: true`. Replaces the URI-extension side channel (a literal `.mp4`
    * appended to an encoded ref) for new code; older hosts ignore it. */
   kind?: "audio" | "video";
+  /** This is a live stream (an internet radio station), not a song. `title` is
+   * the station's name. The host then shows no length, never seeks, reconnects
+   * after a drop or a pause, offers no download, and never scrobbles, likes or
+   * looks up the station as a song — the song on the air comes from the stream's
+   * own title (`api.playback.onStreamTitle`). Older hosts ignore it. */
+  is_live?: boolean;
 }
 
 export interface PluginCollectionsAPI {

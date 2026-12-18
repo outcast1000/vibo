@@ -2995,10 +2995,16 @@ mod tests {
         assert_eq!(ended["trackKey"], "trk:b");
     }
 
-    /// Export the macOS system trust store as PEM (mirrors ensure_ca_bundle,
+    /// Export the system trust store as PEM (mirrors ensure_ca_bundle,
     /// which needs an AppHandle the tests don't have).
     fn test_ca_bundle(dir: &std::path::Path) -> std::path::PathBuf {
         let path = dir.join("cacert.pem");
+        #[cfg(windows)]
+        {
+            export_windows_root_certs_pem(&path).expect("export system CA store");
+            return path;
+        }
+        #[cfg(not(windows))]
         let out = std::process::Command::new("/usr/bin/security")
             .args([
                 "find-certificate",
@@ -3008,8 +3014,11 @@ mod tests {
             ])
             .output()
             .expect("export system CA store");
-        std::fs::write(&path, &out.stdout).unwrap();
-        path
+        #[cfg(not(windows))]
+        {
+            std::fs::write(&path, &out.stdout).unwrap();
+            path
+        }
     }
 
     /// Network-dependent — run explicitly:

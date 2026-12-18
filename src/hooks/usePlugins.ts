@@ -607,6 +607,7 @@ export function usePlugins(
   const execOutputHandlersRef = useRef<Map<string, ExecOutputHandler>>(new Map());
   const eventHandlersRef = useRef<EventHandlers>({
     "track:started": [],
+    "stream:title-changed": [],
     "track:scrobbled": [],
     "track:added": [],
     "track:removed": [],
@@ -1391,6 +1392,11 @@ export function usePlugins(
           onTrackStarted: (handler) =>
             subscribeEvent(
               "track:started",
+              handler as (...args: unknown[]) => void,
+            ),
+          onStreamTitle: (handler) =>
+            subscribeEvent(
+              "stream:title-changed",
               handler as (...args: unknown[]) => void,
             ),
           onTrackScrobbled: (handler) =>

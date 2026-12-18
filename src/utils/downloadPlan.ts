@@ -71,7 +71,7 @@ export interface DownloadPlan {
   canChooseAnother?: () => boolean;
 }
 
-type PlanTrack = Pick<QueueTrack, "title" | "artist_name" | "album_title" | "duration_secs">;
+type PlanTrack = Pick<QueueTrack, "title" | "artist_name" | "album_title" | "duration_secs" | "is_live">;
 
 /**
  * The single source of truth mapping a winning playback source → its downloader.
@@ -79,6 +79,8 @@ type PlanTrack = Pick<QueueTrack, "title" | "artist_name" | "album_title" | "dur
  * provider the download modal opens with. Pure + exhaustively unit-tested.
  *
  * Rules (see the matrix in the plugins/download review):
+ * - a live stream (`is_live`)        → null (it never ends, so neither would
+ *                                        the download)
  * - `local`                           → null (already a file on disk)
  * - `direct-url`                      → self-contained plan ("Source"): the URL
  *                                        itself is the download, no provider
@@ -92,7 +94,7 @@ export function decideDownload(
   track: PlanTrack,
   providers: DownloadProvider[],
 ): DownloadPlan | null {
-  if (!source) return null;
+  if (!source || track.is_live) return null;
   if (source.kind === "local") return null;
 
   if (source.kind === "direct-url") {

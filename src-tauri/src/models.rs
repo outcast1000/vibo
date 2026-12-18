@@ -781,6 +781,10 @@ pub struct BundleTrack {
     /// frontend then falls back to the format and the path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media_type: Option<String>,
+    /// A live stream (an internet radio station) rather than a song, so a
+    /// restored queue still reconnects it. Absent means no.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_live: Option<bool>,
     // No `file_size`: the queue row looks the size up (`queue_entry_file_size`)
     // rather than trusting a copy. Manifests written while the field existed
     // still carry it; serde ignores it.
@@ -837,6 +841,9 @@ pub struct MixtapeExportTrackInput {
     pub duration_secs: Option<f64>,
     pub path: Option<String>,
     pub image_url: Option<String>,
+    /// A live stream: never downloaded, since it has no end.
+    #[serde(default)]
+    pub is_live: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1012,6 +1019,7 @@ mod bundle_track_wire_tests {
             format: None,
             image_url: None,
             media_type: None,
+            is_live: None,
         };
         let json = serde_json::to_string(&exported).unwrap();
         assert!(!json.contains("image_url"), "leaked image_url: {json}");
@@ -1034,6 +1042,7 @@ mod bundle_track_wire_tests {
             format: None,
             image_url: Some("https://cdn.example/art.jpg".into()),
             media_type: None,
+            is_live: None,
         };
         let json = serde_json::to_string(&queued).unwrap();
         let back: BundleTrack = serde_json::from_str(&json).unwrap();

@@ -122,6 +122,11 @@ export interface QueueTrack {
    *  details. Session-only — `buildManifest` lists the saved fields, and this
    *  isn't one. */
   pick?: QueuePick;
+  /** A live stream (an internet radio station), not a song: no length, no seek,
+   *  a pause reconnects, and a drop reconnects instead of advancing the queue.
+   *  Set by whoever adds the entry (`PluginTrack.is_live`). Persisted. See
+   *  `utils/liveStream.ts`. */
+  is_live?: boolean;
   // No `liked`, deliberately: a like belongs to the song, not to a queue entry.
   // Read it from the track-like store (`useTrackLike`, `TrackLikeStore.lookup`)
   // by title + artist — the one answer every surface shares.

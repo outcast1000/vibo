@@ -1,0 +1,52 @@
+import { test, expect } from '@playwright/test';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const __dirname = fileURLToPath(new URL('.', import.meta.url));
+const tauriMockPath = path.resolve(__dirname, '..', 'tauri-mock.js');
+
+// A restored queue holding a live station and a song: the station shows as
+// live, rates the song on the air, and a drop reconnects instead of advancing.
+test('a live station plays as a station, not as a song', async ({ page }) => {
+  await page.addInitScript({ path: tauriMockPath });
+  await page.addInitScript(() => {
+    window.__E2E_ENGINE_DURATION__ = 600;
+    const real = window.__TAURI_INTERNALS__.invoke;
+    const track = (title, file, extra) => ({ title, artist: '', album: null, duration_secs: null, file, thumb: null, ...extra });
+    window.__TAURI_INTERNALS__.invoke = (cmd, args, opts) => cmd === 'main_playlist_read'
+      ? Promise.resolve({
+          manifest: {
+            version: 1, title: 'Radio', type: 'custom', created_at: '', created_by: null, cover: null,
+            tracks: [track('Groove Station', 'https://ice.example/groove', { is_live: true }), track('A Song', 'https://x.example/a.mp3', { artist: 'Someone', duration_secs: 200 })],
+          },
+          state: { queueIndex: 0, queueMode: 'normal' }, thumbs: [],
+        })
+      : real(cmd, args, opts);
+  });
+  await page.goto('/');
+  await page.waitForSelector('.queue-item');
+  await expect(page.locator('.queue-item').first().locator('.queue-item-duration')).toHaveText('Live');
+
+  await page.locator('.queue-item').first().dblclick();
+  const plays = () => page.evaluate(() => window.__TEST_ENGINE__.calls.filter((c) => c.cmd === 'engine_play').map((c) => c.args.trackKey));
+  await expect.poll(async () => (await plays()).length).toBe(1);
+  const bar = page.locator('footer.now-playing');
+  await expect(bar.locator('.now-title')).toContainText('Groove Station');
+  await expect(bar.locator('.now-seek-total')).toHaveText('Live');
+  // No song named yet, so nothing to rate; and never a download.
+  await expect(bar.locator('.now-like-col button')).toHaveCount(0);
+  await expect(bar.locator('.now-download-btn')).toHaveCount(0);
+
+  await page.evaluate(() => window.__TEST_ENGINE__.emit('engine-icy-title', { trackKey: window.__TEST_ENGINE__.current.trackKey, title: 'Air - Alpha Beta Gaga' }));
+  await expect(bar.locator('.now-artist-album')).toContainText('Air - Alpha Beta Gaga');
+  await expect(bar.locator('.now-like-col button')).toHaveCount(1);
+  // The station's row keeps the heart's slot, so the artwork lines up.
+  const artX = await page.locator('.queue-item-art-wrapper').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().x)));
+  expect(Math.abs(artX[0] - artX[1])).toBeLessThanOrEqual(1);
+
+  await page.evaluate(() => window.__TEST_ENGINE__.emit('engine-ended', { trackKey: window.__TEST_ENGINE__.current.trackKey }));
+  await expect.poll(async () => (await plays()).length).toBe(2);
+  const keys = await plays();
+  expect(keys[1]).toBe(keys[0]);
+  await expect(bar.locator('.now-title')).toContainText('Groove Station');
+});

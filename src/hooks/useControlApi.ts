@@ -38,6 +38,7 @@ import type {
 } from "../types/plugin";
 import type { OrderedWebSearchProvider } from "../utils/webSearch";
 import { classifyEffectiveSource } from "../queueEntry";
+import { playingSong } from "../utils/liveStream";
 import { decideDownload } from "../utils/downloadPlan";
 import type { GallerySkinEntry, SkinInfo } from "../types/skin";
 import type { AssistantInstallOutcome, AssistantInstallTarget } from "./useAssistantInstall";
@@ -128,6 +129,8 @@ export interface ControlApiDeps {
     /** The track a play is still resolving (null once it is installed). */
     loadingTrack: QueueTrack | null;
     playbackError: string | null;
+    /** A live station's stream title — see usePlayback. */
+    icyTitle?: string | null;
     handlePause: () => void;
     handleStop: () => void;
     handleSeek: (secs: number) => void;
@@ -318,13 +321,22 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
+/** What a read with no song named addresses: the playing track, or for a live
+ *  station the song on the air (`playingSong`) — never the station's name. */
+function playingSongOrBad(d: ControlApiDeps): QueueTrack {
+  const { currentTrack, icyTitle } = d.playback;
+  if (!currentTrack) return bad("nothing is playing — pass title (and artistName)");
+  return playingSong(currentTrack, icyTitle ?? null)
+    ?? bad("a live station is playing and hasn't named a song — pass title (and artistName)");
+}
+
 /** The song a cue-sheet **read** (`cues.get` / `cues.context`) addresses:
  *  `title` (+ `artistName`) from the request, else the playing track. Writes
  *  never default to the playing track — see `cueWriteSongOrBad`. */
 function cueSong(d: ControlApiDeps, payload: Record<string, unknown>): { title: string; artistName: string | null } {
   const title = cueText(payload.title);
   if (title) return { title, artistName: cueText(payload.artistName) };
-  const t = d.playback.currentTrack ?? bad("nothing is playing — pass title (and artistName)");
+  const t = playingSongOrBad(d);
   return { title: t.title, artistName: t.artist_name ?? null };
 }
 
@@ -688,6 +700,7 @@ export function useControlApi(deps: ControlApiDeps) {
           view: d.view,
           currentTrack: d.playback.currentTrack,
           loadingTrack: d.playback.loadingTrack,
+          streamTitle: d.playback.icyTitle,
           bitPerfect: d.bitPerfect,
           likedOf: d.trackLikeOf,
         });
@@ -910,8 +923,7 @@ export function useControlApi(deps: ControlApiDeps) {
         let artistName = optionalString(payload.artistName);
         let albumTitle = optionalString(payload.albumTitle);
         if (!title) {
-          const t = d.playback.currentTrack
-            ?? bad("nothing is playing — pass title (and artistName)");
+          const t = playingSongOrBad(d);
           title = t.title;
           artistName = t.artist_name ?? undefined;
           albumTitle = t.album_title ?? undefined;

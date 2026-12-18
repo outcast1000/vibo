@@ -158,3 +158,13 @@ describe("track menus: shared plugin actions sit with the host's actions", () =>
     expect(t.indexOf("FFmpeg Tools: Media Info")).toBeGreaterThan(t.lastIndexOf("---"));
   });
 });
+
+it("a queue selection holding a live station gets no song actions", () => {
+  const queue = [queued(), queued({ key: "q:2", title: "Station", is_live: true })];
+  const remove = vi.fn();
+  for (const indices of [[1], [0, 1]]) {
+    const d = deps({ queue, menuItems: [lastfmFullAlbum, ytdlpDownload, ffmpegInfo] });
+    (d.contextMenuActions as unknown as Record<string, unknown>).handleQueueRemove = remove;
+    expect(texts(buildContextMenuSpecs(queueTarget([], indices), d))).toEqual([indices.length > 1 ? "Remove 2 tracks" : "Remove"]);
+  }
+});

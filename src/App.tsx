@@ -47,6 +47,7 @@ import { useUiContext } from "./hooks/useUiContext";
 import { isEqPanelOpen, setEqPanelOpen } from "./utils/uiRemote";
 import { getHeroEffectModeSnapshot, setHeroEffectMode } from "./heroEffectMode";
 import { type StreamResolver, createLibraryStreamResolver } from "./streamResolvers";
+import { isLiveTrack, parseStreamSong, playingSong } from "./utils/liveStream";
 import { BUILTIN_PRESETS, presetForGains } from "./eqPresets";
 import { getTimingEntries, type TimingEntry } from "./startupTiming";
 import { useRestoreSession } from "./startup/useRestoreSession";
@@ -607,10 +608,19 @@ function App() {
   // SettingsPanel on mount and cleared once it has scrolled.
   const [settingsScrollTarget, setSettingsScrollTarget] = useState<string | null>(null);
 
+  // The song playing, as opposed to the queue entry: the same thing for a
+  // track; for a live station, the song on the air, or null while it names
+  // none (utils/liveStream.ts). Likes, ranks and lookups read this one.
+  const songPlaying = useMemo(
+    () => playingSong(playback.currentTrack, playback.icyTitle),
+    [playback.currentTrack, playback.icyTitle],
+  );
+  const livePlaying = isLiveTrack(playback.currentTrack);
+
   useEffect(() => {
     setTrackRank(null);
     setArtistRank(null);
-    const track = playback.currentTrack;
+    const track = songPlaying;
     if (!track) return;
     let cancelled = false;
     Promise.all([
@@ -622,7 +632,7 @@ function App() {
       if (!cancelled) { setTrackRank(tRank); setArtistRank(aRank); }
     }).catch(console.error);
     return () => { cancelled = true; };
-  }, [playback.currentTrack]);
+  }, [songPlaying]);
 
 
   // Which plugin visualizer fills each host-owned slot, keyed by placement.
@@ -957,7 +967,7 @@ function App() {
     similarWeight: autoContinue.weights.similar,
     libraryEmpty: library.trackCount === 0,
   }));
-  const waveformPeaks = useWaveform(playback.currentTrack, {
+  const waveformPeaks = useWaveform(livePlaying ? null : playback.currentTrack, {
     // A stream often has no duration until the player reports one, and a
     // shared waveform is matched on it. Only a stream borrows the player's: a
     // local file is analyzed under its own (possibly unknown) length, so a late
@@ -994,7 +1004,7 @@ function App() {
   // `photos` prop, since each NowPlayingView copy mounts only on its surface.
   const showingPhotos = artworkOnSurface && artworkOptions.extraImages;
   const nowPlayingPhotos = useNowPlayingPhotos({
-    track: playback.currentTrack && !isVideoTrack(playback.currentTrack) ? playback.currentTrack : null,
+    track: songPlaying && !isVideoTrack(songPlaying) ? songPlaying : null,
     enabled: showingPhotos,
     providers: plugins.contextImageProviders,
     invokeProvider: plugins.invokeContextImages,
@@ -1206,7 +1216,7 @@ function App() {
 
   // Dynamic, cycling Now Playing info section (mini player + main bar).
   const { availableItems: nowPlayingInfoAvailable, resolvedItems: nowPlayingInfoResolved } = useNowPlayingInfo({
-    currentTrack: playback.currentTrack,
+    currentTrack: livePlaying ? null : playback.currentTrack,
     trackRank,
     artistRank,
     queue: nowPlayingQueueInfo,
@@ -1389,13 +1399,30 @@ function App() {
   // a play that then fails; none of those is a play for plugins or telemetry.
   const handleTrackStarted = useCallback((key: string, track: QueueTrack) => {
     clearTrackFailure(key);
-    plugins.dispatchEvent("track:started", track);
+    // A station starting is not a song starting: Last.fm would announce
+    // "Groove Salad" as the track. Its songs go out as stream:title-changed.
+    if (!isLiveTrack(track)) plugins.dispatchEvent("track:started", track);
     trackTelemetry("track_played", {
       media: isVideoTrack(track) ? "video" : "audio",
       source: sourceClass(track.path),
     });
   }, [clearTrackFailure, plugins.dispatchEvent]);
   useAssignRef(playbackOutcomeRef, { failed: recordPlaybackFailure, started: handleTrackStarted });
+
+  // What the live stream says it is playing → plugins, once per change. The
+  // title goes blank across a pause or reconnect and comes back the same, so
+  // the last one sent is remembered per station rather than reset by a blank.
+  const dispatchPluginEvent = plugins.dispatchEvent;
+  const lastStreamTitleRef = useRef<string | null>(null);
+  useEffect(() => {
+    const station = playback.currentTrack;
+    const text = playback.icyTitle;
+    if (!station || !isLiveTrack(station) || !text) return;
+    const sent = `${station.path ?? station.title}\n${text}`;
+    if (lastStreamTitleRef.current === sent) return;
+    lastStreamTitleRef.current = sent;
+    dispatchPluginEvent("stream:title-changed", { station, text, song: parseStreamSong(text, station.title) });
+  }, [playback.currentTrack, playback.icyTitle, dispatchPluginEvent]);
 
   // Seek-bar hover previews for video. Complements the waveform, which is audio-only:
   // at most one of the two is non-null for a given track. Declared after `plugins`
@@ -2481,10 +2508,13 @@ function App() {
   // can't do this: it only reaches the OS while an HTML media element plays,
   // and playback is libmpv-only.
   useOsMediaControls({
-    track: playingTrack,
+    // A station shows the song on the air, with the station as its album.
+    track: livePlaying && playingTrack && playback.icyTitle
+      ? { ...playingTrack, title: songPlaying?.title ?? playback.icyTitle, artist_name: songPlaying?.artist_name ?? null, album_title: playingTrack.title }
+      : playingTrack,
     playing: playback.playing,
     stopped: playback.stopped,
-    rate: playback.playbackRate,
+    rate: livePlaying ? 1 : playback.playbackRate,
     durationSecs: playback.durationSecs,
     video: playingTrack ? isVideoTrack(playingTrack) : false,
     artwork: playingTrack?.image_url ?? nowPlayingArtPath,
@@ -3365,6 +3395,11 @@ function App() {
           "enqueue": { kind: "item", text: "Enqueue", action: () => queueHook.enqueueTracks([entry()]) },
           "play-next": { kind: "item", text: "Play Next", action: () => queueHook.playNextInQueue(entry()) },
         };
+        // A live station isn't a song: no radio from it, no lyrics, no page.
+        if (track.is_live) {
+          await showNativeMenu(x, y, [items["play"], items["enqueue"], items["play-next"]]);
+          return;
+        }
         await buildAndShowNativeMenu({ x, y, target: menu.target, leading: menu.leading.map((k) => items[k]) });
       })();
     }
@@ -4220,8 +4255,8 @@ function App() {
     goBack: () => goBackRef.current(),
     queueHistoryBack: latestPlay.goBack,
     queueHistoryForward: latestPlay.goForward,
-    toggleLike: (t) => handleToggleLikeRef.current(t),
-    toggleDislike: (t) => handleToggleDislikeRef.current(t),
+    toggleLike: (t) => { const song = playingSong(t, playback.icyTitle); if (song) handleToggleLikeRef.current(song); },
+    toggleDislike: (t) => { const song = playingSong(t, playback.icyTitle); if (song) handleToggleDislikeRef.current(song); },
     focusSearch: () => searchInputRef.current?.focus(),
     handleNext: () => handleNext(),
     handleToggleQueueCollapsed,
@@ -4264,8 +4299,9 @@ function App() {
   // was just heard) and its first entry (what the user started from).
   const libraryEmptyRef = useLatestRef(library.trackCount === 0);
   const autoContinueContext = () => ({
-    recent: queueRef.current,
-    sessionSeed: queueRef.current[0] ?? null,
+    // Stations are not songs: neither heard recently nor a seed to steer by.
+    recent: queueRef.current.filter((t) => !t.is_live),
+    sessionSeed: queueRef.current.find((t) => !t.is_live) ?? null,
     libraryEmpty: libraryEmptyRef.current,
   });
 
@@ -4279,7 +4315,7 @@ function App() {
   const fetchAutoContinue = (track: QueueTrack): Promise<QueueTrack | null> => {
     const inFlight = autoContinueFetchRef.current;
     if (inFlight && inFlight.key === track.key) return inFlight.promise;
-    const promise = autoContinueRef.current.fetchTrack(track, autoContinueContext());
+    const promise = autoContinueRef.current.fetchTrack(playingSong(track, playback.icyTitle) ?? track, autoContinueContext());
     autoContinueFetchRef.current = { key: track.key, promise };
     return promise;
   };
@@ -5023,7 +5059,9 @@ function App() {
 
   // Now Playing view: lyrics via the shared info-type chain, and resolved art.
   const nowPlayingLyrics = useLyrics({
-    track: playback.currentTrack,
+    // None for a live stream: there is no telling how far into the song it is,
+    // so synced lines would run at the wrong time.
+    track: livePlaying ? null : playback.currentTrack,
     // Fetch for the Now Playing view (centered lyrics), for the fullscreen
     // overlay — which is that same view, and is reachable from *any* view, so
     // gating on `nowplaying` alone left fullscreen entered from the Library with
@@ -5046,7 +5084,7 @@ function App() {
   // pick is on a surface that shows it (the audio Now Playing view, in-grid or
   // fullscreen; a plugin visualizer has no side column).
   const nowPlayingAbout = useNowPlayingAbout({
-    track: playback.currentTrack,
+    track: songPlaying,
     enabled:
       nowPlayingAboutOpen &&
       artworkOnSurface &&
@@ -5057,7 +5095,7 @@ function App() {
   // The assistant-written cue sheet for the playing song (utils/cueSheet.ts),
   // read while an audio Now Playing surface is up — the cards render nowhere else.
   const nowPlayingCueSheet = useCueSheet(
-    playback.currentTrack,
+    livePlaying ? null : playback.currentTrack,
     (library.view === "nowplaying" || audioFullscreen) &&
       !!playback.currentTrack && !isVideoTrack(playback.currentTrack),
   );
@@ -5255,7 +5293,8 @@ function App() {
       // Append plugin-registered actions (Universal Track Actions). A
       // single row carries metadata for plugins to act on; a multi-row
       // selection has no DB ids so only the queue actions above apply.
-      if (n === 1) {
+      // Not for a live station: its name is no song for a plugin to look up.
+      if (n === 1 && !items[0].isLive) {
         const first = items[0];
         const target = { kind: "track" as const, title: first.title, artistName: first.artistName ?? null, albumTitle: first.albumTitle ?? null, isLocal: isLocalTrack(qts[0]) };
         const matching = plugins.menuItems.filter((mi) => mi.targets.includes("track"));
@@ -5404,6 +5443,7 @@ function App() {
       durationSecs: t.duration_secs || undefined,
       path: t.path || undefined,
       imageUrl: t.image_url || undefined,
+      isLive: t.is_live,
     }));
     setMixtapeExportTracks(exportTracks);
     setMixtapeExportDefaultTitle(queueHook.playlistContext?.name || "");
@@ -5558,6 +5598,8 @@ function App() {
   const skipIfDisliked = (track: QueueTrack, state: number | null) => {
     if (state !== -1) return;
     if (currentTrackRef.current?.key !== track.key) return;
+    // Disliking a song on the radio doesn't leave the station.
+    if (isLiveTrack(currentTrackRef.current)) return;
     void handleNext();
   };
 
@@ -5625,20 +5667,27 @@ function App() {
     onToggleFullscreen: () => toggleFullscreenForTrack(),
     onPlayerBarPinsChange: setPlayerBarPins,
     onToggleLike: () => {
-      const t = playback.currentTrack;
+      const t = songPlaying;
       if (!t) return;
       setLikeBusy(true);
       likeActions.handleToggleLike(t).finally(() => setLikeBusy(false));
     },
     onToggleDislike: () => {
-      const t = playback.currentTrack;
+      const t = songPlaying;
       if (!t) return;
       setLikeBusy(true);
       likeActions.handleToggleDislike(t)
         .then((state) => skipIfDisliked(t, state))
         .finally(() => setLikeBusy(false));
     },
-    onTrackClick: (track) => { library.handleTrackClick(queueTrackSelection(track)); },
+    onTrackClick: (track) => {
+      if (!isLiveTrack(track)) { library.handleTrackClick(queueTrackSelection(track)); return; }
+      // A station has no page of its own; the song on the air does.
+      if (songPlaying) {
+        library.navigateToTrackByName(songPlaying.title, songPlaying.artist_name ?? undefined)
+          .catch((e) => console.error("Failed to open the song on the air:", e));
+      }
+    },
     // The mini player's info line links here too; a detail page only exists in
     // the main window, so leave mini mode first (as mini search does).
     onNavigateToArtistByName: (name: string) => {
@@ -5661,12 +5710,15 @@ function App() {
     },
     onContextMenu: (e: React.MouseEvent) => {
       const specs: MenuItemSpec[] = [];
-      const t = playback.currentTrack;
-      if (t) {
+      if (playback.currentTrack) {
         specs.push({ kind: "item", text: playback.playing ? "Pause" : "Play", action: playback.handlePause });
         specs.push({ kind: "item", text: "Next", action: handleNext });
         specs.push({ kind: "item", text: "Previous", action: queueHook.playPrevious });
         specs.push({ kind: "separator" });
+      }
+      // The song items act on the song on the air while a station plays.
+      const t = songPlaying;
+      if (t) {
         const rating = trackLikeStore.lookup(t.title, t.artist_name);
         specs.push({ kind: "submenu", text: "Rating", items: buildRatingMenuSpecs(rating, {
           like: () => { likeActions.handleToggleLike(t); },
@@ -5794,8 +5846,10 @@ function App() {
     onSeek: playback.handleSeek,
     onVolume: playback.handleVolume,
     onMute: playback.toggleMute,
-    onToggleLike: () => { if (playback.currentTrack) likeActions.handleToggleLike(playback.currentTrack); },
-    onToggleDislike: () => { if (playback.currentTrack) likeActions.handleToggleDislike(playback.currentTrack); },
+    onToggleLike: () => { if (songPlaying) likeActions.handleToggleLike(songPlaying); },
+    onToggleDislike: () => { if (songPlaying) likeActions.handleToggleDislike(songPlaying); },
+    likeTrack: songPlaying,
+    icyTitle: playback.icyTitle,
     showQueue: !queueCollapsed,
     onToggleQueue: handleToggleQueueCollapsed,
     hasSubtitles: !!videoSyncedLyricLines,
@@ -5811,6 +5865,13 @@ function App() {
     resolvedSource,
     onShowSourceInFolder: npBar.onShowSourceInFolder,
   };
+
+  // While a station plays, the info line (mini player included) is the song on
+  // the air and nothing else — the items describe library tracks.
+  const livePlayingInfo = useMemo(
+    () => (livePlaying ? [{ id: "live:title", segments: [{ text: playback.icyTitle ?? "Live" }] }] : null),
+    [livePlaying, playback.icyTitle],
+  );
 
   // Object prop for the bar's mini-search panel — memoized on its value
   // members (state, stable between changes) with pinned callback identities,
@@ -6708,7 +6769,7 @@ function App() {
               kind: "video",
               dockSide: videoLayout.dockSide,
               fitMode: videoLayout.fitMode,
-              track: ct ? {
+              track: ct && !isLiveTrack(ct) ? {
                 libraryId: libraryId ?? null,
                 path: ct.path,
                 title: ct.title,
@@ -7567,6 +7628,7 @@ function App() {
         durationSecs={playback.durationSecs}
         scrobbled={playback.scrobbled}
         icyTitle={playback.icyTitle}
+        likeTrack={songPlaying}
         trackRank={trackRank}
         volume={controlsVolume}
         muted={playback.muted}
@@ -7627,7 +7689,7 @@ function App() {
         playbackError={playback.playbackError}
         onSkipError={npBar.onSkipError}
         onContextMenu={npBar.onContextMenu}
-        nowPlayingInfo={nowPlayingInfoResolved}
+        nowPlayingInfo={livePlayingInfo ?? nowPlayingInfoResolved}
         nowPlayingInfoInBar={nowPlayingInfoInBar}
         miniSearch={npBarMiniSearch}
         getAlbumImage={albumImageCache.getImage}

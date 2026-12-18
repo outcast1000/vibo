@@ -32,8 +32,16 @@ interface QueueTrack {
   format: string | null;
   image_url?: string;       // Album art path/URL, set by plugin or async resolution
   pick?: QueuePick;         // Why radio / auto-continue chose it — session-only
+  is_live?: boolean;        // A live stream (internet radio station), not a song
 }
 ```
+
+**`is_live` — a station, not a song** (`utils/liveStream.ts`; set by `PluginTrack.is_live` / `TrackRowItem.isLive`, persisted in the main-playlist manifest and Latest play). The rules, all in the host so no plugin re-implements them:
+- **A drop reconnects, it never advances the queue** (`usePlayback.reconnectLive`): `engine-ended` and `engine-error` both go there, on a growing schedule (`liveReconnectDelay`; shorter for a station that never played), reset once a connection held `LIVE_STABLE_SECS`. Stop, Pause, a clip or another play cancels it, and a drop while the user's next pick is still resolving doesn't start one. Only a spent schedule is a playback failure.
+- **Pause disconnects**; the next play joins the stream live. No seeking, no length (`durationSecs` stays 0 even when the stream reports one — the bars say "Live"), speed held at 1x, never preloaded or crossfaded.
+- **Only its own source** plays it: no stream resolver and no prefer-video pass, since they search by title and a station's name finds an unrelated video. No download (`decideDownload`), and a full mixtape export skips it (`ExportTrack.isLive`).
+- **The station is never treated as a song:** no scrobble, no `track:started`, no lyrics, waveform, cue sheet or heart on the queue row. App's `songPlaying` (`playingSong(currentTrack, icyTitle)`) is what hearts, the rating and song menu items, ranks, photos and the About panel read: the entry itself for a track, the song parsed from the stream title for a station, or null. New code that asks "what song is this" reads `songPlaying`, not `playback.currentTrack`.
+- **Known gap:** saved playlists and `.m3u` have no field for it, so a station saved through "Save playlist" comes back as an ordinary http entry. The queue row's menu offers no Add to playlist for a station for that reason.
 
 **`pick` — why this entry was chosen** (`utils/queuePick.ts`, owner decision 2026-12-17): radio labels each track with the pool it came from (`RadioStation.picks`, index-aligned with `tracks`, from `mix_radio_pools`: seed / same artist / shared tag / similar artist (hints) / similar title / any video (video stations)), auto-continue with the strategy **that actually answered** — a "same tag" roll that fell back to random says random — or the plugin that suggested it. Shown as one plain line in the queue row's details tooltip (`describeQueuePick`); no tag names, no taste weighting. **Never persisted** (`buildManifest` lists saved fields; a restored queue has none).
 

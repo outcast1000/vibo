@@ -459,7 +459,7 @@ export const TOOLS = [
     readOnly: true,
     categories: ["playback"],
     description:
-      "What is playing right now: playing flag, position, volume, queue index/length, and the current track (with its libraryId when it is a library track). settled=false while a play is still resolving its source: currentTrack is then still the PREVIOUS track and `loading` names the one on its way.",
+      "What is playing right now: playing flag, position, volume, queue index/length, and the current track (with its libraryId when it is a library track). settled=false while a play is still resolving its source: currentTrack is then still the PREVIOUS track and `loading` names the one on its way. While an internet radio station plays, currentTrack is the station (isLive: true) and streamTitle / song are what it says is on the air.",
     inputSchema: obj({}),
     run: (_args, ctx) => ctx.request("GET", "/v1/status"),
   },

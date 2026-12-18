@@ -6,6 +6,7 @@ import { store } from "../store";
 import { usePersistMirror } from "./usePersistedSetting";
 import { isVideoTrack } from "../utils";
 import { pluginTrackToQueueTrack, trackToQueueTrack } from "../queueEntry";
+import { isLiveTrack } from "../utils/liveStream";
 import { trackLikeId } from "../utils/likeReconcile";
 import type { AutoContinuePickKind } from "../utils/queuePick";
 import {
@@ -137,6 +138,9 @@ export function useAutoContinue(
   async function fetchTrack(current: QueueTrack, context: AutoContinueContext = {}): Promise<QueueTrack | null> {
     const strategy = pickStrategy(weights, Math.floor(Math.random() * 100));
     const formatFilter = sameFormat ? (isVideoTrack(current) ? "video" : "audio") : null;
+    // A station that names no song gives nothing to pick by: its own name would
+    // only find something unrelated.
+    if (isLiveTrack(current)) return context.libraryEmpty ? null : fromLibrary("random", current, formatFilter);
     // Nothing to ask the library: two lookups that can only say "no".
     if (context.libraryEmpty) return fromPlugins(current, formatFilter, context);
     if (strategy === PLUGIN_STRATEGY) {

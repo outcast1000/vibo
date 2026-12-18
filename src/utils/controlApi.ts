@@ -17,6 +17,7 @@ import type {
 import type { GallerySkinEntry, SkinInfo } from "../types/skin";
 import { resolveShelfPlayAction } from "./homeShelfPlay";
 import { isVideoTrack } from "../utils";
+import { parseStreamSong } from "./liveStream";
 import { validateSkin } from "../skinUtils";
 import { SKIN_COLOR_KEYS } from "../types/skin";
 import { stabilityTier } from "./pluginStability";
@@ -187,6 +188,8 @@ export interface StatusInput {
   /** The track a play is still resolving/loading (usePlayback.loadingTrack):
    *  while set, `currentTrack` and the audio are still the previous track. */
   loadingTrack?: QueueTrack | null;
+  /** What the playing live station says is on the air (its stream title). */
+  streamTitle?: string | null;
   /** Bit-perfect mode, when the build/platform supports it at all. */
   bitPerfect?: BitPerfectStatusInput | null;
   /** The playing song's like state comes from here (see `TrackLikeOf`). */
@@ -244,7 +247,11 @@ export function serializeStatus(input: StatusInput) {
           albumTitle: t.album_title ?? null,
           durationSecs: t.duration_secs ?? null,
           path: t.path ?? null,
-          liked: input.likedOf(t),
+          // A station is not a song and has no rating of its own.
+          liked: t.is_live ? 0 : input.likedOf(t),
+          ...(t.is_live
+            ? { isLive: true, streamTitle: input.streamTitle ?? null, song: parseStreamSong(input.streamTitle ?? null, t.title) }
+            : {}),
         }
       : null,
   };

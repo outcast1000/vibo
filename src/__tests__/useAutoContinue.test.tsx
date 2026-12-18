@@ -164,3 +164,16 @@ describe("useAutoContinue", () => {
     expect(await pick(result)).toBeNull();
   });
 });
+
+it("a live station with no song on the air picks at random and asks no plugin about its name", async () => {
+  storeValues.autoContinueWeights = { random: 0, sameArtist: 0, sameTag: 0, mostPlayed: 0, liked: 0, similar: 100 };
+  backend(libraryTrack);
+  const b = bridge([[{ title: "Wrong" }]]);
+  const { result } = renderHook(() => useAutoContinue({ current: true }, { current: b }));
+  const station: QueueTrack = { ...current, title: "Groove Salad", artist_name: null, is_live: true };
+  let picked: QueueTrack | null = null;
+  await act(async () => { picked = await result.current.fetchTrack(station); });
+  expect(picked).toMatchObject({ title: "Owned" });
+  expect(b.requests).toEqual([]);
+  expect(mockedInvoke).toHaveBeenCalledWith("get_auto_continue_track", expect.objectContaining({ strategy: "random" }));
+});

@@ -40,6 +40,10 @@ interface FullscreenControlsProps {
   onSeek: (secs: number) => void;
   onVolume: (level: number) => void;
   onMute: () => void;
+  /** The song the heart rates — see NowPlayingBar's `likeTrack`. */
+  likeTrack: QueueTrack | null;
+  /** A live station's current title, shown in the artist's place. */
+  icyTitle?: string | null;
   onToggleLike: () => void;
   onToggleDislike?: () => void;
   /** Leave fullscreen. **Optional**: the audio surface omits it, because its own
@@ -88,7 +92,7 @@ export function FullscreenControls({
   storyboard,
   seekMarkers,
   currentTrack, playing,
-  durationSecs, scrobbled,
+  durationSecs, scrobbled, likeTrack, icyTitle,
   volume, muted,
   artSrc,
   onPause, onStop, onNext, onPrevious,
@@ -184,7 +188,7 @@ export function FullscreenControls({
         <BufferingChip buffer={buffer} />
         <span className="fs-seek-time fs-seek-elapsed">{formatDuration(positionSecs)}</span>
         <span className="fs-seek-time fs-seek-total">
-          {formatDuration(durationSecs)}
+          {currentTrack?.is_live ? "Live" : formatDuration(durationSecs)}
           {scrobbled && <span className="fs-scrobbled" title="Scrobbled">{"\u2713"}</span>}
         </span>
       </div>
@@ -202,9 +206,9 @@ export function FullscreenControls({
         <div className="fs-info">
           {artSrc && <img className="fs-art" src={artSrc} alt="" />}
           <div className="fs-like-col">
-            {currentTrack && (
+            {likeTrack && (
               <LikeDislikeButtons
-                track={currentTrack}
+                track={likeTrack}
                 onToggleLike={onToggleLike}
                 onToggleDislike={onToggleDislike}
                 variant="glass"
@@ -222,7 +226,7 @@ export function FullscreenControls({
                       the last place the "where is this coming from" answer
                       should disappear. */}
                   <SourceIndicator track={currentTrack} resolvedSource={resolvedSource ?? null} onShowInFolder={onShowSourceInFolder} />
-                  <span className="fs-link" onClick={currentTrack.artist_name ? () => onNavigateToArtistByName(currentTrack.artist_name!) : undefined}>{currentTrack.artist_name || "Unknown"}</span>
+                  {currentTrack.is_live ? <span>{icyTitle || "Live"}</span> : <span className="fs-link" onClick={currentTrack.artist_name ? () => onNavigateToArtistByName(currentTrack.artist_name!) : undefined}>{currentTrack.artist_name || "Unknown"}</span>}
                   {currentTrack.album_title && (
                     <><span className="fs-sep"> — </span><span className="fs-link" onClick={() => onNavigateToAlbumByName(currentTrack.album_title!, currentTrack.album_artist_name ?? currentTrack.artist_name)}>{currentTrack.album_title}</span></>
                   )}

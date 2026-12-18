@@ -1502,6 +1502,7 @@ pub fn create_mixtape(
             duration_secs: t.duration_secs,
             path: Some(t.path),
             image_url: None,
+            is_live: false,
         });
     }
     // The cover is the first album with a cached image, keyed the way the

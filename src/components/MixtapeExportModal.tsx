@@ -19,6 +19,8 @@ export interface ExportTrack {
   fileSize?: number;
   path?: string;
   imageUrl?: string;
+  /** A live stream (`QueueTrack.is_live`): it never ends, so it can't be packed. */
+  isLive?: boolean;
 }
 
 interface MixtapeExportModalProps {
@@ -47,7 +49,7 @@ interface MixtapeExportProgress {
  *  offline — flagged here and skipped by the backend, never auto-downloaded
  *  through a provider. */
 function trackStatus(t: ExportTrack): "local" | "downloadable" | "unavailable" {
-  if (!t.path) return "unavailable";
+  if (!t.path || t.isLive) return "unavailable";
   if (isLocalBytesUri(t.path)) return "local";
   if (mediaServerOf(t.path) || t.path.startsWith("http://") || t.path.startsWith("https://")) return "downloadable";
   return "unavailable";
@@ -221,6 +223,7 @@ export function MixtapeExportModal({ tracks, defaultTitle, defaultCoverPath, def
           durationSecs: t.durationSecs || null,
           path: t.path || null,
           imageUrl: t.imageUrl || null,
+          isLive: t.isLive ?? false,
         }));
         await invoke("export_mixtape_full", {
           destPath,

@@ -145,6 +145,7 @@ mod tests {
                     format: Some("flac".into()),
                     image_url: None,
                     media_type: None,
+                    is_live: None,
                 })
                 .collect(),
         }
