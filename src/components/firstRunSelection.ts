@@ -1,15 +1,23 @@
 import type { GalleryPluginEntry } from "../types/plugin";
 import type { OnboardingProfile } from "./onboardingSteps";
 import { isExperimental } from "../utils/pluginStability";
+import { semverSatisfies } from "../utils/semver";
 
 /**
  * Entries the onboarding wizard is allowed to surface: experimental plugins
- * never appear in the wizard regardless of `recommended`/`profiles`. The
- * wizard filters once through this helper so the rendered rows, the initial
- * selection, and the install set can never disagree.
+ * never appear in the wizard regardless of `recommended`/`profiles`, and
+ * neither does one this app is too old to run (`minAppVersion`, the same rule
+ * plugin activation and the provider suggestions use) — the gallery is shared
+ * by every installed version, so a plugin recommended for a newer app would
+ * otherwise be ticked, installed and shown as incompatible on a first run.
+ * Without a known `appVersion` nothing is held back. The wizard filters once
+ * through this helper so the rendered rows, the initial selection, and the
+ * install set can never disagree.
  */
-export function filterOnboardingEntries(entries: GalleryPluginEntry[]): GalleryPluginEntry[] {
-  return entries.filter((e) => !isExperimental(e.stability));
+export function filterOnboardingEntries(entries: GalleryPluginEntry[], appVersion?: string | null): GalleryPluginEntry[] {
+  return entries.filter((e) =>
+    !isExperimental(e.stability)
+    && (!appVersion || !e.minAppVersion || semverSatisfies(appVersion, e.minAppVersion)));
 }
 
 /**
@@ -31,8 +39,9 @@ export function isRecommendedFor(entry: GalleryPluginEntry, profile: OnboardingP
 export function onboardingPluginRows(
   entries: GalleryPluginEntry[],
   profile: OnboardingProfile,
+  appVersion?: string | null,
 ): GalleryPluginEntry[] {
-  return filterOnboardingEntries(entries).filter((e) => isRecommendedFor(e, profile));
+  return filterOnboardingEntries(entries, appVersion).filter((e) => isRecommendedFor(e, profile));
 }
 
 /**

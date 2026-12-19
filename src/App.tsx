@@ -7062,6 +7062,7 @@ function App() {
             collections={library.collections}
             onCollectionAdded={() => library.loadLibrary()}
             galleryPlugins={plugins.galleryPlugins}
+            appVersion={updater.appVersion}
             installedPluginIds={new Set(plugins.pluginStates.map((p) => p.id))}
             onFetchGallery={() => plugins.fetchPluginGallery(true)}
             onInstallPlugin={(entry) => plugins.installFromGallery(entry)}

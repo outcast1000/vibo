@@ -40,6 +40,9 @@ interface OnboardingWizardProps {
   collections: Collection[];
   onCollectionAdded: () => void;
   galleryPlugins: GalleryPluginEntry[];
+  /** The running app's version: the plugins step leaves out gallery plugins
+   *  that need a newer one. Empty while unknown (nothing is left out). */
+  appVersion: string;
   installedPluginIds: Set<string>;
   onFetchGallery: () => Promise<GalleryPluginEntry[]>;
   onInstallPlugin: (entry: GalleryPluginEntry) => Promise<{ ok: boolean; error?: string }>;
@@ -207,6 +210,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
             <PluginsStep
               profile={profile}
               entries={props.galleryPlugins}
+              appVersion={props.appVersion}
               installedIds={props.installedPluginIds}
               onInstall={props.onInstallPlugin}
               onEnable={props.onEnablePlugin}
@@ -547,6 +551,7 @@ export function MusicStep({
 function PluginsStep({
   profile,
   entries,
+  appVersion,
   installedIds,
   onInstall,
   onEnable,
@@ -560,6 +565,7 @@ function PluginsStep({
 }: {
   profile: OnboardingProfile;
   entries: GalleryPluginEntry[];
+  appVersion: string;
   installedIds: Set<string>;
   onInstall: (entry: GalleryPluginEntry) => Promise<{ ok: boolean; error?: string }>;
   onEnable: (pluginId: string) => Promise<void>;
@@ -576,8 +582,8 @@ function PluginsStep({
   // Only stable plugins recommended for this profile are listed. The raw
   // `entries` prop stays in scope so the empty state can still tell "gallery
   // unreachable" (raw empty) from "loaded but nothing to recommend".
-  const visibleEntries = onboardingPluginRows(entries, profile);
-  const moreCount = filterOnboardingEntries(entries).length - visibleEntries.length;
+  const visibleEntries = onboardingPluginRows(entries, profile, appVersion);
+  const moreCount = filterOnboardingEntries(entries, appVersion).length - visibleEntries.length;
 
   // Recomputed from the current profile on every visit — the step unmounts on
   // navigation, so switching profile and coming back re-seeds the selection.

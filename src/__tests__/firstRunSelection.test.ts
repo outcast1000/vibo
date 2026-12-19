@@ -154,4 +154,18 @@ describe("onboardingPluginRows", () => {
     const rows = onboardingPluginRows(entries, "streaming");
     expect(computeInitialSelection(rows, new Set(), "streaming")).toEqual(new Set(rows.map((e) => e.id)));
   });
+
+  it("leaves out a plugin this app is too old to run, and holds nothing back while the version is unknown", () => {
+    const entries = [
+      entry({ id: "live-radio", profiles: ["normal", "streaming"], minAppVersion: "1.0.129" }),
+      entry({ id: "genius", profiles: ["normal", "streaming"], minAppVersion: "1.0.85" }),
+    ];
+    expect(onboardingPluginRows(entries, "streaming", "1.0.128").map((e) => e.id)).toEqual(["genius"]);
+    expect(onboardingPluginRows(entries, "streaming", "1.0.129").map((e) => e.id)).toEqual(["live-radio", "genius"]);
+    // The same rule as plugin activation: a beta counts as its release.
+    expect(onboardingPluginRows(entries, "streaming", "1.0.129-beta.1").map((e) => e.id)).toEqual(["live-radio", "genius"]);
+    expect(onboardingPluginRows(entries, "streaming", "").map((e) => e.id)).toEqual(["live-radio", "genius"]);
+    // Not counted among "the rest of the gallery" either.
+    expect(filterOnboardingEntries(entries, "1.0.128").map((e) => e.id)).toEqual(["genius"]);
+  });
 });
