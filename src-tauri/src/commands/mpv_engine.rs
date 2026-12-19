@@ -133,8 +133,14 @@ pub fn engine_play(
     volume: f64,
     muted: bool,
     video: bool,
+    // A live stream (internet radio): its waveform capture appends across
+    // reconnects. Optional so older callers keep working.
+    live: Option<bool>,
 ) -> Result<(), String> {
     let engine = state.mpv_engine.ensure(&app)?;
+    if live == Some(true) {
+        engine.mark_live_capture(&track_key);
+    }
     engine.play_with_headers(&source.as_mpv_target(), source.audio_url(), source.headers(), &track_key, seek_secs, volume, muted, video)
 }
 
@@ -213,6 +219,22 @@ pub fn engine_wave_capture(
 ) -> Option<crate::mpv_engine::WaveSnapshot> {
     state.mpv_engine.get().and_then(|engine| engine.wave_snapshot(&track_key))
 }
+
+/// The newest heard seconds of a track's waveform capture (at most
+/// `LIVE_WAVE_MAX_SECS`), for a live stream's rolling waveform. `None` when
+/// the engine holds no capture for that key.
+#[tauri::command]
+pub fn engine_wave_recent(
+    state: tauri::State<'_, super::AppState>,
+    track_key: String,
+    seconds: u32,
+) -> Option<crate::mpv_engine::WaveRecent> {
+    let secs = (seconds as usize).min(LIVE_WAVE_MAX_SECS);
+    state.mpv_engine.get().and_then(|engine| engine.wave_recent(&track_key, secs))
+}
+
+/// The longest window `engine_wave_recent` answers: ten minutes of seconds.
+const LIVE_WAVE_MAX_SECS: usize = 600;
 
 /// Position the native video surface. Coordinates are top-left-origin points
 /// within the window content view (frontend pre-multiplies its zoom factor).

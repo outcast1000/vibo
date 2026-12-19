@@ -414,6 +414,7 @@ macro_rules! invoke_handler {
             commands::engine_set_video_background,
             commands::engine_get_audio_info,
             commands::engine_wave_capture,
+            commands::engine_wave_recent,
             commands::app_update_check,
             commands::app_update_install,
             commands::control_api_start,
@@ -1287,6 +1288,11 @@ pub fn run() {
 
                     if !force && worker_db.is_image_failed(entity, &slug).unwrap_or(false) {
                         log::info!("Skipping previously failed {} image: {}", entity, target.label());
+                        // Still answer: the frontend waits on a fetch it asked
+                        // for before treating the entity as having no image (a
+                        // live station shows its logo only then), and a skip
+                        // that said nothing would leave it waiting.
+                        let _ = app_handle.emit(target.error_event(), target.error_payload("no provider had an image recently"));
                         continue;
                     }
                     // `get_image_path` rather than `dest.exists()`: a stored

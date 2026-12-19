@@ -76,7 +76,15 @@ export function shapePeaks(rms: readonly (number | null)[]): (number | null)[] {
   for (const v of rms) {
     if (v !== null && v > maxRms) maxRms = v;
   }
-  if (maxRms === 0) maxRms = 1;
+  return shapePeaksAgainst(rms, maxRms);
+}
+
+/** `shapePeaks` against a loudness the caller chose instead of the array's own
+ *  loudest second — a live stream's rolling window scales against the loudest
+ *  second heard on the station, so heights don't jump when a loud second
+ *  scrolls out of the window. */
+export function shapePeaksAgainst(rms: readonly (number | null)[], loudest: number): (number | null)[] {
+  const maxRms = loudest > 0 ? loudest : 1;
   return rms.map((v) => {
     if (v === null) return null;
     const n = Math.min(Math.max(v, 0) / maxRms, 1);

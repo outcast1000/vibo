@@ -175,6 +175,10 @@ function handleEngineCommand(cmd, args) {
       engineSpeed = (args && args.speed) || 1;
       if (testEngine.current) testEngine.current.speed = engineSpeed;
       return null;
+    // A live stream's newest heard seconds (the rolling waveform): none unless
+    // a spec sets `window.__E2E_LIVE_WAVE__` ({ rms, headSecs }).
+    case 'engine_wave_recent':
+      return (typeof window !== 'undefined' && window.__E2E_LIVE_WAVE__) || null;
     // Everything else (preload, clear_preload, start_crossfade, volume, eq,
     // replaygain, meter, video bounds/background, audio info, exclusive,
     // bit-perfect, device queries) is accepted and does nothing.

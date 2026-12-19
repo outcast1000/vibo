@@ -15,6 +15,9 @@ interface WaveformSeekBarProps {
    *  have a waveform now — a shared one (`api.waveforms`) — so it needs the same
    *  buffered edge SegmentedSeekBar draws. Local files report none. */
   bufferedPct?: number | null;
+  /** Grow the bars in when a new waveform arrives (default). Off for a live
+   *  stream's rolling window, which is a new array every second. */
+  animate?: boolean;
 }
 
 /** Fraction of the height where the mirror axis sits — the main lobe renders
@@ -90,12 +93,12 @@ function scheduleDraw(frameRef: { current: number }, draw: () => boolean): () =>
   return () => cancelAnimationFrame(frameRef.current);
 }
 
-export function WaveformSeekBar({ peaks, progress, hoverPct = null, bufferedPct = null }: WaveformSeekBarProps) {
+export function WaveformSeekBar({ peaks, progress, hoverPct = null, bufferedPct = null, animate = true }: WaveformSeekBarProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const frameRef = useRef<number>(0);
 
   // Grow-in animation state
-  const growRef = useRef(0); // 0 to 1 (animation progress)
+  const growRef = useRef(animate ? 0 : 1); // 0 to 1 (animation progress)
   const growStartRef = useRef(0); // timestamp
   const prevPeaksKeyRef = useRef("");
   // What the canvas currently shows (seekPaintKey); a draw that would paint
@@ -225,6 +228,7 @@ export function WaveformSeekBar({ peaks, progress, hoverPct = null, bufferedPct 
       ? `${peaks.length}:building`
       : `${peaks.length}:${peaks[0]}:${peaks[peaks.length - 1]}`;
   useEffect(() => {
+    if (!animate) return;
     if (peaksKey && peaksKey !== prevPeaksKeyRef.current) {
       const completed = prevPeaksKeyRef.current === `${peaks.length}:building`;
       prevPeaksKeyRef.current = peaksKey;
@@ -232,7 +236,7 @@ export function WaveformSeekBar({ peaks, progress, hoverPct = null, bufferedPct 
       growRef.current = 0;
       growStartRef.current = performance.now();
     }
-  }, [peaksKey, peaks.length]);
+  }, [peaksKey, peaks.length, animate]);
 
   useEffect(() => {
     return scheduleDraw(frameRef, draw);

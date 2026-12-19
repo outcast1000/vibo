@@ -1197,6 +1197,7 @@ export function usePlayback(
         volume: volumeRef.current,
         muted: mutedRef.current,
         video: isVideo,
+        live,
       });
     } catch (e) {
       // The play command itself was refused (not a decode failure, which

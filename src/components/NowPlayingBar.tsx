@@ -591,6 +591,7 @@ export const NowPlayingBar = memo(function NowPlayingBar({
               durationSecs={durationSecs}
               hoverPct={seekHover?.pct ?? null}
               bufferedPct={bufferedPct}
+              live={!!currentTrack?.is_live}
             />
             <SeekMarkers markers={seekMarkers} durationSecs={durationSecs} />
             <BufferingChip buffer={buffer} />

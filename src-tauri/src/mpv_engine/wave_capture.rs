@@ -102,6 +102,20 @@ pub struct WaveSnapshot {
     pub duration_secs: Option<f64>,
 }
 
+/// The newest heard seconds of a capture, for a live stream's rolling
+/// waveform: one RMS per whole second before the decode head, oldest first.
+/// The second the head is in is still filling and is left out.
+#[derive(Debug, Clone, serde::Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WaveRecent {
+    pub rms: Vec<Option<f32>>,
+    /// Where the decode head is, in seconds since the capture began.
+    pub head_secs: f64,
+}
+
+/// Live streams' keys remembered, so a reconnect of one appends to its capture.
+const LIVE_KEYS_KEPT: usize = 8;
+
 /// One track's capture.
 #[derive(Debug, Default, Clone)]
 pub struct WaveCapture {
@@ -120,6 +134,16 @@ pub struct WaveCapture {
     /// The next restart is a file's start with no seek in between, so its
     /// count starts at 0 whatever `time-pos` says by then.
     from_file_start: bool,
+    /// A live stream: a file start (a reconnect) continues after what was
+    /// already heard instead of starting over at second 0. A station has no
+    /// timeline to line up with, and starting over would add the new
+    /// connection's loudness into the old connection's seconds.
+    appends: bool,
+    /// For a live stream, where the current connection began in the capture:
+    /// mpv's `time-pos` counts from the connection's start, so a restart that
+    /// isn't a file start (an `ao-reload` when Bit-perfect is toggled) lands at
+    /// `base + time-pos`, not in an earlier connection's seconds. 0 otherwise.
+    base: f64,
 }
 
 impl WaveCapture {
@@ -146,13 +170,26 @@ impl WaveCapture {
     /// played since it landed). A file start ignores `position`: a gapless
     /// successor's restart can arrive after its first ~0.1s has played.
     pub fn restart(&mut self, position: f64) {
-        self.head = if self.from_file_start || !position.is_finite() { 0.0 } else { position.max(0.0) };
+        if self.appends && self.from_file_start {
+            self.base = self.energy.len() as f64;
+        }
+        self.head = if self.from_file_start || !position.is_finite() {
+            self.base
+        } else {
+            self.base + position.max(0.0)
+        };
         self.from_file_start = false;
         self.prev = WaveReading::default();
         self.live = true;
     }
 
     pub fn set_duration(&mut self, secs: f64) {
+        // A live stream has no end, whatever length it reports: with one set,
+        // every second past it would pile into the last bucket and the rolling
+        // waveform would stop moving.
+        if self.appends {
+            return;
+        }
         if secs.is_finite() && secs > 0.0 {
             self.duration = Some(secs);
         }
@@ -209,6 +246,19 @@ impl WaveCapture {
         }
     }
 
+    /// The last `secs` whole seconds before the decode head (see `WaveRecent`).
+    pub fn recent(&self, secs: usize) -> WaveRecent {
+        let end = (self.head.floor().max(0.0) as usize).min(self.energy.len());
+        let start = end.saturating_sub(secs);
+        let rms = (start..end)
+            .map(|i| match self.frames.get(i) {
+                Some(&f) if f > 0.0 => Some((self.energy[i] / f).sqrt() as f32),
+                _ => None,
+            })
+            .collect();
+        WaveRecent { rms, head_secs: self.head }
+    }
+
     pub fn snapshot(&self) -> WaveSnapshot {
         let buckets = match self.duration {
             Some(d) => d.ceil().max(1.0) as usize,
@@ -241,6 +291,8 @@ impl WaveCapture {
 pub struct WaveCaptures {
     live: [Option<(String, WaveCapture)>; 2],
     finished: std::collections::VecDeque<(String, WaveCapture)>,
+    /// Keys the frontend said are live streams (`mark_live`), newest last.
+    live_keys: std::collections::VecDeque<String>,
 }
 
 impl WaveCaptures {
@@ -256,8 +308,19 @@ impl WaveCaptures {
             self.finished.iter().position(|(k, _)| k == key).and_then(|i| self.finished.remove(i)).map(|(_, c)| c)
         };
         let mut capture = resumed.unwrap_or_default();
+        capture.appends = self.live_keys.iter().any(|k| k == key);
         capture.start_file();
         self.live[deck] = Some((key.to_string(), capture));
+    }
+
+    /// `key` is a live stream (told before its file starts): each reconnect
+    /// appends to its capture rather than starting over at second 0.
+    pub fn mark_live(&mut self, key: &str) {
+        self.live_keys.retain(|k| k != key);
+        self.live_keys.push_back(key.to_string());
+        while self.live_keys.len() > LIVE_KEYS_KEPT {
+            self.live_keys.pop_front();
+        }
     }
 
     /// Stop every live capture until its next restart. For bit-perfect mode:
@@ -284,6 +347,15 @@ impl WaveCaptures {
 
     pub fn live_mut(&mut self, deck: usize) -> Option<&mut WaveCapture> {
         self.live[deck].as_mut().map(|(_, c)| c)
+    }
+
+    pub fn recent(&self, key: &str, secs: usize) -> Option<WaveRecent> {
+        self.live
+            .iter()
+            .flatten()
+            .chain(self.finished.iter())
+            .find(|(k, _)| k == key)
+            .map(|(_, c)| c.recent(secs))
     }
 
     pub fn snapshot(&self, key: &str) -> Option<WaveSnapshot> {
@@ -452,6 +524,90 @@ mod tests {
         assert_eq!(s.rms.len(), 3);
         assert_eq!(rms_of(&s), vec![Some(0.5), Some(0.5), Some(0.5)]);
         assert!((s.coverage - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn test_recent_answers_the_whole_seconds_before_the_head() {
+        let mut c = WaveCapture::default();
+        c.restart(0.0);
+        c.feed(r(100.0, 0.25), RATE); // second 0
+        c.feed(WaveReading { frames: 200.0, energy: 25.0 + 1.0 }, RATE); // second 1
+        c.feed(WaveReading { frames: 250.0, energy: 26.0 + 0.5 }, RATE); // half of second 2
+        let recent = c.recent(120);
+        assert_eq!(rms_of(&WaveSnapshot { rms: recent.rms, coverage: 0.0, duration_secs: None }), vec![Some(0.5), Some(0.1)]);
+        assert!((recent.head_secs - 2.5).abs() < 1e-9);
+        // A window shorter than what was heard keeps the newest seconds.
+        assert_eq!(c.recent(1).rms.len(), 1);
+        assert!((c.recent(1).rms[0].unwrap() - 0.1).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_a_live_key_appends_each_reconnect_after_what_was_heard() {
+        let mut caps = WaveCaptures::default();
+        caps.mark_live("q:radio");
+        caps.begin(0, "q:radio");
+        let c = caps.live_mut(0).unwrap();
+        c.restart(0.0);
+        c.feed(r(200.0, 0.25), RATE); // seconds 0–1, loud
+        caps.finish(0);
+        // The reconnect plays the same key from its start again.
+        caps.begin(0, "q:radio");
+        let c = caps.live_mut(0).unwrap();
+        c.restart(0.0);
+        c.feed(r(200.0, 0.01), RATE); // seconds 2–3, quiet — not mixed into 0–1
+        let s = caps.snapshot("q:radio").unwrap();
+        assert_eq!(rms_of(&s), vec![Some(0.5), Some(0.5), Some(0.1), Some(0.1)]);
+        assert_eq!(caps.recent("q:radio", 120).unwrap().rms.len(), 4);
+        // An ordinary key still starts over at second 0 on a file start.
+        caps.begin(1, "q:song");
+        let c = caps.live_mut(1).unwrap();
+        c.restart(0.0);
+        c.feed(r(100.0, 0.25), RATE);
+        caps.finish(1);
+        caps.begin(1, "q:song");
+        let c = caps.live_mut(1).unwrap();
+        c.restart(0.0);
+        c.feed(r(100.0, 0.25), RATE);
+        assert_eq!(caps.snapshot("q:song").unwrap().rms.len(), 1);
+    }
+
+    #[test]
+    fn test_a_live_key_ignores_a_reported_length() {
+        let mut caps = WaveCaptures::default();
+        caps.mark_live("q:radio");
+        caps.begin(0, "q:radio");
+        let c = caps.live_mut(0).unwrap();
+        c.set_duration(2.0);
+        c.restart(0.0);
+        c.feed(r(400.0, 0.25), RATE); // 4 seconds, past the reported 2
+        let s = caps.snapshot("q:radio").unwrap();
+        assert_eq!(s.rms.len(), 4, "every second keeps its own bucket");
+        assert_eq!(s.duration_secs, None);
+        assert_eq!(caps.recent("q:radio", 120).unwrap().rms.len(), 4);
+    }
+
+    #[test]
+    fn test_a_live_restart_after_a_reconnect_lands_in_the_current_connection() {
+        let mut caps = WaveCaptures::default();
+        caps.mark_live("q:radio");
+        caps.begin(0, "q:radio");
+        let c = caps.live_mut(0).unwrap();
+        c.restart(0.0);
+        c.feed(r(600.0, 0.25), RATE); // first connection: seconds 0–5
+        caps.finish(0);
+        caps.begin(0, "q:radio"); // the reconnect starts at second 6
+        let c = caps.live_mut(0).unwrap();
+        c.restart(0.0);
+        c.feed(r(200.0, 0.25), RATE); // seconds 6–7
+        // Bit-perfect toggled: the output reloads and mpv restarts at the
+        // connection's own time, 2s in.
+        c.suspend();
+        c.restart(2.0);
+        c.feed(r(100.0, 0.01), RATE); // second 8, quiet
+        let s = caps.snapshot("q:radio").unwrap();
+        assert_eq!(s.rms.len(), 9);
+        assert_eq!(rms_of(&s)[..6], vec![Some(0.5); 6][..], "the first connection's seconds are untouched");
+        assert_eq!(rms_of(&s)[8], Some(0.1));
     }
 
     #[test]

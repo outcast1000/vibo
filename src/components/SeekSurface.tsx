@@ -7,6 +7,7 @@ import { tileIndexAt, type Storyboard } from "../utils/storyboard";
 import { markerLabelsNear, type SeekMarker } from "../utils/seekMarkers";
 import "./SeekSurface.css";
 import type { WaveformPeaks } from "../waveform/types";
+import { useLiveWaveform } from "../waveform/liveWaveform";
 
 /**
  * Bubble thumbnail width.
@@ -56,6 +57,19 @@ interface SeekLadderProps {
   durationSecs: number;
   hoverPct: number | null;
   bufferedPct: number | null;
+  /** A live stream: the rolling waveform of the last two minutes heard
+   *  (waveform/liveWaveform.ts), newest at the right edge. */
+  live?: boolean;
+}
+
+/** A live stream's trace: every bar heard (progress 1, so the needle marks
+ *  "now" at the right edge), no grow animation — the window moves a second at
+ *  a time. Nothing to seek, so the bars' hover and click stay off (both are
+ *  gated on a duration, which a station doesn't have). */
+function LiveWaveform() {
+  const peaks = useLiveWaveform();
+  if (!peaks) return null;
+  return <WaveformSeekBar peaks={peaks} progress={1} animate={false} />;
 }
 
 /**
@@ -68,8 +82,9 @@ interface SeekLadderProps {
  * `bufferedPct` — including the waveform, since a stream can show a shared one.
  */
 export function SeekLadder({
-  storyboard, waveformPeaks, positionSecs, durationSecs, hoverPct, bufferedPct,
+  storyboard, waveformPeaks, positionSecs, durationSecs, hoverPct, bufferedPct, live = false,
 }: SeekLadderProps) {
+  if (live) return <LiveWaveform />;
   if (hasFilmstrip(storyboard, durationSecs)) {
     return (
       <FilmstripSeekBar
@@ -101,7 +116,7 @@ export function SeekLadder({
       />
     );
   }
-  // No duration (a live stream): nothing can lay out a track.
+  // No duration and no waveform: nothing can lay out a track.
   return null;
 }
 

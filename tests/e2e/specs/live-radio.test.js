@@ -33,6 +33,12 @@ test('a live station plays as a station, not as a song', async ({ page }) => {
   const bar = page.locator('footer.now-playing');
   await expect(bar.locator('.now-title')).toContainText('Groove Station');
   await expect(bar.locator('.now-seek-total')).toHaveText('Live');
+  // The engine is told it is live, so its waveform capture appends across reconnects.
+  expect(await page.evaluate(() => window.__TEST_ENGINE__.calls.find((c) => c.cmd === 'engine_play').args.live)).toBe(true);
+  // The seek bar shows the last two minutes heard once the engine has some.
+  await expect(bar.locator('.now-seek-track canvas')).toHaveCount(0);
+  await page.evaluate(() => { window.__E2E_LIVE_WAVE__ = { rms: [0.2, 0.5, 0.3], headSecs: 3.4 }; });
+  await expect(bar.locator('.now-seek-track canvas')).toHaveCount(1);
   // No song named yet, so nothing to rate; and never a download.
   await expect(bar.locator('.now-like-col button')).toHaveCount(0);
   await expect(bar.locator('.now-download-btn')).toHaveCount(0);

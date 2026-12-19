@@ -176,6 +176,9 @@ export const nativeEngine = {
     volume: number;
     muted: boolean;
     video: boolean;
+    /** A live stream: the engine's waveform capture appends across its
+     *  reconnects (the rolling waveform reads it — waveform/liveWaveform.ts). */
+    live?: boolean;
   }): Promise<void> {
     return invoke("engine_play", args);
   },

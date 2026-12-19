@@ -45,14 +45,21 @@ function requestBackendFetch(
   name: string,
   artistName: string | null | undefined,
   force: boolean,
-): void {
+): Promise<unknown> {
   if (kind === "artist") {
-    invoke("fetch_artist_image", { artistName: name, force }).catch(console.error);
+    return invoke("fetch_artist_image", { artistName: name, force });
   } else if (kind === "album") {
-    invoke("fetch_album_image", { albumTitle: name, artistName: artistName ?? null, force }).catch(console.error);
-  } else {
-    invoke("fetch_tag_image", { tagName: name, force }).catch(console.error);
+    return invoke("fetch_album_image", { albumTitle: name, artistName: artistName ?? null, force });
   }
+  return invoke("fetch_tag_image", { tagName: name, force });
+}
+
+/** `rec` without `key`, or `rec` itself when it doesn't hold it (no re-render). */
+function withoutKey(rec: Record<string, true>, key: string): Record<string, true> {
+  if (!rec[key]) return rec;
+  const next = { ...rec };
+  delete next[key];
+  return next;
 }
 
 export interface UseImageCacheReturn {
@@ -74,6 +81,15 @@ export interface UseImageCacheReturn {
    * re-render when the cache state lands.
    */
   isResolved: (name: string, artistName?: string | null) => boolean;
+  /**
+   * Is an online fetch this cache asked for still out? `isResolved` turns true
+   * at the disk check, before that fetch answers, so "resolved with no image"
+   * can still become an image. A consumer that shows a stand-in only when the
+   * entity really has none (a live station's logo for an artist with no photo)
+   * waits for this to go false too. Cleared by the fetch's ready or error event
+   * (the worker answers a skipped fetch with an error too).
+   */
+  isFetching: (name: string, artistName?: string | null) => boolean;
   invalidate: (name: string, artistName?: string | null) => void;
   requestFetch: (name: string, artistName?: string | null) => void;
   clearAllFailures: () => void;
@@ -91,6 +107,15 @@ export function useImageCache(
     setVersions((prev) => ({ ...prev, [key]: (prev[key] ?? 0) + 1 }));
   }, []);
   const inFlight = useRef(new Set<string>());
+  // Keys whose online fetch (requestBackendFetch) hasn't answered yet.
+  const [fetching, setFetching] = useState<Record<string, true>>({});
+  const startFetch = useCallback((key: string, run: () => Promise<unknown>) => {
+    setFetching((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
+    run().catch((e) => {
+      console.error(`Failed to request the ${kind} image fetch:`, e);
+      setFetching((prev) => withoutKey(prev, key));
+    });
+  }, [kind]);
 
   // getImage / isResolved identity deliberately TRACKS THE DATA (cache +
   // versions in the deps), not just `kind`. They are render-time getters, so a
@@ -120,7 +145,7 @@ export function useImageCache(
           // backend's 24h failure suppression must stay in effect. Forcing here
           // cleared the failure record on every miss, so an entity no provider
           // has art for was re-resolved forever.
-          requestBackendFetch(kind, name, artistName, false);
+          startFetch(key, () => requestBackendFetch(kind, name, artistName, false));
         }
       })
       .catch((err) => {
@@ -132,7 +157,7 @@ export function useImageCache(
       });
 
     return null;
-  }, [kind, cache, versions]);
+  }, [kind, cache, versions, startFetch]);
 
   const getImage = useCallback(
     (name: string, artistName?: string | null) => lookup(name, artistName, true),
@@ -150,10 +175,15 @@ export function useImageCache(
     return imageCacheKey(kind, name, artistName) in cache;
   }, [kind, cache]);
 
+  const isFetching = useCallback((name: string, artistName?: string | null): boolean => {
+    return fetching[imageCacheKey(kind, name, artistName)] === true;
+  }, [kind, fetching]);
+
   const invalidate = useCallback((name: string, artistName?: string | null) => {
     const key = imageCacheKey(kind, name, artistName);
     inFlight.current.delete(key);
     bumpVersion(key);
+    setFetching((prev) => withoutKey(prev, key));
     setCache((prev) => {
       const next = { ...prev };
       delete next[key];
@@ -172,13 +202,14 @@ export function useImageCache(
     });
     // Forced: an explicit "fetch this again" discards the cached file and any
     // recorded failure, which is exactly what the automatic path must not do.
-    requestBackendFetch(kind, name, artistName, true);
-  }, [kind, bumpVersion]);
+    startFetch(key, () => requestBackendFetch(kind, name, artistName, true));
+  }, [kind, bumpVersion, startFetch]);
 
   const clearAllFailures = useCallback(() => {
     inFlight.current = new Set();
     setCache({});
     setVersions({});
+    setFetching({});
   }, []);
 
   // Listen for image-ready and image-error events
@@ -203,6 +234,7 @@ export function useImageCache(
       // A ready event means the file at this slug was (re)written — bump the
       // cache-bust version so a same-path replacement actually reloads.
       bumpVersion(key);
+      setFetching((prev) => withoutKey(prev, key));
       setCache((prev) => ({ ...prev, [key]: path }));
     });
 
@@ -219,6 +251,7 @@ export function useImageCache(
         key = imageCacheKey("tag", event.payload.name as string);
       }
 
+      setFetching((prev) => withoutKey(prev, key));
       setCache((prev) => ({ ...prev, [key]: null }));
     });
 
@@ -230,7 +263,7 @@ export function useImageCache(
   // listener, QueuePanel's getTrackImage) re-run on cache changes instead of on
   // every parent render.
   return useMemo(
-    () => ({ getImage, peekImage, isResolved, invalidate, requestFetch, clearAllFailures, cache }),
-    [getImage, peekImage, isResolved, invalidate, requestFetch, clearAllFailures, cache],
+    () => ({ getImage, peekImage, isResolved, isFetching, invalidate, requestFetch, clearAllFailures, cache }),
+    [getImage, peekImage, isResolved, isFetching, invalidate, requestFetch, clearAllFailures, cache],
   );
 }

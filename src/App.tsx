@@ -48,6 +48,7 @@ import { isEqPanelOpen, setEqPanelOpen } from "./utils/uiRemote";
 import { getHeroEffectModeSnapshot, setHeroEffectMode } from "./heroEffectMode";
 import { type StreamResolver, createLibraryStreamResolver } from "./streamResolvers";
 import { isLiveTrack, liveNowPlayingDisplay, parseStreamSong, playingSong, rememberStreamTitle, type RememberedStreamTitle } from "./utils/liveStream";
+import { followLiveWaveform, setLiveWaveformStation } from "./waveform/liveWaveform";
 import { BUILTIN_PRESETS, presetForGains } from "./eqPresets";
 import { getTimingEntries, type TimingEntry } from "./startupTiming";
 import { useRestoreSession } from "./startup/useRestoreSession";
@@ -775,12 +776,16 @@ function App() {
   const albumImageCache = useImageCache("album");
   const artistImageCache = useImageCache("artist");
   // What the Now Playing view draws: the entry, or for a live station the song
-  // on the air with its artist's photo (the station logo only when the artist
-  // has none, once that lookup has settled) — utils/liveStream.ts.
+  // on the air with its artist's photo — the station logo only when the artist
+  // has none: the disk check missed AND the online fetch it started has
+  // answered, so a photo still on its way never shows the logo first
+  // (utils/liveStream.ts).
   const nowPlayingDisplay = liveNowPlayingDisplay(
     playback.currentTrack,
     streamTitle,
-    (artist) => artistImageCache.isResolved(artist) && !artistImageCache.getImage(artist),
+    (artist) => artistImageCache.isResolved(artist)
+      && !artistImageCache.isFetching(artist)
+      && !artistImageCache.getImage(artist),
   );
 
   // A local video's first frame, extracted on demand by the effect further down.
@@ -992,6 +997,16 @@ function App() {
     similarWeight: autoContinue.weights.similar,
     libraryEmpty: library.trackCount === 0,
   }));
+  // A live station's seek bar shows the last two minutes heard, read from the
+  // engine's capture once a second while it plays (waveform/liveWaveform.ts).
+  // Held in its own store, so a new second re-renders the bars, not the app;
+  // a pause stops the reads and keeps the trace on screen.
+  const liveWaveKey = livePlaying ? playback.currentTrack?.key ?? null : null;
+  useEffect(() => {
+    setLiveWaveformStation(liveWaveKey);
+    if (!liveWaveKey || !playback.playing) return;
+    return followLiveWaveform(liveWaveKey);
+  }, [liveWaveKey, playback.playing]);
   const waveformPeaks = useWaveform(livePlaying ? null : playback.currentTrack, {
     // A stream often has no duration until the player reports one, and a
     // shared waveform is matched on it. Only a stream borrows the player's: a

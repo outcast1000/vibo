@@ -61,7 +61,7 @@ use af::{build_af_graph, replaygain_mode_value};
 use meter::{af_chain, meter_fingerprint, parse_meter, round_db, MeterFingerprint};
 use api::{mpv_end_file_reason, Event, Format, Mpv};
 use wave_capture::{parse_wave, WaveCaptures};
-pub use wave_capture::WaveSnapshot;
+pub use wave_capture::{WaveRecent, WaveSnapshot};
 use http_headers::mpv_http_header_lines;
 use serde_json::json;
 use std::collections::HashMap;
@@ -1411,6 +1411,18 @@ impl Engine {
     /// deck, or recently finished.
     pub fn wave_snapshot(&self, track_key: &str) -> Option<WaveSnapshot> {
         self.waves.lock().unwrap().snapshot(track_key)
+    }
+
+    /// The last `secs` heard seconds of a capture (a live stream's rolling
+    /// waveform), without serializing the whole of it.
+    pub fn wave_recent(&self, track_key: &str, secs: usize) -> Option<WaveRecent> {
+        self.waves.lock().unwrap().recent(track_key, secs)
+    }
+
+    /// `track_key` is a live stream: its capture appends across reconnects.
+    /// Called before the play, so the file start already knows.
+    pub fn mark_live_capture(&self, track_key: &str) {
+        self.waves.lock().unwrap().mark_live(track_key);
     }
 
     /// Letterbox / uncovered-window fill for native video. mpv paints black
