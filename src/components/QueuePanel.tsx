@@ -191,7 +191,7 @@ const QueueRow = memo(function QueueRow({
                   onDoubleClick={(e) => e.stopPropagation()}
                 >{t.artist_name}</span>
               ) : (
-                <span className="queue-item-artist">{t.artist_name || (t.is_live ? "Radio station" : "Unknown")}</span>
+                <span className="queue-item-artist">{t.artist_name || (t.is_live ? "Live radio" : "Unknown")}</span>
               )}
               {t.album_title && (
                 <>
