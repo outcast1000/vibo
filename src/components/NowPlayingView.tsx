@@ -82,6 +82,9 @@ interface NowPlayingViewProps {
       Undefined when the option is off or a plugin visualizer is picked; an empty
       array while the galleries are still on their way. */
   photos?: PhotoSlide[];
+  /** The line under the title in the song intro, when artist · album isn't
+   *  it — a live station's song reads "Artist · Station". */
+  introSubtitle?: string;
   /** Artwork's "Images fill the view": the current slide covers the whole view
       instead of sitting framed over a blurred backdrop, and the side column
       (lyrics or info) reads over it on a scrim. Ignored under a plugin
@@ -336,6 +339,7 @@ export function NowPlayingView({
   onSeek,
   visualizerSlot,
   photos,
+  introSubtitle,
   fillView = false,
   onOpenVisualizerPicker,
   onToggleFullscreen,
@@ -746,7 +750,7 @@ export function NowPlayingView({
         <NowPlayingIntro
           key={track.key}
           title={track.title}
-          subtitle={[track.artist_name, track.album_title].filter(Boolean).join(" · ")}
+          subtitle={introSubtitle ?? [track.artist_name, track.album_title].filter(Boolean).join(" · ")}
         />
       )}
       {/* Keyed by the sheet's save time as well as the track, so a sheet

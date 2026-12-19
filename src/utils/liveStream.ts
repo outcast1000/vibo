@@ -1,4 +1,5 @@
 import type { QueueTrack } from "../types";
+import { isVideoTrack } from "../utils";
 
 // Live streams (internet radio). A queue entry with `is_live` is a *station*,
 // not a song: it has no length, it can't be seeked or paused in place, and an
@@ -89,6 +90,92 @@ export function parseStreamSong(title: string | null, stationName?: string | nul
     if (fold(artistName) === station || fold(song) === station) return null;
   }
   return { artistName, title: song };
+}
+
+/** What the Now Playing view draws for a queue entry: the entry, plus the
+ *  line under the title in its song intro (omitted = artist · album). */
+export interface NowPlayingDisplay {
+  track: QueueTrack;
+  introSubtitle?: string;
+}
+
+/**
+ * The Now Playing view's subject. An ordinary entry is itself. A station shows
+ * the song on the air — its title, its artist's photo, "Artist · Station" under
+ * it — so the lean-back surface is about the music, not the radio dial. The
+ * station logo is the picture only when there is no song, or when the artist
+ * has no photo (`artistHasNoImage`, asked once the lookup has settled: while
+ * it is out the view holds the art regime instead of flashing the logo).
+ *
+ * The key changes with each song, so the intro plays and the slideshow starts
+ * over for every new song on the air, as it does between queue entries.
+ */
+export function liveNowPlayingDisplay(
+  track: QueueTrack | null,
+  streamTitle: string | null,
+  artistHasNoImage: (artistName: string) => boolean,
+): NowPlayingDisplay | null {
+  if (!track || !isLiveTrack(track)) return track ? { track } : null;
+  // A live video is its own picture, and the theater titles it: handed over
+  // as an audio song it would get the audio stage over the video.
+  if (isVideoTrack(track)) return { track };
+  const station = track.title;
+  const logo = track.image_url ?? undefined;
+  const base = { path: null, album_title: null, duration_secs: null, format: null, media_type: "audio" as const };
+  const song = parseStreamSong(streamTitle, station);
+  if (song) {
+    return {
+      track: {
+        ...base,
+        key: `${track.key}\n${song.artistName}\n${song.title}`,
+        title: song.title,
+        artist_name: song.artistName,
+        image_url: artistHasNoImage(song.artistName) ? logo : undefined,
+      },
+      introSubtitle: station ? `${song.artistName} · ${station}` : song.artistName,
+    };
+  }
+  if (streamTitle) {
+    // Not "Artist - Title": a show name, a message. Say it, under the station.
+    return {
+      track: { ...base, key: `${track.key}\n${streamTitle}`, title: streamTitle, artist_name: null, image_url: logo },
+      introSubtitle: station ?? undefined,
+    };
+  }
+  return { track, introSubtitle: "Live radio" };
+}
+
+/** The last stream title a station sent, kept across its reconnects. */
+export interface RememberedStreamTitle {
+  key: string;
+  title: string;
+}
+
+/**
+ * The stream title to remember for the playing entry. A station's session
+ * ends at every pause and every dropped connection, which clears the engine's
+ * title until the reconnect hears it again; the remembered one stands in
+ * meanwhile, so nothing flips to the station and back. Kept while the same
+ * station is the current entry and no new title has arrived; forgotten when
+ * another entry plays. Returns `prev` itself when nothing changed, so a
+ * caller holding it in state can compare by identity.
+ */
+export function rememberStreamTitle(
+  prev: RememberedStreamTitle | null,
+  track: QueueTrack | null,
+  streamTitle: string | null,
+): RememberedStreamTitle | null {
+  if (!track || !isLiveTrack(track)) return prev === null ? prev : null;
+  if (streamTitle) {
+    return prev?.key === track.key && prev.title === streamTitle ? prev : { key: track.key, title: streamTitle };
+  }
+  return prev?.key === track.key || prev === null ? prev : null;
+}
+
+/** A playback bar's title for a station: the song on the air, else what the
+ *  stream says, else the station's own name. */
+export function liveBarTitle(station: string, song: QueueTrack | null, streamTitle: string | null): string {
+  return song?.title ?? streamTitle ?? station;
 }
 
 /**

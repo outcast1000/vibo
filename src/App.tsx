@@ -47,7 +47,7 @@ import { useUiContext } from "./hooks/useUiContext";
 import { isEqPanelOpen, setEqPanelOpen } from "./utils/uiRemote";
 import { getHeroEffectModeSnapshot, setHeroEffectMode } from "./heroEffectMode";
 import { type StreamResolver, createLibraryStreamResolver } from "./streamResolvers";
-import { isLiveTrack, parseStreamSong, playingSong } from "./utils/liveStream";
+import { isLiveTrack, liveNowPlayingDisplay, parseStreamSong, playingSong, rememberStreamTitle, type RememberedStreamTitle } from "./utils/liveStream";
 import { BUILTIN_PRESETS, presetForGains } from "./eqPresets";
 import { getTimingEntries, type TimingEntry } from "./startupTiming";
 import { useRestoreSession } from "./startup/useRestoreSession";
@@ -608,12 +608,24 @@ function App() {
   // SettingsPanel on mount and cleared once it has scrolled.
   const [settingsScrollTarget, setSettingsScrollTarget] = useState<string | null>(null);
 
+  // The stream title every surface reads. For a live station it outlives the
+  // engine's: a pause or a dropped connection ends the session and clears
+  // `icyTitle`, and the song coming back after the reconnect would otherwise
+  // flip the Now Playing view and both bars to the station and back, replaying
+  // the song's intro. The last title is kept for that station until another
+  // arrives or another entry plays (`rememberStreamTitle`, utils/liveStream.ts).
+  // Previous-value-in-state, so the remembered title is never a render behind.
+  const [lastStreamTitle, setLastStreamTitle] = useState<RememberedStreamTitle | null>(null);
+  const rememberedStreamTitle = rememberStreamTitle(lastStreamTitle, playback.currentTrack, playback.icyTitle);
+  if (rememberedStreamTitle !== lastStreamTitle) setLastStreamTitle(rememberedStreamTitle);
+  const streamTitle = playback.icyTitle ?? (rememberedStreamTitle?.title ?? null);
+
   // The song playing, as opposed to the queue entry: the same thing for a
   // track; for a live station, the song on the air, or null while it names
   // none (utils/liveStream.ts). Likes, ranks and lookups read this one.
   const songPlaying = useMemo(
-    () => playingSong(playback.currentTrack, playback.icyTitle),
-    [playback.currentTrack, playback.icyTitle],
+    () => playingSong(playback.currentTrack, streamTitle),
+    [playback.currentTrack, streamTitle],
   );
   const livePlaying = isLiveTrack(playback.currentTrack);
 
@@ -762,6 +774,14 @@ function App() {
   }, []);
   const albumImageCache = useImageCache("album");
   const artistImageCache = useImageCache("artist");
+  // What the Now Playing view draws: the entry, or for a live station the song
+  // on the air with its artist's photo (the station logo only when the artist
+  // has none, once that lookup has settled) — utils/liveStream.ts.
+  const nowPlayingDisplay = liveNowPlayingDisplay(
+    playback.currentTrack,
+    streamTitle,
+    (artist) => artistImageCache.isResolved(artist) && !artistImageCache.getImage(artist),
+  );
 
   // A local video's first frame, extracted on demand by the effect further down.
   // Keyed by path so a late answer can't land on the next track; `src: null`
@@ -796,12 +816,17 @@ function App() {
     albumImageFor: albumImageCache.getImage,
     artistImageFor: artistImageCache.getImage,
   };
-  const nowPlayingArtPath = playingTrack && !playingTrack.image_url
-    ? pickEntityImagePath(playingTrack, entityImageLookups)
+  //
+  // A live station's art is the song on the air's — its artist's photo, the
+  // station logo only when there is none — the same picture the Now Playing
+  // view shows (`nowPlayingDisplay`), so the bars and the stage agree.
+  const artTrack = playingTrack && isLiveTrack(playingTrack) ? (nowPlayingDisplay?.track ?? playingTrack) : playingTrack;
+  const nowPlayingArtPath = artTrack && !artTrack.image_url
+    ? pickEntityImagePath(artTrack, entityImageLookups)
     : null;
-  const nowPlayingArtSrc = !playingTrack || (videoFramePath !== null && !videoFrameSettled)
+  const nowPlayingArtSrc = !artTrack || (videoFramePath !== null && !videoFrameSettled)
     ? null
-    : resolveTrackImage(playingTrack, {
+    : resolveTrackImage(artTrack, {
         ...entityImageLookups,
         videoFrame: videoFrameSettled ? currentVideoFrame?.src : null,
       });
@@ -1234,7 +1259,7 @@ function App() {
     // user has it there — but not while a fullscreen covers the bar or a
     // radio stream's ICY title takes its slot. See the hook's doc.
     cyclerVisible: mini.miniMode
-      || (nowPlayingInfoInBar && !audioFullscreen && !playback.nativeFullscreen && !playback.icyTitle),
+      || (nowPlayingInfoInBar && !audioFullscreen && !playback.nativeFullscreen && !streamTitle),
     lyricsOffsetSecs,
     playerDurationSecs: playback.durationSecs,
   });
@@ -2509,15 +2534,15 @@ function App() {
   // and playback is libmpv-only.
   useOsMediaControls({
     // A station shows the song on the air, with the station as its album.
-    track: livePlaying && playingTrack && playback.icyTitle
-      ? { ...playingTrack, title: songPlaying?.title ?? playback.icyTitle, artist_name: songPlaying?.artist_name ?? null, album_title: playingTrack.title }
+    track: livePlaying && playingTrack && streamTitle
+      ? { ...playingTrack, title: songPlaying?.title ?? streamTitle, artist_name: songPlaying?.artist_name ?? null, album_title: playingTrack.title }
       : playingTrack,
     playing: playback.playing,
     stopped: playback.stopped,
     rate: livePlaying ? 1 : playback.playbackRate,
     durationSecs: playback.durationSecs,
     video: playingTrack ? isVideoTrack(playingTrack) : false,
-    artwork: playingTrack?.image_url ?? nowPlayingArtPath,
+    artwork: artTrack?.image_url ?? nowPlayingArtPath,
     actions: {
       togglePlayPause: () => playback.handlePause(),
       next: () => osMediaNextRef.current(),
@@ -4255,8 +4280,8 @@ function App() {
     goBack: () => goBackRef.current(),
     queueHistoryBack: latestPlay.goBack,
     queueHistoryForward: latestPlay.goForward,
-    toggleLike: (t) => { const song = playingSong(t, playback.icyTitle); if (song) handleToggleLikeRef.current(song); },
-    toggleDislike: (t) => { const song = playingSong(t, playback.icyTitle); if (song) handleToggleDislikeRef.current(song); },
+    toggleLike: (t) => { const song = playingSong(t, streamTitle); if (song) handleToggleLikeRef.current(song); },
+    toggleDislike: (t) => { const song = playingSong(t, streamTitle); if (song) handleToggleDislikeRef.current(song); },
     focusSearch: () => searchInputRef.current?.focus(),
     handleNext: () => handleNext(),
     handleToggleQueueCollapsed,
@@ -4315,7 +4340,7 @@ function App() {
   const fetchAutoContinue = (track: QueueTrack): Promise<QueueTrack | null> => {
     const inFlight = autoContinueFetchRef.current;
     if (inFlight && inFlight.key === track.key) return inFlight.promise;
-    const promise = autoContinueRef.current.fetchTrack(playingSong(track, playback.icyTitle) ?? track, autoContinueContext());
+    const promise = autoContinueRef.current.fetchTrack(playingSong(track, streamTitle) ?? track, autoContinueContext());
     autoContinueFetchRef.current = { key: track.key, promise };
     return promise;
   };
@@ -5849,7 +5874,7 @@ function App() {
     onToggleLike: () => { if (songPlaying) likeActions.handleToggleLike(songPlaying); },
     onToggleDislike: () => { if (songPlaying) likeActions.handleToggleDislike(songPlaying); },
     likeTrack: songPlaying,
-    icyTitle: playback.icyTitle,
+    icyTitle: streamTitle,
     showQueue: !queueCollapsed,
     onToggleQueue: handleToggleQueueCollapsed,
     hasSubtitles: !!videoSyncedLyricLines,
@@ -5869,8 +5894,8 @@ function App() {
   // While a station plays, the info line (mini player included) is the song on
   // the air and nothing else — the items describe library tracks.
   const livePlayingInfo = useMemo(
-    () => (livePlaying ? [{ id: "live:title", segments: [{ text: playback.icyTitle ?? "Live" }] }] : null),
-    [livePlaying, playback.icyTitle],
+    () => (livePlaying ? [{ id: "live:title", segments: [{ text: streamTitle ?? "Live" }] }] : null),
+    [livePlaying, streamTitle],
   );
 
   // Object prop for the bar's mini-search panel — memoized on its value
@@ -6350,7 +6375,8 @@ function App() {
               counts it as on screen. */}
           {view === "nowplaying" && !audioFullscreen && (
             <NowPlayingView
-              track={playback.currentTrack}
+              track={nowPlayingDisplay?.track ?? null}
+              introSubtitle={nowPlayingDisplay?.introSubtitle}
               playing={playback.playing}
               lyrics={nowPlayingLyrics}
               getAlbumImage={albumImageCache.getImage}
@@ -7627,7 +7653,7 @@ function App() {
         playing={playback.playing}
         durationSecs={playback.durationSecs}
         scrobbled={playback.scrobbled}
-        icyTitle={playback.icyTitle}
+        icyTitle={streamTitle}
         likeTrack={songPlaying}
         trackRank={trackRank}
         volume={controlsVolume}
@@ -7738,7 +7764,8 @@ function App() {
           surface={
             <NowPlayingView
               variant="fullscreen"
-              track={playback.currentTrack}
+              track={nowPlayingDisplay?.track ?? null}
+              introSubtitle={nowPlayingDisplay?.introSubtitle}
               playing={playback.playing}
               lyrics={nowPlayingLyrics}
               getAlbumImage={albumImageCache.getImage}

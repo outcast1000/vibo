@@ -14,6 +14,7 @@ import { BIT_PERFECT_VOLUME_REASON } from "../utils/bitPerfect";
 import { SourceIndicator } from "./SourceIndicator";
 import type { Storyboard } from "../utils/storyboard";
 import { LikeDislikeButtons } from "./LikeDislikeButtons";
+import { liveBarTitle } from "../utils/liveStream";
 import { BufferingChip } from "./BufferingChip";
 import { bufferedFraction } from "../playback/bufferState";
 import { usePlaybackBuffer } from "../playback/bufferStore";
@@ -219,14 +220,17 @@ export function FullscreenControls({
           <div className="fs-info-text">
             {currentTrack ? (
               <>
-                <span className="fs-title">{currentTrack.title}</span>
+                {/* A live station is titled by the song on the air ("Artist ·
+                    Station" under it), like the Now Playing surface above it;
+                    the station's own name leads only while it names no song. */}
+                <span className="fs-title">{currentTrack.is_live ? liveBarTitle(currentTrack.title, likeTrack, icyTitle ?? null) : currentTrack.title}</span>
                 <span className="fs-subtitle">
                   {/* Same indicator, same slot as the docked bar. Fullscreen is
                       where a stream is most likely to be misbehaving, so it is
                       the last place the "where is this coming from" answer
                       should disappear. */}
                   <SourceIndicator track={currentTrack} resolvedSource={resolvedSource ?? null} onShowInFolder={onShowSourceInFolder} />
-                  {currentTrack.is_live ? <span>{icyTitle || "Live"}</span> : <span className="fs-link" onClick={currentTrack.artist_name ? () => onNavigateToArtistByName(currentTrack.artist_name!) : undefined}>{currentTrack.artist_name || "Unknown"}</span>}
+                  {currentTrack.is_live ? <LiveSubtitle station={currentTrack.title} song={likeTrack} streamTitle={icyTitle ?? null} onNavigateToArtistByName={onNavigateToArtistByName} /> : <span className="fs-link" onClick={currentTrack.artist_name ? () => onNavigateToArtistByName(currentTrack.artist_name!) : undefined}>{currentTrack.artist_name || "Unknown"}</span>}
                   {currentTrack.album_title && (
                     <><span className="fs-sep"> — </span><span className="fs-link" onClick={() => onNavigateToAlbumByName(currentTrack.album_title!, currentTrack.album_artist_name ?? currentTrack.artist_name)}>{currentTrack.album_title}</span></>
                   )}
@@ -317,4 +321,26 @@ export function FullscreenControls({
       </div>
     </div>
   );
+}
+
+/** The line under a live station's title: the song's artist (a link, like any
+ *  artist) and the station; the station alone under a title that isn't a song;
+ *  "Live" while the stream names nothing. */
+export function LiveSubtitle({ station, song, streamTitle, onNavigateToArtistByName }: {
+  station: string;
+  song: QueueTrack | null;
+  streamTitle: string | null;
+  onNavigateToArtistByName: (name: string) => void;
+}) {
+  const artist = song?.artist_name;
+  if (artist) {
+    return (
+      <>
+        <span className="fs-link" onClick={() => onNavigateToArtistByName(artist)}>{artist}</span>
+        <span className="fs-sep"> · </span>
+        <span>{station}</span>
+      </>
+    );
+  }
+  return <span>{streamTitle ? station : "Live"}</span>;
 }
