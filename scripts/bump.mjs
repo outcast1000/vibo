@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-// Usage: node scripts/bump.mjs [0.2.0] [--autocommit] [--screenshots]
+// Usage: node scripts/bump.mjs [0.2.0] [--autocommit [--watch]] [--screenshots]
 //
 // With no version argument: bumps patch (0.9.5 -> 0.9.6), or the prerelease
 // counter when the current version is a beta (0.9.151-beta.1 -> 0.9.151-beta.2).
@@ -19,6 +19,10 @@
 //   7. Counts the code and appends to benchmarks/loc-history.json
 //      (7b. warns when a bundled plugin kept in its own repo is behind its latest release)
 //   8. Commits, tags, and pushes (with --autocommit)
+//   9. With --watch (needs --autocommit): follows the release run on GitHub
+//      until it ends, then checks the release is published with both installers
+//      and the updater files (scripts/lib/watchRelease.mjs). Exits non-zero
+//      when it isn't
 //
 // BETA releases: a hyphenated version (e.g. 0.9.152-beta.1) switches to beta
 // mode automatically — the version files are bumped and the tag is pushed
@@ -37,13 +41,20 @@ import { renderFeaturesHtml } from "./lib/features.mjs";
 import { locStep } from "./lib/locRepo.mjs";
 import { ENGINE_COMPONENTS_REPO, ENGINE_COMPONENTS_TAG, LIBMPV_BUILD_REPO, engineComponentMismatches, hostPlatformKey, newestBuild, pinnedBuild, unpublishedComponents, vendorState } from "./lib/libmpvPin.mjs";
 import { MPV_BRANCH, MPV_REPO, commitLine, compareUrl, furthestBehind, pinnedMpvCommits } from "./lib/mpvUpstream.mjs";
+import { watchRelease } from "./lib/watchRelease.mjs";
 import { createInterface } from "readline/promises";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
 const autocommit = args.includes("--autocommit");
+const watch = args.includes("--watch");
 const withScreenshots = args.includes("--screenshots");
 let version = args.find((a) => !a.startsWith("--"));
+
+if (watch && !autocommit) {
+  console.error("✗ --watch follows the release this script pushes, so it needs --autocommit.");
+  process.exit(1);
+}
 
 if (version && !/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(version)) {
   console.error(`Invalid version "${version}" — expected x.y.z or x.y.z-suffix (e.g. 0.9.152-beta.1)`);
@@ -660,6 +671,10 @@ if (autocommit) {
       "Note: viboplr.com deploys AFTER both installers build — release.yml's deploy-site job\n" +
       "dispatches the Pages deploy once the macOS + Windows assets are uploaded."
     );
+  }
+  // Step 9 — the tag is pushed, so a failure from here on is the release run's.
+  if (watch && !(await watchRelease({ tag: `v${version}`, sha: git("rev-parse HEAD"), cwd: root }))) {
+    process.exit(1);
   }
   printSmokeReminder(version);
 } else {

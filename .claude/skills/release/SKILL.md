@@ -25,4 +25,6 @@ Run the release orchestrator to bump the version, update docs, generate changelo
    ```
    This handles everything: version files, docs, changelog, commit, tag, and push.
 
+   Add `--watch` when the user wants the release followed to the end: after the push it polls the release run, then checks the release is published with both installers and the updater files, and exits non-zero if not. The run takes about 20–25 minutes, so start it in the background.
+
 4. **Report result.** Show the user the new version and confirm the tag was pushed. Include the code-size delta the script prints in its "Counting code size" step (stable releases also append it to `benchmarks/loc-history.json`; betas only print it).
