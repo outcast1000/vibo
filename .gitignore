@@ -49,3 +49,4 @@ src-tauri/.impeccable/
 
 # Vendored libmpv artifacts (fetched by scripts/fetch-libmpv.mjs)
 src-tauri/vendor/
+src-tauri/vendor
