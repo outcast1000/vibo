@@ -342,11 +342,18 @@ fn on_network_mount(path: &str) -> bool {
     is_remote_mount(path, &mounted_volumes())
 }
 
-/// Every mounted volume as (mount point, is local). `MNT_NOWAIT` answers from
+/// The filesystems macOS mounts a server's share with. Named rather than read
+/// off a missing `MNT_LOCAL`: macFUSE leaves that flag off disks plugged into
+/// the Mac too (NTFS through ntfs-3g, VeraCrypt). An sshfs / rclone mount is
+/// macFUSE as well, so it reads as local.
+#[cfg(target_os = "macos")]
+const NETWORK_FILESYSTEMS: &[&str] = &["smbfs", "nfs", "afpfs", "webdav"];
+
+/// Every mounted volume as (mount point, filesystem type). `MNT_NOWAIT` answers from
 /// the kernel's own table: a `statfs` of the path would hang on a share whose
 /// server has gone away.
 #[cfg(target_os = "macos")]
-fn mounted_volumes() -> Vec<(String, bool)> {
+fn mounted_volumes() -> Vec<(String, String)> {
     // SAFETY: a null buffer only asks for the count; the second call is given
     // the buffer's real size in bytes and returns how many entries it filled.
     unsafe {
@@ -364,22 +371,23 @@ fn mounted_volumes() -> Vec<(String, bool)> {
         buf.set_len((filled as usize).min(buf.capacity()));
         buf.iter()
             .map(|fs| {
-                let point = std::ffi::CStr::from_ptr(fs.f_mntonname.as_ptr());
-                (point.to_string_lossy().into_owned(), fs.f_flags & libc::MNT_LOCAL as u32 != 0)
+                let text = |p| std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned();
+                (text(fs.f_mntonname.as_ptr()), text(fs.f_fstypename.as_ptr()))
             })
             .collect()
     }
 }
 
-/// Whether the volume holding `path` (the deepest mount point above it) is remote.
+/// Whether the volume holding `path` (the deepest mount point above it) is a
+/// network share.
 #[cfg(target_os = "macos")]
-fn is_remote_mount(path: &str, volumes: &[(String, bool)]) -> bool {
+fn is_remote_mount(path: &str, volumes: &[(String, String)]) -> bool {
     let path = std::path::Path::new(path);
     volumes
         .iter()
         .filter(|(point, _)| path.starts_with(point))
         .max_by_key(|(point, _)| point.len())
-        .is_some_and(|(_, local)| !local)
+        .is_some_and(|(_, fs)| NETWORK_FILESYSTEMS.contains(&fs.as_str()))
 }
 
 #[cfg(windows)]
@@ -1055,14 +1063,17 @@ mod tests {
     #[test]
     fn test_is_remote_mount_uses_the_deepest_volume() {
         let volumes = vec![
-            ("/".to_string(), true),
-            ("/Volumes/nas".to_string(), false),
-            ("/Volumes/usb".to_string(), true),
+            ("/".to_string(), "apfs".to_string()),
+            ("/Volumes/nas".to_string(), "smbfs".to_string()),
+            ("/Volumes/usb".to_string(), "exfat".to_string()),
+            ("/Volumes/ntfs".to_string(), "macfuse".to_string()),
         ];
         assert!(is_remote_mount("/Volumes/nas/Torrents", &volumes));
         assert!(is_remote_mount("/Volumes/nas", &volumes));
         assert!(!is_remote_mount("/Volumes/usb/Music", &volumes));
         assert!(!is_remote_mount("/Users/alex/Music", &volumes));
+        // A plugged-in disk mounted through macFUSE is not a share.
+        assert!(!is_remote_mount("/Volumes/ntfs/Music", &volumes));
         // A sibling that only shares the name's start is another folder.
         assert!(!is_remote_mount("/Volumes/nas-backup/Music", &volumes));
     }
@@ -1070,7 +1081,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn test_mounted_volumes_reads_the_boot_volume_as_local() {
-        assert!(mounted_volumes().contains(&("/".to_string(), true)));
+        assert!(mounted_volumes().iter().any(|(point, fs)| point == "/" && !fs.is_empty()));
         assert!(!is_on_network_volume("/Users"));
     }
 
