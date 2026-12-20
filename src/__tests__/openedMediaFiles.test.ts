@@ -13,7 +13,7 @@ vi.mock("../utils/tauriEvents", () => ({
   },
 }));
 
-import { useOpenedMediaFiles, OPEN_COALESCE_MS } from "../hooks/useOpenedMediaFiles";
+import { useOpenedMediaFiles, OPEN_COALESCE_MS, OPEN_APPEND_WINDOW_MS } from "../hooks/useOpenedMediaFiles";
 
 describe("mergeOpenedBatches", () => {
   it("keeps one delivery's order (Finder's)", () => {
@@ -50,12 +50,40 @@ describe("useOpenedMediaFiles", () => {
   });
   afterEach(() => vi.useRealTimers());
 
+  /** A queue that knows its current play generation, like useQueue's:
+   * `appendToPlaySession` appends only to the play still current. */
   function setup(restored: boolean) {
-    const playTracks = vi.fn();
+    let gen = 0;
+    let queue: string[] = [];
+    const playTracks = vi.fn((tracks: { path: string | null }[], _startIndex: number) => {
+      queue = tracks.map((t) => t.path ?? "");
+      return ++gen;
+    });
+    const appendToPlaySession = vi.fn((g: number, tracks: { path: string | null }[]) => {
+      if (g !== gen) return null;
+      queue = [...queue, ...tracks.map((t) => t.path ?? "")];
+      return { index: 0, tracks };
+    });
+    /** The user plays something else (a new generation). */
+    const userPlays = () => { queue = ["file:///other.mp3"]; gen++; };
     const notify = vi.fn();
     const restoreAppliedRef = { current: restored };
-    const hook = renderHook(() => useOpenedMediaFiles({ restoreAppliedRef, playTracks, notify }));
-    return { playTracks, notify, restoreAppliedRef, hook };
+    const hook = renderHook(() => useOpenedMediaFiles({ restoreAppliedRef, playTracks, appendToPlaySession, notify }));
+    return { playTracks, appendToPlaySession, notify, restoreAppliedRef, hook, userPlays, queue: () => queue };
+  }
+
+  /** The backend stash: deliveries pushed by the test, drained by take. */
+  function stashBackend(resolveDelayMs = 0) {
+    const stash: string[][] = [];
+    invoke.mockImplementation(async (cmd: string, args?: { paths: string[] }) => {
+      if (cmd === "take_pending_media_open") return stash.splice(0);
+      if (cmd === "resolve_dropped_paths") {
+        if (resolveDelayMs) await new Promise((r) => setTimeout(r, resolveDelayMs));
+        return args!.paths.map(dropped);
+      }
+      throw new Error(cmd);
+    });
+    return (...paths: string[]) => { stash.push(paths); emitOpened!(); };
   }
 
   it("replaces the queue with the opened files, a burst coalesced into one play", async () => {
@@ -69,9 +97,8 @@ describe("useOpenedMediaFiles", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(OPEN_COALESCE_MS); });
     expect(invoke.mock.calls.filter(([c]) => c === "take_pending_media_open")).toHaveLength(1);
     expect(playTracks).toHaveBeenCalledTimes(1);
-    const [tracks, index] = playTracks.mock.calls[0];
-    expect(tracks.map((t: { path: string }) => t.path)).toEqual(["file:///m/1.mp3", "file:///m/2.mp3"]);
-    expect(index).toBe(0);
+    const [tracks] = playTracks.mock.calls[0];
+    expect(tracks.map((t) => t.path)).toEqual(["file:///m/1.mp3", "file:///m/2.mp3"]);
   });
 
   it("waits for the restore: a nudge before it is ignored, the stash is taken after", async () => {
@@ -104,5 +131,63 @@ describe("useOpenedMediaFiles", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(OPEN_COALESCE_MS); });
     expect(playTracks).not.toHaveBeenCalled();
     expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("appends a file that arrives after the wait but soon after the play (a slow Explorer process)", async () => {
+    const deliver = stashBackend();
+    const { playTracks, queue } = setup(true);
+    act(() => deliver("/m/01.mp3"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(OPEN_COALESCE_MS); });
+    act(() => deliver("/m/02.mp3"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(OPEN_COALESCE_MS); });
+    expect(playTracks).toHaveBeenCalledTimes(1);
+    expect(queue()).toEqual(["file:///m/01.mp3", "file:///m/02.mp3"]);
+  });
+
+  it("takes a delivery that lands while the last batch is still being read after it, appended", async () => {
+    const deliver = stashBackend(1000); // a slow tag read (network share)
+    const { playTracks, queue } = setup(true);
+    act(() => deliver("/m/01.mp3"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(OPEN_COALESCE_MS + 200); }); // reading 01
+    act(() => deliver("/m/02.mp3"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(playTracks).toHaveBeenCalledTimes(1);
+    expect(queue()).toEqual(["file:///m/01.mp3", "file:///m/02.mp3"]);
+    expect(invoke.mock.calls.filter(([c]) => c === "resolve_dropped_paths")).toHaveLength(2); // never two at once
+  });
+
+  it("replaces again once the append window has passed", async () => {
+    const deliver = stashBackend();
+    const { playTracks, queue } = setup(true);
+    act(() => deliver("/m/a.mp3"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(OPEN_COALESCE_MS); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(OPEN_APPEND_WINDOW_MS + 1); });
+    act(() => deliver("/m/b.mp3"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(OPEN_COALESCE_MS); });
+    expect(playTracks).toHaveBeenCalledTimes(2);
+    expect(queue()).toEqual(["file:///m/b.mp3"]);
+  });
+
+  it("never appends into something the user started meanwhile: it replaces that instead", async () => {
+    const deliver = stashBackend();
+    const { playTracks, userPlays, queue } = setup(true);
+    act(() => deliver("/m/a.mp3"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(OPEN_COALESCE_MS); });
+    userPlays();
+    act(() => deliver("/m/b.mp3"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(OPEN_COALESCE_MS); });
+    expect(playTracks).toHaveBeenCalledTimes(2);
+    expect(queue()).toEqual(["file:///m/b.mp3"]);
+  });
+
+  it("doesn't append a file the open play already has", async () => {
+    const deliver = stashBackend();
+    const { appendToPlaySession, queue } = setup(true);
+    act(() => deliver("/m/a.mp3"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(OPEN_COALESCE_MS); });
+    act(() => deliver("/m/a.mp3"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(OPEN_COALESCE_MS); });
+    expect(appendToPlaySession).not.toHaveBeenCalled();
+    expect(queue()).toEqual(["file:///m/a.mp3"]);
   });
 });

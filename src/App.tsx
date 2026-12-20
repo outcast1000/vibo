@@ -2647,6 +2647,7 @@ function App() {
   const openedMedia = useOpenedMediaFiles({
     restoreAppliedRef,
     playTracks: queueHook.playTracks,
+    appendToPlaySession: queueHook.appendToPlaySession,
     notify,
   });
 

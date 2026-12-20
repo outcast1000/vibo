@@ -998,14 +998,19 @@ pub fn run() {
     // never observe unmanaged state (it can fire while setup is still running).
     // A cold launch from a `.mixtape` (Windows file association) carries the
     // path in argv; stash it for the frontend to pull once restore applies.
+    let launch_cwd = std::env::current_dir().ok();
     let pending_mixtape = mixtape::PendingMixtapeOpen::default();
     if let Some(path) = mixtape::mixtape_path_from_argv(&std::env::args().collect::<Vec<_>>()) {
+        let path = media_open::absolute_from(&path, launch_cwd.as_deref());
         log::info!("Launched to open mixtape: {}", path);
         pending_mixtape.stash(path);
     }
     // Same for audio/video files (Explorer "Open with"; see media_open.rs).
     let pending_media = media_open::PendingMediaOpen::default();
-    let launch_media = media_open::media_paths_from_argv(&std::env::args().collect::<Vec<_>>());
+    let launch_media = media_open::media_paths_from_argv(
+        &std::env::args().collect::<Vec<_>>(),
+        launch_cwd.as_deref(),
+    );
     if !launch_media.is_empty() {
         log::info!("Launched to open {} media file(s)", launch_media.len());
         pending_media.stash(launch_media);
@@ -1017,7 +1022,7 @@ pub fn run() {
     #[cfg(not(debug_assertions))]
     let builder = timer.time("plugin: single_instance", || {
         let current_profile = profile_name.clone();
-        builder.plugin(tauri_plugin_single_instance::init(move |app, argv, _cwd| {
+        builder.plugin(tauri_plugin_single_instance::init(move |app, argv, cwd| {
             eprintln!("[single_instance] callback fired, argv={:?}", argv);
             // Focus existing window
             if let Some(window) = app.get_webview_window("main") {
@@ -1040,13 +1045,16 @@ pub fn run() {
             }
             // A `.mixtape` opened while running (Windows passes it in argv).
             // Stash + nudge, same as a profile switch.
+            // Paths are resolved against the *second* launch's cwd, not ours.
+            let cwd = std::path::Path::new(&cwd);
             if let Some(path) = mixtape::mixtape_path_from_argv(&argv) {
+                let path = media_open::absolute_from(&path, Some(cwd));
                 app.state::<mixtape::PendingMixtapeOpen>().stash(path.clone());
                 let _ = app.emit("mixtape-file-opened", path);
             }
             // Audio/video files opened while running (Explorer starts one
             // process per selected file; each lands here).
-            let media = media_open::media_paths_from_argv(&argv);
+            let media = media_open::media_paths_from_argv(&argv, Some(cwd));
             if !media.is_empty() {
                 app.state::<media_open::PendingMediaOpen>().stash(media);
                 let _ = app.emit(media_open::MEDIA_FILES_OPENED_EVENT, ());

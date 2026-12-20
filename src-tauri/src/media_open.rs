@@ -16,7 +16,7 @@
 //! takeover nobody asked for). Both extension lists are pinned to
 //! `scanner::AUDIO_EXTENSIONS` / `VIDEO_EXTENSIONS` by the tests below.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// Event the frontend listens to; a nudge to call `take_pending_media_open`.
@@ -53,17 +53,33 @@ pub fn take_pending_media_open(pending: tauri::State<'_, PendingMediaOpen>) -> V
     pending.take()
 }
 
-/// The media file paths in a launch argv. Windows associations launch
+/// The media file paths in a launch argv, made absolute against `cwd` (the
+/// directory the launch came from). Windows associations launch
 /// `viboplr.exe "<path>"`, so each path is a plain argument. `argv[0]` (the
 /// executable) and flags are skipped; a `.mixtape` is not media (it has its own
 /// path, `mixtape::mixtape_path_from_argv`).
-pub fn media_paths_from_argv(argv: &[String]) -> Vec<String> {
+pub fn media_paths_from_argv(argv: &[String], cwd: Option<&Path>) -> Vec<String> {
     argv.iter()
         .skip(1)
         .filter(|a| !a.starts_with("--"))
         .filter(|a| crate::scanner::is_media_file(Path::new(a)))
-        .cloned()
+        .map(|a| absolute_from(a, cwd))
         .collect()
+}
+
+/// `arg` as an absolute path: a relative one is joined onto `cwd`. A second
+/// instance forwards its argv to the running one, which resolves paths later
+/// in its own process — `song.mp3` typed in `D:\Music` must not be looked up
+/// in whatever folder the first launch started in. With no `cwd` (or an empty
+/// one) the argument is returned as given.
+pub fn absolute_from(arg: &str, cwd: Option<&Path>) -> String {
+    let path = Path::new(arg);
+    match cwd {
+        Some(dir) if !path.is_absolute() && !dir.as_os_str().is_empty() => {
+            PathBuf::from(dir).join(path).to_string_lossy().into_owned()
+        }
+        _ => arg.to_string(),
+    }
 }
 
 #[cfg(test)]
@@ -75,21 +91,46 @@ mod tests {
         args.iter().map(|s| s.to_string()).collect()
     }
 
+    /// An absolute path on the platform running the test.
+    #[cfg(windows)]
+    const ABS_DIR: &str = "D:\\Music";
+    #[cfg(not(windows))]
+    const ABS_DIR: &str = "/Music";
+
+    fn abs(name: &str) -> String {
+        Path::new(ABS_DIR).join(name).to_string_lossy().into_owned()
+    }
+
     #[test]
     fn media_paths_from_argv_takes_every_media_argument() {
+        let (song, clip) = (abs("01 Song.MP3"), abs("clip.mkv"));
         assert_eq!(
-            media_paths_from_argv(&argv(&["C:\\Vibo\\viboplr.exe", "D:\\Music\\01 Song.MP3", "D:\\v\\clip.mkv"])),
-            vec!["D:\\Music\\01 Song.MP3".to_string(), "D:\\v\\clip.mkv".to_string()]
+            media_paths_from_argv(&argv(&["viboplr.exe", &song, &clip]), None),
+            vec![song.clone(), clip.clone()]
         );
+        // Already absolute: the cwd is not applied.
+        assert_eq!(media_paths_from_argv(&argv(&["viboplr.exe", &song]), Some(Path::new("/elsewhere"))), vec![song]);
+    }
+
+    #[test]
+    fn media_paths_from_argv_resolves_relative_paths_against_the_callers_cwd() {
+        let cwd = Path::new(ABS_DIR);
+        assert_eq!(
+            media_paths_from_argv(&argv(&["viboplr", "song.mp3", "sub/clip.mkv"]), Some(cwd)),
+            vec![abs("song.mp3"), cwd.join("sub/clip.mkv").to_string_lossy().into_owned()]
+        );
+        // An empty cwd (nothing to resolve against) leaves the argument alone.
+        assert_eq!(media_paths_from_argv(&argv(&["viboplr", "song.mp3"]), Some(Path::new(""))), vec!["song.mp3".to_string()]);
     }
 
     #[test]
     fn media_paths_from_argv_ignores_everything_else() {
-        assert!(media_paths_from_argv(&argv(&["song.mp3"])).is_empty()); // argv[0]
-        assert!(media_paths_from_argv(&argv(&["viboplr", "--profile", "work"])).is_empty());
-        assert!(media_paths_from_argv(&argv(&["viboplr", "/m/road.mixtape"])).is_empty());
-        assert!(media_paths_from_argv(&argv(&["viboplr", "viboplr://play?title=x"])).is_empty());
-        assert!(media_paths_from_argv(&argv(&["viboplr", "notes.txt"])).is_empty());
+        let none = |args: &[&str]| media_paths_from_argv(&argv(args), None).is_empty();
+        assert!(none(&["song.mp3"])); // argv[0]
+        assert!(none(&["viboplr", "--profile", "work"]));
+        assert!(none(&["viboplr", "/m/road.mixtape"]));
+        assert!(none(&["viboplr", "viboplr://play?title=x"]));
+        assert!(none(&["viboplr", "notes.txt"]));
     }
 
     #[test]
