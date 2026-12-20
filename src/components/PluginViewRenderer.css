@@ -1429,3 +1429,14 @@
   color: var(--text-secondary);
   font-size: var(--fs-sm);
 }
+
+/* -- dialog: plugin nodes inside a modal -- */
+.plugin-dialog {
+  min-width: min(420px, 90vw);
+}
+
+.plugin-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}

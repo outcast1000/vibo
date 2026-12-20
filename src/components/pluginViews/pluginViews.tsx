@@ -1537,6 +1537,64 @@ export function PluginConfirm({
   );
 }
 
+// -- Dialog --
+
+/** A modal around other plugin nodes. The plugin decides when it is open (it
+ *  renders the node) and when it closes (it stops rendering it): Cancel and
+ *  Escape only report `cancelAction`. Enter is left to the inputs inside,
+ *  which submit on their own. */
+export function PluginDialog({
+  title,
+  buttons,
+  cancelAction,
+  cancelLabel,
+  onAction,
+  children,
+}: {
+  title?: string;
+  buttons?: { label: string; action: string; variant?: "accent" | "secondary" | "danger"; disabled?: boolean; data?: unknown }[];
+  cancelAction: string;
+  cancelLabel?: string;
+  onAction?: (actionId: string, data?: unknown) => void;
+  children?: React.ReactNode;
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onAction?.(cancelAction);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [cancelAction, onAction]);
+
+  return (
+    <div className="ds-modal-overlay">
+      <div className="ds-modal plugin-dialog" role="dialog" aria-label={title} onClick={(e) => e.stopPropagation()}>
+        {title && <div className="ds-modal-title">{title}</div>}
+        <div className="plugin-dialog-body">{children}</div>
+        <div className="ds-modal-actions">
+          <button className="ds-btn ds-btn--secondary" onClick={() => onAction?.(cancelAction)}>
+            {cancelLabel || "Cancel"}
+          </button>
+          {buttons?.map((btn, i) => (
+            <button
+              key={i}
+              className={
+                btn.variant === "danger" ? "ds-btn ds-btn--danger"
+                : btn.variant === "secondary" ? "ds-btn ds-btn--secondary"
+                : "ds-btn ds-btn--primary"
+              }
+              disabled={btn.disabled}
+              onClick={() => onAction?.(btn.action, btn.data)}
+            >
+              {btn.label}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // -- Toggle --
 
 export function PluginToggle({

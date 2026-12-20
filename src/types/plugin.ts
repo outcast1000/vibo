@@ -1001,6 +1001,19 @@ export type PluginViewData =
       checkboxDefault?: boolean;
     }
   | {
+      // A modal holding other nodes — a small form (a name and an address)
+      // that would otherwise sit permanently in the view. The plugin owns
+      // whether it is open: render it to open it, leave it out to close it.
+      // Every button and `cancelAction` (Cancel, Escape) fires to the plugin;
+      // nothing closes the dialog by itself. Older hosts render nothing.
+      type: "dialog";
+      title?: string;
+      children: PluginViewData[];
+      buttons?: { label: string; action: string; variant?: "accent" | "secondary" | "danger"; disabled?: boolean; data?: unknown }[];
+      cancelAction: string;
+      cancelLabel?: string;
+    }
+  | {
       type: "detail-header";
       title: string;
       // Title + Back only — no artwork, background, motion look or FX picker.

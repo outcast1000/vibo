@@ -12,6 +12,7 @@ import {
   PluginTrackRowList,
   PluginLoading,
   PluginConfirm,
+  PluginDialog,
   PluginToggle,
   PluginSelect,
   PluginProgressBar,
@@ -515,6 +516,18 @@ function PluginViewNode(props: PluginViewNodeProps) {
           data={node.data}
           onAction={onAction}
         />
+      );
+    case "dialog":
+      return (
+        <PluginDialog
+          title={node.title}
+          buttons={node.buttons}
+          cancelAction={node.cancelAction}
+          cancelLabel={node.cancelLabel}
+          onAction={onAction}
+        >
+          {node.children.map((c, i) => child(c, i))}
+        </PluginDialog>
       );
     case "detail-header": {
       const hero = mapDetailHeaderToHeroProps(node, onAction);
