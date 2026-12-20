@@ -112,9 +112,9 @@ describe("usePlayback → per-entry failure record", () => {
 
   it("a probe answering after the user played again doesn't bring the note back", async () => {
     const { invoke } = await import("@tauri-apps/api/core");
-    let answerProbe: (exists: boolean) => void = () => {};
+    let answerProbe: (status: { exists: boolean; unmountedVolume: string | null }) => void = () => {};
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
-      if (cmd === "file_exists") return new Promise<boolean>((r) => { answerProbe = r; });
+      if (cmd === "local_file_status") return new Promise((r) => { answerProbe = r; });
       return true;
     });
     try {
@@ -125,7 +125,7 @@ describe("usePlayback → per-entry failure record", () => {
       // Try again, and it plays — before the disk probe has answered.
       await act(async () => { await result.current.handlePlay(song); });
       emit("engine-position", { trackKey: "q:1", positionSecs: 0.5 });
-      await act(async () => { answerProbe(false); });
+      await act(async () => { answerProbe({ exists: false, unmountedVolume: null }); });
       expect(outcome.failed).toHaveBeenCalledTimes(1);
     } finally {
       vi.mocked(invoke).mockReset();

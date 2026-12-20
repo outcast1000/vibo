@@ -81,11 +81,29 @@ export function describePlaybackFailure(
   return base;
 }
 
+/** A file on a drive or network share that isn't mounted. Same wording as the
+ *  backend's `local_file_status::not_connected_message` (collection resync). */
+export function driveNotConnectedError(volume: string): string {
+  return `The drive “${volume}” isn’t connected — connect it and try again`;
+}
+
+/** The backend's `local_file_status` answer. */
+export interface LocalFileStatus {
+  exists: boolean;
+  /** The drive / share the file lives on, when it isn't connected. */
+  unmountedVolume: string | null;
+  /** Vibo knows the share and can ask macOS to mount it (`connect_drive`). */
+  canConnect?: boolean;
+}
+
 // Local-track counterpart of describePlaybackFailure: `base` is kept while the
 // file is still on disk (then the failure really is about the content); a
-// missing file overrides it, since the engine reports it as a load failure.
-export function describeLocalPlaybackFailure(base: string, fileExists: boolean): string {
-  return fileExists ? base : FILE_NOT_FOUND_PLAYBACK_ERROR;
+// missing file overrides it, since the engine reports it as a load failure —
+// and a drive that isn't connected says so, rather than "moved or deleted".
+export function describeLocalPlaybackFailure(base: string, status: LocalFileStatus): string {
+  if (status.exists) return base;
+  if (status.unmountedVolume) return driveNotConnectedError(status.unmountedVolume);
+  return FILE_NOT_FOUND_PLAYBACK_ERROR;
 }
 
 // ——— Failure surfacing: modal vs auto-skip ———

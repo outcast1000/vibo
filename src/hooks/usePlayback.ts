@@ -8,6 +8,7 @@ import { driveProgressMachine } from "../playback/progressMachine";
 import {
   describePlaybackFailure,
   describeLocalPlaybackFailure,
+  type LocalFileStatus,
   engineErrorMessage,
   probeNetworkStatus,
   isFormatPlaybackError,
@@ -423,6 +424,10 @@ export function usePlayback(
   }
   const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [failedTrack, setFailedTrack] = useState<QueueTrack | null>(null);
+  /** The failed track's file, when it failed because its drive isn't
+   * connected and Vibo can ask macOS to mount it (`connect_drive`) — what the
+   * error dialog's Connect button passes. */
+  const [failedDrivePath, setFailedDrivePath] = useState<string | null>(null);
   // The webview URL of the resolved source — not what the engine plays, but
   // what the waveform's Web Audio provider fetches.
   const [currentAssetUrl, setCurrentAssetUrl] = useState<string | null>(null);
@@ -1013,6 +1018,7 @@ export function usePlayback(
     const reuseVideoResolved = preVideo && preVideo.key === track.key ? preVideo.resolved : null;
     invalidatePreload();
     setPlaybackError(null);
+    setFailedDrivePath(null);
     setLoadingTrack(track);
     pendingPlayRef.current = { generation, track };
     // Whether a source reached the engine — a failure before that is no source
@@ -1506,18 +1512,21 @@ export function usePlayback(
     }
     setPlaybackError(base);
     setFailedTrack(track);
+    setFailedDrivePath(null);
     setPlaying(false);
     if (!track) return;
     // A mixtape track is a local file too — the archive — so it gets the same
     // "is it still there?" check rather than the network probe.
     const parsed = track.path ? parseUrlScheme(track.path) : null;
     if (parsed && (parsed.scheme === "file" || parsed.scheme === "mixtape")) {
-      invoke<boolean>("file_exists", { path: parsed.path })
-        .then((exists) => {
-          const refined = describeLocalPlaybackFailure(base, exists);
+      invoke<LocalFileStatus>("local_file_status", { path: parsed.path })
+        .then((status) => {
+          const refined = describeLocalPlaybackFailure(base, status);
           if (refined === base) return;
+          logPlayback(`Playback failure for key=${track.key} explained: ${refined}`);
           setPlaybackError(prev => (prev === base ? refined : prev));
           recordRefined(refined);
+          if (status.canConnect && playGenerationRef.current === generation) setFailedDrivePath(parsed.path);
         })
         .catch((e) => console.error("Failed to probe playback file existence:", e));
       return;
@@ -1535,6 +1544,7 @@ export function usePlayback(
   function clearPlaybackError() {
     setPlaybackError(null);
     setFailedTrack(null);
+    setFailedDrivePath(null);
   }
 
   // Set while something else owns the volume (Bit-perfect mode routes it to
@@ -1604,7 +1614,7 @@ export function usePlayback(
     nativeVideoPresenting,
     nativeFullscreen,
     icyTitle,
-    playbackError, failedTrack, clearPlaybackError,
+    playbackError, failedTrack, failedDrivePath, clearPlaybackError,
     loadingTrack,
     playbackRate, setPlaybackRate,
     eqEnabled, setEqEnabled,

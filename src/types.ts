@@ -211,6 +211,9 @@ export interface Collection {
   server_flavor?: string | null;
   /** A `local` collection whose folder is on a network share (SMB, mapped drive). */
   is_network?: boolean;
+  /** The network share a local collection is on (`smb://…`), recorded while
+   * it was mounted — what the Connect button asks macOS to mount. */
+  mount_source?: string | null;
 }
 
 export interface CollectionStats {

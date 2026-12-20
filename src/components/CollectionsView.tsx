@@ -23,6 +23,10 @@ interface CollectionsViewProps {
   collections: Collection[];
   onToggleEnabled: (collection: Collection) => void;
   onCheckConnection: (collectionId: number) => void;
+  /** Mount the network share a local collection is on (shown while its drive
+   * isn't connected and Vibo knows the share). */
+  onConnectDrive: (collection: Collection) => void;
+  connectingDriveId: number | null;
   onResync: (collectionId: number) => void;
   /** Full rescan (local collections only): re-reads every file's tags, mtime
    * fast path bypassed. Slower than Resync; the fix for external tag edits and
@@ -51,6 +55,8 @@ export function CollectionsView({
   collections,
   onToggleEnabled,
   onCheckConnection,
+  onConnectDrive,
+  connectingDriveId,
   onResync,
   onFullRescan,
   showAlbumArtistHint,
@@ -165,6 +171,16 @@ export function CollectionsView({
                   </div>
                 )}
                 <div className="collections-view-card-actions">
+                  {c.kind === "local" && c.mount_source && c.last_sync_error && !c.is_network && (
+                    <button
+                      className={`collections-view-action-btn ${connectingDriveId === c.id ? "collections-view-action-checking" : ""}`}
+                      onClick={() => onConnectDrive(c)}
+                      disabled={connectingDriveId != null || resyncProgress != null}
+                      title={`Connect ${c.mount_source}`}
+                    >
+                      {connectingDriveId === c.id ? "Connecting..." : "Connect"}
+                    </button>
+                  )}
                   {c.kind === "local" && c.path && (
                     <button
                       className="collections-view-action-btn"

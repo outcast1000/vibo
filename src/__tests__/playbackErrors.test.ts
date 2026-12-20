@@ -3,6 +3,7 @@ import {
   engineErrorMessage,
   describePlaybackFailure,
   describeLocalPlaybackFailure,
+  driveNotConnectedError,
   OFFLINE_PLAYBACK_ERROR,
   UNREACHABLE_PLAYBACK_ERROR,
   FILE_NOT_FOUND_PLAYBACK_ERROR,
@@ -78,11 +79,18 @@ describe("describeLocalPlaybackFailure", () => {
   const base = LOAD_PLAYBACK_ERROR;
 
   it("keeps the base message while the file exists on disk", () => {
-    expect(describeLocalPlaybackFailure(base, true)).toBe(base);
+    expect(describeLocalPlaybackFailure(base, { exists: true, unmountedVolume: null })).toBe(base);
   });
 
   it("reports a missing file instead of a load failure when the file is gone", () => {
-    expect(describeLocalPlaybackFailure(base, false)).toBe(FILE_NOT_FOUND_PLAYBACK_ERROR);
+    expect(describeLocalPlaybackFailure(base, { exists: false, unmountedVolume: null })).toBe(FILE_NOT_FOUND_PLAYBACK_ERROR);
+  });
+
+  it("names the drive when the file is on one that isn't connected", () => {
+    expect(describeLocalPlaybackFailure(base, { exists: false, unmountedVolume: "other" })).toBe(
+      driveNotConnectedError("other"),
+    );
+    expect(driveNotConnectedError("other")).toContain("“other” isn’t connected");
   });
 });
 

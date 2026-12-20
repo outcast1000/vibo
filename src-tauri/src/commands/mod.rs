@@ -305,12 +305,25 @@ pub fn run_collection_resync(
             thread::spawn(move || {
                 let _guard = ResyncGuard { id: collection_id, set: resyncing };
                 let start = std::time::Instant::now();
-                let removed_tracks = scanner::scan_folder(&db, &scan_path, Some(collection_id), full, |step| {
+                let scanned = scanner::scan_folder(&db, &scan_path, Some(collection_id), full, |step| {
                     let _ = app.emit(
                         "scan-progress",
                         ScanProgress::from_step(scan_path.clone(), collection_name.clone(), mode, step, collection_id),
                     );
                 });
+                let removed_tracks = match scanned {
+                    Ok(removed) => removed,
+                    Err(e) => {
+                        // The folder isn't reachable: nothing was removed.
+                        // Report it like a server that didn't answer — after
+                        // indexing whatever a walk cut short did ingest.
+                        let _ = db.rebuild_fts();
+                        let _ = db.recompute_counts();
+                        let _ = db.update_collection_sync_error(collection_id, &e);
+                        let _ = app.emit("sync-error", serde_json::json!({ "collectionId": collection_id, "error": e }));
+                        return;
+                    }
+                };
                 let _ = db.rebuild_fts();
                 let _ = db.recompute_counts();
                 let _ = db.update_collection_synced(collection_id, start.elapsed().as_secs_f64());
@@ -1583,6 +1596,7 @@ mod tests").next().unwrap();
             last_sync_error,
             server_flavor: None,
             is_network: false,
+            mount_source: None,
         }
     }
 

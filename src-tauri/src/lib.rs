@@ -58,6 +58,7 @@ mod quit_handshake;
 mod trust_store;
 mod tool_auto_update;
 mod user_url;
+mod local_file_status;
 #[cfg(target_os = "macos")]
 mod cursor_tracker;
 #[cfg(target_os = "macos")]
@@ -133,6 +134,8 @@ macro_rules! invoke_handler {
             commands::resolve_dropped_paths,
             commands::get_tracks_by_artist,
             commands::file_exists,
+            commands::local_file_status,
+            commands::connect_drive,
             commands::resolve_server_location,
             commands::jellyfin_item_info,
             commands::get_server_lyrics,

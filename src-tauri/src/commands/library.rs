@@ -356,6 +356,26 @@ pub fn file_exists(path: String) -> bool {
     std::path::Path::new(&path).exists()
 }
 
+/// Whether a local file is there and, when it isn't, whether that is because
+/// the drive or share it lives on isn't connected. Asked after a local track
+/// fails to play, so the error can say "connect the drive" instead of "moved or
+/// deleted". Async: a stat on a network mount can hang for seconds.
+#[tauri::command]
+pub async fn local_file_status(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<crate::local_file_status::LocalFileStatus, String> {
+    with_db(&state, move |db| -> Result<_, String> {
+        let mut status = crate::local_file_status::status(&path);
+        if status.unmounted_volume.is_some() && cfg!(target_os = "macos") {
+            let collections = db.get_collections().map_err(|e| e.to_string())?;
+            status.can_connect = super::collections::collection_has_share(&collections, &path);
+        }
+        Ok(status)
+    })
+    .await
+}
+
 /// What a Jellyfin video's server says about it (plot, credits, ratings,
 /// catalogue ids) — the `core:jellyfin` information provider's one lookup.
 /// `path` names the item when the caller has it (the track page); otherwise

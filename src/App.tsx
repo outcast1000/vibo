@@ -6494,6 +6494,8 @@ function App() {
               collections={library.collections.filter(c => ["local", "subsonic", "jellyfin", "seed", "manifest"].includes(c.kind))}
               onToggleEnabled={collectionActions.handleToggleCollectionEnabled}
               onCheckConnection={collectionActions.handleCheckConnection}
+              onConnectDrive={collectionActions.handleConnectDrive}
+              connectingDriveId={collectionActions.connectingDriveId}
               onResync={collectionActions.handleResyncCollection}
               onFullRescan={collectionActions.handleFullRescanCollection}
               showAlbumArtistHint={!albumArtistHintDismissed}
@@ -7407,6 +7409,12 @@ function App() {
           trackTitle={playback.failedTrack?.title ?? null}
           onDismiss={playback.clearPlaybackError}
           onSkip={() => { playback.clearPlaybackError(); handleNext(); }}
+          onConnect={playback.failedDrivePath && playback.failedTrack ? async () => {
+            const track = playback.failedTrack!;
+            await invoke("connect_drive", { path: playback.failedDrivePath });
+            playback.clearPlaybackError();
+            await playback.handlePlay(track, "user");
+          } : undefined}
           onReportProblem={() => setReportProblem({
             title: "Playback failed",
             context: {

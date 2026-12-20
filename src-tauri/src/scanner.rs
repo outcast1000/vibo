@@ -471,7 +471,14 @@ pub fn scan_folder(
     collection_id: Option<i64>,
     force: bool,
     progress_callback: impl Fn(ScanStep) + Send,
-) -> u64 {
+) -> Result<u64, String> {
+    // A folder that isn't there (an unmounted share, a disk that's off) must
+    // not be scanned: the walk would see nothing and the prune below would
+    // remove every track in the collection.
+    if let Some(reason) = crate::local_file_status::folder_unreachable_reason(folder_path) {
+        log::warn!("Scan refused for {}: {}", folder_path, reason);
+        return Err(reason);
+    }
     let root = PathBuf::from(folder_path);
     let start = Instant::now();
 
@@ -546,8 +553,15 @@ pub fn scan_folder(
         }
     }
 
-    // Delete tracks whose files no longer exist on disk
+    // Delete tracks whose files no longer exist on disk — unless the folder
+    // went away during the walk (a share dropping mid-scan), when "not seen"
+    // means "couldn't look", not "deleted". What the walk ingested stays; the
+    // callers still rebuild search and counts on the error.
     let mut removed: u64 = 0;
+    if let Some(reason) = crate::local_file_status::folder_unreachable_reason(folder_path) {
+        log::warn!("Scan of {} lost its folder ({}) — nothing removed", folder_path, reason);
+        return Err(reason);
+    }
     if let Some(cid) = collection_id {
         if let Ok(db_paths) = db.get_local_track_paths_for_collection(cid) {
             let missing: Vec<String> = db_paths.into_iter().filter(|p| !seen_paths.contains(p)).collect();
@@ -561,7 +575,7 @@ pub fn scan_folder(
 
     let elapsed = start.elapsed();
     info!("Scan complete: {} files in {:.1}s", scanned, elapsed.as_secs_f64());
-    removed
+    Ok(removed)
 }
 
 /// Ingest one media file. Returns the upserted track's id, or `None` when the
@@ -867,7 +881,7 @@ mod tests {
             .add_collection("local", "t", Some(root.to_str().unwrap()), None, None, None, None, None)
             .unwrap();
 
-        let removed = scan_folder(&db, root.to_str().unwrap(), Some(collection.id), false, |_| {});
+        let removed = scan_folder(&db, root.to_str().unwrap(), Some(collection.id), false, |_| {}).unwrap();
         assert_eq!(removed, 0);
         assert_eq!(db.get_track_count_for_collection(collection.id).unwrap(), 130);
 
@@ -879,15 +893,39 @@ mod tests {
         assert_eq!(track.title, "Song 000");
 
         // Unchanged rescan: mtime fast path, still 130 rows.
-        let removed = scan_folder(&db, root.to_str().unwrap(), Some(collection.id), false, |_| {});
+        let removed = scan_folder(&db, root.to_str().unwrap(), Some(collection.id), false, |_| {}).unwrap();
         assert_eq!(removed, 0);
         assert_eq!(db.get_track_count_for_collection(collection.id).unwrap(), 130);
 
         // A file removed from disk is pruned on the next scan.
         std::fs::remove_file(root.join("Artist 000 - Song 000.mp3")).unwrap();
-        let removed = scan_folder(&db, root.to_str().unwrap(), Some(collection.id), false, |_| {});
+        let removed = scan_folder(&db, root.to_str().unwrap(), Some(collection.id), false, |_| {}).unwrap();
         assert_eq!(removed, 1);
         assert_eq!(db.get_track_count_for_collection(collection.id).unwrap(), 129);
+    }
+
+    /// A collection whose folder isn't there (an unmounted share, a disk that's
+    /// off) is not scanned: the walk would find nothing and the prune would
+    /// remove every track. The scan reports why and the rows stay.
+    #[test]
+    fn test_scan_of_an_unreachable_folder_removes_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("share");
+        std::fs::create_dir(&root).unwrap();
+        for i in 0..3 {
+            std::fs::write(root.join(format!("Artist - Song {i}.mp3")), b"not really audio").unwrap();
+        }
+        let db = Arc::new(Database::new_in_memory().unwrap());
+        let collection = db
+            .add_collection("local", "t", Some(root.to_str().unwrap()), None, None, None, None, None)
+            .unwrap();
+        scan_folder(&db, root.to_str().unwrap(), Some(collection.id), false, |_| {}).unwrap();
+        assert_eq!(db.get_track_count_for_collection(collection.id).unwrap(), 3);
+
+        std::fs::rename(&root, tmp.path().join("elsewhere")).unwrap();
+        let err = scan_folder(&db, root.to_str().unwrap(), Some(collection.id), false, |_| {}).unwrap_err();
+        assert!(err.contains("doesn’t exist"), "{err}");
+        assert_eq!(db.get_track_count_for_collection(collection.id).unwrap(), 3);
     }
 
     /// Lyrics files are read only when the scan reads the file's tags: a new
@@ -904,7 +942,7 @@ mod tests {
         let collection = db
             .add_collection("local", "t", Some(root.to_str().unwrap()), None, None, None, None, None)
             .unwrap();
-        let scan = |force| scan_folder(&db, root.to_str().unwrap(), Some(collection.id), force, |_| {});
+        let scan = |force| scan_folder(&db, root.to_str().unwrap(), Some(collection.id), force, |_| {}).unwrap();
 
         scan(false);
         let track = db.find_track_by_metadata("Dream", Some("Wipers"), None).unwrap().unwrap();
@@ -959,7 +997,7 @@ mod tests {
         db.info_upsert_value(core, key, r#"{"text":"old","kind":"plain","local":true}"#, "ok").unwrap();
 
         // First probe finds lyrics: a change.
-        scan_folder(&db, root.to_str().unwrap(), Some(collection.id), false, |_| {});
+        scan_folder(&db, root.to_str().unwrap(), Some(collection.id), false, |_| {}).unwrap();
         let left: Vec<i64> = db.info_get_values_for_entity(key).unwrap().into_iter().map(|r| r.0).collect();
         assert_eq!(left, vec![lrclib], "only the synced copy another provider saved is kept");
     }
@@ -1032,7 +1070,7 @@ mod tests {
                         eprintln!("  {}/{}", done, total);
                     }
                 }
-            });
+            }).expect("scan");
             eprintln!("  done in {:.1}s ({} pruned)", start.elapsed().as_secs_f64(), removed);
         }
         db.rebuild_fts().expect("rebuild fts");
@@ -1054,7 +1092,7 @@ mod tests {
         let collection = db
             .add_collection("local", "t", Some(root.to_str().unwrap()), None, None, None, None, None)
             .unwrap();
-        scan_folder(&db, root.to_str().unwrap(), Some(collection.id), false, |_| {});
+        scan_folder(&db, root.to_str().unwrap(), Some(collection.id), false, |_| {}).unwrap();
 
         // Drift the row away from the file: a non-NULL extra_tags the file (a
         // garbage byte blob lofty can't read → filename fallback → extra_tags
@@ -1073,11 +1111,11 @@ mod tests {
         assert!(has_extra(&db));
 
         // Ordinary rescan: mtime unchanged, row untouched.
-        scan_folder(&db, root.to_str().unwrap(), Some(collection.id), false, |_| {});
+        scan_folder(&db, root.to_str().unwrap(), Some(collection.id), false, |_| {}).unwrap();
         assert!(has_extra(&db), "mtime fast path must skip the unchanged file");
 
         // Force rescan: the file is re-read and the row re-asserted from disk.
-        scan_folder(&db, root.to_str().unwrap(), Some(collection.id), true, |_| {});
+        scan_folder(&db, root.to_str().unwrap(), Some(collection.id), true, |_| {}).unwrap();
         assert!(!has_extra(&db), "force must re-read and re-assert the file");
     }
 
@@ -1120,7 +1158,7 @@ mod tests {
         let reports = std::sync::Mutex::new(Vec::new());
         scan_folder(&db, dir.path().to_str().unwrap(), Some(collection.id), false, |step| {
             reports.lock().unwrap().push(step);
-        });
+        }).unwrap();
         let reports = reports.into_inner().unwrap();
         assert_eq!(reports.first(), Some(&ScanStep::Counting { found: 0, folders: 0 }));
         let first_scan = reports

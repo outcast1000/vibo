@@ -378,6 +378,92 @@ fn mounted_volumes() -> Vec<(String, String)> {
     }
 }
 
+/// The address of the network share `path` is on, as a URL Finder can mount
+/// (`smb://alex@nas/other`), while it is mounted. `None` when the path isn't on
+/// a mounted share, or the share is one macOS can't be asked to mount by URL.
+/// Read from the kernel's mount table, like `is_on_network_volume`.
+#[cfg(target_os = "macos")]
+pub fn network_share_url(path: &str) -> Option<String> {
+    // SAFETY: as in `mounted_volumes`.
+    let volumes: Vec<(String, String, String)> = unsafe {
+        let count = libc::getfsstat(std::ptr::null_mut(), 0, libc::MNT_NOWAIT);
+        if count <= 0 {
+            return None;
+        }
+        let mut buf: Vec<libc::statfs> = Vec::with_capacity(count as usize + 4);
+        let bytes = buf.capacity() * std::mem::size_of::<libc::statfs>();
+        let filled = libc::getfsstat(buf.as_mut_ptr(), bytes as libc::c_int, libc::MNT_NOWAIT);
+        if filled <= 0 {
+            return None;
+        }
+        buf.set_len((filled as usize).min(buf.capacity()));
+        buf.iter()
+            .map(|fs| {
+                let text = |p| std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned();
+                (text(fs.f_mntonname.as_ptr()), text(fs.f_fstypename.as_ptr()), text(fs.f_mntfromname.as_ptr()))
+            })
+            .collect()
+    };
+    share_url_for(path, &volumes)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn network_share_url(_path: &str) -> Option<String> {
+    None
+}
+
+/// `network_share_url` over a given mount table of (mount point, filesystem,
+/// mounted from): the deepest mount point above `path`, if it is a share.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn share_url_for(path: &str, volumes: &[(String, String, String)]) -> Option<String> {
+    let path = std::path::Path::new(path);
+    let (_, fs, from) = volumes
+        .iter()
+        .filter(|(point, _, _)| path.starts_with(point))
+        .max_by_key(|(point, _, _)| point.len())?;
+    share_url_from(fs, from)
+}
+
+/// The URL for a share macOS reports as mounted from `from`. smbfs and afpfs
+/// report `//user@host/share` (a password, if one was typed into the URL, is
+/// dropped — the keychain holds it), nfs `host:/export`. Only schemes Finder
+/// mounts are produced: a webdav share's `https://` would open a browser.
+pub fn share_url_from(fs: &str, from: &str) -> Option<String> {
+    let scheme = match fs {
+        "smbfs" => "smb",
+        "afpfs" => "afp",
+        "nfs" => {
+            let (host, export) = from.split_once(":/")?;
+            if host.is_empty() || host.contains('/') {
+                return None;
+            }
+            return Some(format!("nfs://{host}/{export}"));
+        }
+        _ => return None,
+    };
+    let rest = from.strip_prefix("//")?;
+    let (auth, location) = match rest.split_once('@') {
+        Some((auth, location)) => (Some(auth), location),
+        None => (None, rest),
+    };
+    if location.is_empty() || !location.contains('/') {
+        return None;
+    }
+    let user = auth.map(|a| a.split(':').next().unwrap_or(a)).filter(|u| !u.is_empty());
+    Some(match user {
+        Some(user) => format!("{scheme}://{user}@{location}"),
+        None => format!("{scheme}://{location}"),
+    })
+}
+
+/// Whether `url` is one `connect_drive` may hand to macOS: a share URL of a
+/// scheme Finder mounts, nothing else. The URL comes from our own database, but
+/// it is re-checked before it reaches `open`.
+pub fn is_mountable_share_url(url: &str) -> bool {
+    ["smb://", "afp://", "nfs://"].iter().any(|s| url.starts_with(s))
+        && !url.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
 /// Whether the volume holding `path` (the deepest mount point above it) is a
 /// network share.
 #[cfg(target_os = "macos")]
@@ -430,6 +516,11 @@ pub struct Collection {
     /// `local`, and an unmounted macOS share reads false.
     #[serde(default)]
     pub is_network: bool,
+    /// A `local` collection on a network share: the share's address
+    /// (`smb://alex@nas/other`), recorded while it was mounted so Vibo can
+    /// ask macOS to mount it again (`connect_drive`). `collections.mount_source`.
+    #[serde(default)]
+    pub mount_source: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1083,6 +1174,39 @@ mod tests {
     fn test_mounted_volumes_reads_the_boot_volume_as_local() {
         assert!(mounted_volumes().iter().any(|(point, fs)| point == "/" && !fs.is_empty()));
         assert!(!is_on_network_volume("/Users"));
+    }
+
+    #[test]
+    fn test_share_url_from_mount_table_entries() {
+        assert_eq!(share_url_from("smbfs", "//alex@nas._smb._tcp.local/other").as_deref(), Some("smb://alex@nas._smb._tcp.local/other"));
+        assert_eq!(share_url_from("smbfs", "//alex:secret@nas/other").as_deref(), Some("smb://alex@nas/other"));
+        assert_eq!(share_url_from("smbfs", "//nas/other").as_deref(), Some("smb://nas/other"));
+        assert_eq!(share_url_from("afpfs", "//alex@mac.local/Music").as_deref(), Some("afp://alex@mac.local/Music"));
+        assert_eq!(share_url_from("nfs", "nas:/volume1/music").as_deref(), Some("nfs://nas/volume1/music"));
+        assert_eq!(share_url_from("webdav", "https://dav.example/music"), None);
+        assert_eq!(share_url_from("apfs", "/dev/disk3s1"), None);
+        assert_eq!(share_url_from("smbfs", "//nas"), None);
+    }
+
+    #[test]
+    fn test_share_url_for_uses_the_deepest_mount() {
+        let volumes = vec![
+            ("/".to_string(), "apfs".to_string(), "/dev/disk3s1".to_string()),
+            ("/Volumes/other".to_string(), "smbfs".to_string(), "//alex@nas/other".to_string()),
+        ];
+        assert_eq!(share_url_for("/Volumes/other/Videos", &volumes).as_deref(), Some("smb://alex@nas/other"));
+        assert_eq!(share_url_for("/Users/alex/Music", &volumes), None);
+        assert_eq!(share_url_for("/Volumes/other-1/Videos", &volumes), None);
+    }
+
+    #[test]
+    fn test_only_share_urls_are_mountable() {
+        assert!(is_mountable_share_url("smb://alex@nas/other"));
+        assert!(is_mountable_share_url("nfs://nas/volume1/music"));
+        assert!(!is_mountable_share_url("https://example.com"));
+        assert!(!is_mountable_share_url("file:///Applications/Calculator.app"));
+        assert!(!is_mountable_share_url("smb://nas/other\n--args"));
+        assert!(!is_mountable_share_url("smb://nas/my share"));
     }
 
     #[test]

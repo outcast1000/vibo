@@ -298,6 +298,7 @@ fn collection_from_row(row: &rusqlite::Row) -> rusqlite::Result<Collection> {
         last_sync_duration_secs: row.get(10)?,
         last_sync_error: row.get(11)?,
         server_flavor: row.get(12)?,
+        mount_source: row.get(13)?,
     })
 }
 
@@ -698,7 +699,8 @@ impl Database {
                 enabled                   INTEGER NOT NULL DEFAULT 1,
                 last_sync_duration_secs   REAL,
                 last_sync_error           TEXT,
-                server_flavor             TEXT
+                server_flavor             TEXT,
+                mount_source              TEXT
             );
 
             CREATE TABLE IF NOT EXISTS tracks (
@@ -1063,6 +1065,19 @@ impl Database {
                 .exists([])?;
             if !has {
                 conn.execute_batch("ALTER TABLE collections ADD COLUMN server_flavor TEXT;")?;
+            }
+        }
+
+        // `collections.mount_source`: the network share a local collection's
+        // folder is on (`smb://…`), recorded while mounted so `connect_drive`
+        // can ask macOS to mount it again. Schema-presence detected.
+        {
+            let conn = self.conn.lock().unwrap();
+            let has: bool = conn
+                .prepare("SELECT 1 FROM pragma_table_info('collections') WHERE name = 'mount_source'")?
+                .exists([])?;
+            if !has {
+                conn.execute_batch("ALTER TABLE collections ADD COLUMN mount_source TEXT;")?;
             }
         }
 

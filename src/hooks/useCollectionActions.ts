@@ -25,6 +25,7 @@ export function useCollectionActions(deps: {
   onLibraryChanged: () => void;
 }) {
   const [checkingConnectionId, setCheckingConnectionId] = useState<number | null>(null);
+  const [connectingDriveId, setConnectingDriveId] = useState<number | null>(null);
   const [connectionResult, setConnectionResult] = useState<{ collectionId: number; ok: boolean; message: string } | null>(null);
   const [editingCollection, setEditingCollection] = useState<Collection | null>(null);
   const [removeCollectionConfirm, setRemoveCollectionConfirm] = useState<Collection | null>(null);
@@ -97,6 +98,26 @@ export function useCollectionActions(deps: {
       setCheckingConnectionId(null);
       deps.library.loadLibrary();
       setTimeout(() => setConnectionResult(null), 5000);
+    }
+  }
+
+  /** Mount the network share a local collection's folder is on
+   * (`connect_drive`: macOS mounts it, with the keychain's password or by
+   * asking), then resync — which also clears the "isn't connected" error.
+   * A failure shows under the card like a connection check. */
+  async function handleConnectDrive(collection: Collection) {
+    if (!collection.path) return;
+    setConnectingDriveId(collection.id);
+    setConnectionResult(null);
+    try {
+      await invoke("connect_drive", { path: collection.path });
+      await handleResyncCollection(collection.id);
+    } catch (e) {
+      console.error("Failed to connect drive:", e);
+      setConnectionResult({ collectionId: collection.id, ok: false, message: String(e) });
+      setTimeout(() => setConnectionResult(null), 8000);
+    } finally {
+      setConnectingDriveId(null);
     }
   }
 
@@ -176,6 +197,8 @@ export function useCollectionActions(deps: {
 
   return {
     checkingConnectionId,
+    connectingDriveId,
+    handleConnectDrive,
     connectionResult,
     editingCollection,
     setEditingCollection,

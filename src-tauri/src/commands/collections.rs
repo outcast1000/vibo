@@ -102,12 +102,24 @@ pub async fn add_collection(
             let track_count_before = db.get_track_count_for_collection(collection_id).unwrap_or(0);
             thread::spawn(move || {
                 let start = std::time::Instant::now();
-                let removed_tracks = scanner::scan_folder(&db, &scan_path, Some(collection_id), false, |step| {
+                let scanned = scanner::scan_folder(&db, &scan_path, Some(collection_id), false, |step| {
                     let _ = app.emit(
                         "scan-progress",
                         ScanProgress::from_step(scan_path.clone(), collection_name.clone(), ScanMode::First, step, collection_id),
                     );
                 });
+                let removed_tracks = match scanned {
+                    Ok(removed) => removed,
+                    Err(e) => {
+                        // Index whatever a walk cut short did ingest.
+                        let _ = db.rebuild_fts();
+                        let _ = db.recompute_counts();
+                        let _ = db.reconcile_track_likes_from_entity_likes();
+                        let _ = db.update_collection_sync_error(collection_id, &e);
+                        let _ = app.emit("sync-error", serde_json::json!({ "collectionId": collection_id, "error": e }));
+                        return;
+                    }
+                };
                 let _ = db.rebuild_fts();
                 let _ = db.recompute_counts();
                 let _ = db.reconcile_track_likes_from_entity_likes();
@@ -368,7 +380,90 @@ pub fn remove_collection(state: State<'_, AppState>, collection_id: i64) -> Resu
 
 #[tauri::command]
 pub async fn get_collections(state: State<'_, AppState>) -> Result<Vec<Collection>, String> {
-    with_db(&state, move |db| db.get_collections()).await
+    with_db(&state, move |db| -> Result<_, String> {
+        let mut collections = db.get_collections().map_err(|e| e.to_string())?;
+        // Remember the share each network collection is on while it is
+        // mounted, so `connect_drive` can mount it again once it isn't.
+        for c in collections.iter_mut().filter(|c| c.kind == "local" && c.is_network) {
+            let Some(url) = c.path.as_deref().and_then(crate::models::network_share_url) else { continue };
+            if c.mount_source.as_deref() != Some(url.as_str()) {
+                if let Err(e) = db.set_collection_mount_source(c.id, &url) {
+                    log::warn!("Failed to record the share of collection {}: {}", c.id, e);
+                }
+                c.mount_source = Some(url);
+            }
+        }
+        Ok(collections)
+    })
+    .await
+}
+
+/// How long `connect_drive` waits for the share to appear: long enough for a
+/// password dialog the user has to answer.
+const CONNECT_DRIVE_WAIT: std::time::Duration = std::time::Duration::from_secs(90);
+
+/// The local collection `path` belongs to (its folder, or a file inside it)
+/// that has a recorded share. The deepest folder wins.
+fn collection_with_share(collections: &[Collection], path: &str) -> Option<(String, String)> {
+    let target = std::path::Path::new(path);
+    collections
+        .iter()
+        .filter(|c| c.kind == "local")
+        .filter_map(|c| Some((c.path.clone()?, c.mount_source.clone()?)))
+        .filter(|(folder, _)| target.starts_with(folder))
+        .max_by_key(|(folder, _)| folder.len())
+}
+
+/// Whether `path` is in a collection Vibo knows the share of.
+pub(crate) fn collection_has_share(collections: &[Collection], path: &str) -> bool {
+    collection_with_share(collections, path).is_some()
+}
+
+/// Mount the network share a collection lives on, for a drive that isn't
+/// connected: hands the recorded `smb://…` address to macOS (the Finder does
+/// the mounting, with the password from the keychain, or asks for one) and
+/// waits until the collection's folder can be read. `path` is the collection
+/// folder or a file in it. The address only ever comes from the database —
+/// a caller can't name what gets opened.
+#[tauri::command]
+pub async fn connect_drive(state: State<'_, AppState>, path: String) -> Result<(), String> {
+    let db = state.db.clone();
+    run_blocking(move || -> Result<(), String> {
+        let collections = db.get_collections().map_err(|e| e.to_string())?;
+        let (folder, url) = collection_with_share(&collections, &path)
+            .ok_or("Vibo doesn’t know which network share this folder is on — connect it in the Finder (Go → Connect to Server)")?;
+        if crate::local_file_status::folder_unreachable_reason(&folder).is_none() {
+            return Ok(());
+        }
+        if !cfg!(target_os = "macos") {
+            return Err("Connecting a drive from Vibo works on macOS only".into());
+        }
+        if !crate::models::is_mountable_share_url(&url) {
+            return Err(format!("Can’t connect “{url}” — it isn’t a network share address"));
+        }
+        log::info!("Connecting {} for {}", url, folder);
+        let status = std::process::Command::new("/usr/bin/open")
+            .arg(&url)
+            .status()
+            .map_err(|e| format!("Couldn’t ask macOS to connect {url}: {e}"))?;
+        if !status.success() {
+            return Err(format!("macOS couldn’t open {url}"));
+        }
+        let start = std::time::Instant::now();
+        while start.elapsed() < CONNECT_DRIVE_WAIT {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            if crate::local_file_status::folder_unreachable_reason(&folder).is_none() {
+                log::info!("Connected {} after {:.1}s", url, start.elapsed().as_secs_f64());
+                return Ok(());
+            }
+        }
+        log::warn!("{} didn't appear at {} within {:?}", url, folder, CONNECT_DRIVE_WAIT);
+        Err(format!(
+            "{url} didn’t show up at {folder}. If the Finder connected it under another name (like “other-1”), \
+             eject it, then try again."
+        ))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -922,5 +1017,49 @@ mod tests {
         assert!(resolve_publish_tracks(&state, Some(vec![remote_id]), None)
             .unwrap_err()
             .contains("local files"));
+    }
+}
+
+#[cfg(test)]
+mod connect_drive_tests {
+    use super::*;
+
+    fn local(path: &str, share: Option<&str>) -> Collection {
+        Collection {
+            id: 1,
+            kind: "local".into(),
+            name: "c".into(),
+            path: Some(path.into()),
+            url: None,
+            username: None,
+            last_synced_at: None,
+            auto_update: false,
+            auto_update_interval_mins: 60,
+            enabled: true,
+            last_sync_duration_secs: None,
+            last_sync_error: None,
+            server_flavor: None,
+            is_network: false,
+            mount_source: share.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn test_a_file_finds_the_share_of_the_collection_it_is_in() {
+        let cols = vec![
+            local("/Volumes/other", Some("smb://nas/other")),
+            local("/Volumes/other/Videos", Some("smb://nas/other-videos")),
+            local("/Volumes/plain", None),
+        ];
+        assert_eq!(
+            collection_with_share(&cols, "/Volumes/other/Videos/a.mp4"),
+            Some(("/Volumes/other/Videos".into(), "smb://nas/other-videos".into()))
+        );
+        assert_eq!(
+            collection_with_share(&cols, "/Volumes/other/Music"),
+            Some(("/Volumes/other".into(), "smb://nas/other".into()))
+        );
+        assert_eq!(collection_with_share(&cols, "/Volumes/plain/a.mp4"), None);
+        assert_eq!(collection_with_share(&cols, "/Volumes/other-1/a.mp4"), None);
     }
 }

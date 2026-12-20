@@ -213,6 +213,7 @@ impl Database {
             last_sync_error: None,
             server_flavor: None,
             is_network: path.is_some_and(crate::models::is_on_network_volume),
+            mount_source: None,
         })
     }
 
@@ -232,7 +233,7 @@ impl Database {
     pub fn get_collections(&self) -> SqlResult<Vec<Collection>> {
         let conn = self.reader();
         let mut stmt = conn.prepare(
-            "SELECT id, kind, name, path, url, username, last_synced_at, auto_update, auto_update_interval_mins, enabled, last_sync_duration_secs, last_sync_error, server_flavor FROM collections ORDER BY name"
+            "SELECT id, kind, name, path, url, username, last_synced_at, auto_update, auto_update_interval_mins, enabled, last_sync_duration_secs, last_sync_error, server_flavor, mount_source FROM collections ORDER BY name"
         )?;
         let rows = stmt.query_map([], |row| collection_from_row(row))?;
         rows.collect()
@@ -324,7 +325,7 @@ impl Database {
     pub fn get_collection_by_id(&self, collection_id: i64) -> SqlResult<Collection> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
-            "SELECT id, kind, name, path, url, username, last_synced_at, auto_update, auto_update_interval_mins, enabled, last_sync_duration_secs, last_sync_error, server_flavor FROM collections WHERE id = ?1",
+            "SELECT id, kind, name, path, url, username, last_synced_at, auto_update, auto_update_interval_mins, enabled, last_sync_duration_secs, last_sync_error, server_flavor, mount_source FROM collections WHERE id = ?1",
             params![collection_id],
             |row| collection_from_row(row),
         )
@@ -350,6 +351,17 @@ impl Database {
 
     /// Save which server a Jellyfin collection is (`jellyfin::ServerFlavor`
     /// as text). Only ever written from a successful probe.
+    /// Record the network share a collection's folder is on. Writes only when
+    /// it changed, so calling it on every scan costs nothing.
+    pub fn set_collection_mount_source(&self, collection_id: i64, url: &str) -> SqlResult<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE collections SET mount_source = ?2 WHERE id = ?1 AND mount_source IS NOT ?2",
+            params![collection_id, url],
+        )?;
+        Ok(())
+    }
+
     pub fn set_collection_server_flavor(&self, collection_id: i64, flavor: &str) -> SqlResult<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
