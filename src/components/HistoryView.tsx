@@ -32,10 +32,12 @@ import { trackLikeKey } from "../likeKeys";
 import { toggleSortKey, chainDir, type SortKey } from "../sortChain";
 import { computeSelection as computeKeySelection, carrySelection, nextSelectionAnchor } from "../utils/rowSelection";
 import {
-  coerceHistorySettings, rangeSinceTs, historyQueueTrack, playsLabel,
+  coerceHistorySettings, rangeSinceTs, historyQueueTrack, playsLabel, withoutPlays,
   DEFAULT_HISTORY_SETTINGS, HISTORY_RANGES, HISTORY_PAGE_SIZE, HISTORY_TABS,
   type HistorySettings, type HistoryTab, type HistoryRange, type HistoryTrackFields,
 } from "../utils/historyView";
+import type { MenuItemSpec } from "../nativeMenu";
+import { ConfirmModal } from "./ConfirmModal";
 import { TrackRow } from "./TrackRow";
 import { TrackCard } from "./TrackCard";
 import { RowHoverActions } from "./RowHoverActions";
@@ -68,10 +70,13 @@ interface HistoryViewProps {
   onPlayArtist: (artistId: number) => Promise<boolean>;
   onEnqueueArtist: (artistId: number) => Promise<boolean>;
   onStartRadio?: (seed: { title: string; artistName: string | null; coverPath: string | null }) => void;
-  onShowContextMenu?: (x: number, y: number, target: ContextMenuTarget) => void;
+  /** `leading`: this view's own items, shown above the shared menu. */
+  onShowContextMenu?: (x: number, y: number, target: ContextMenuTarget, leading?: MenuItemSpec[]) => void;
   onToggleLike: (track: QueueTrack) => void;
   onToggleDislike: (track: QueueTrack) => void;
   onTrackDragStart: (tracks: QueueTrack[]) => void;
+  /** Plays were deleted: whatever else counts them has to be read again. */
+  onPlaysDeleted: () => void;
   onNotify: Notify;
 }
 
@@ -91,12 +96,15 @@ interface TabData<T> {
   /** Rows (or an error) are in for the tab's current list. */
   loaded: boolean;
   error: string | null;
+  /** The list (`listKeys`) the rows were loaded for: behind the current one
+   *  while a new sort, range or query is still loading. */
+  listKey: string | null;
   /** The window start and the cutoff the first page was read with; every
    *  later page reuses them so the pages describe one list. */
   sinceTs: number | null;
   asOf: number | null;
 }
-const EMPTY_TAB = { rows: [], total: 0, fetched: 0, hasMore: false, loadingMore: false, loaded: false, error: null, sinceTs: null, asOf: null };
+const EMPTY_TAB = { rows: [], total: 0, fetched: 0, hasMore: false, loadingMore: false, loaded: false, error: null, listKey: null, sinceTs: null, asOf: null };
 
 const TAB_LABELS: Record<HistoryTab, string> = { recent: "Plays", tracks: "Tracks", artists: "Artists" };
 
@@ -127,7 +135,7 @@ export function HistoryView({
   query, onQueryChange, currentTrack, playing,
   onPlayTracks, onPlayAll, onEnqueueTracks, onLocateTrackId, onLocateTrackByName,
   onArtistClick, onAlbumClick, onPlayArtist, onEnqueueArtist, onStartRadio,
-  onShowContextMenu, onToggleLike, onToggleDislike, onTrackDragStart, onNotify,
+  onShowContextMenu, onToggleLike, onToggleDislike, onTrackDragStart, onPlaysDeleted, onNotify,
 }: HistoryViewProps) {
   const [settings, setSettings] = useState<HistorySettings>(DEFAULT_HISTORY_SETTINGS);
   const [restored, setRestored] = useState(false);
@@ -197,7 +205,7 @@ export function HistoryView({
       .then(page => {
         if (genRef.current[tab] !== gen) return;
         setters[tab](full
-          ? { ...EMPTY_TAB, rows: page.rows, total: page.total, fetched: page.rows.length, hasMore: page.rows.length < page.total, loaded: true, sinceTs, asOf }
+          ? { ...EMPTY_TAB, rows: page.rows, total: page.total, fetched: page.rows.length, hasMore: page.rows.length < page.total, loaded: true, listKey: listKeys[tab], sinceTs, asOf }
           : { ...EMPTY_TAB, total: page.total });
       })
       .catch(e => {
@@ -207,7 +215,7 @@ export function HistoryView({
         setters[tab]({ ...EMPTY_TAB, loaded: true, error: String(e) });
         onNotify("Couldn't load your history", { kind: "error" });
       });
-  }, [debouncedQuery, range, sortChains, setters, onNotify]);
+  }, [debouncedQuery, range, sortChains, listKeys, setters, onNotify]);
 
   // What each tab last asked for, so a re-run of the effect below only loads
   // what changed: a tab whose list moved, or a counted tab that was opened.
@@ -231,9 +239,7 @@ export function HistoryView({
   const data: Record<HistoryTab, TabData<AnyRow>> = { recent, tracks, artists };
   const current = data[activeTab];
 
-  const loadMore = () => {
-    const tab = activeTab;
-    const d = data[tab];
+  const loadMore = (tab: HistoryTab = activeTab, d: TabData<AnyRow> = data[tab]) => {
     if (!d.hasMore || d.loadingMore || !d.loaded) return;
     const gen = genRef.current[tab];
     setters[tab](prev => ({ ...prev, loadingMore: true }));
@@ -268,6 +274,53 @@ export function HistoryView({
   // the ref always reaches this render's closure.
   const loadMoreRef = useLatestRef(loadMore);
   const handleLoadMore = useCallback(() => loadMoreRef.current(), [loadMoreRef]);
+
+  // --- deleting plays (Plays tab only: the other tabs' rows are totals) ---
+  const [deletePrompt, setDeletePrompt] = useState<HistoryEntry[] | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const settleDelete = (ids: ReadonlySet<number>) => {
+    for (const tab of HISTORY_TABS) {
+      if (tab === "recent" && patchDeleted(ids)) continue;
+      const full = tab === activeTab;
+      requestedRef.current[tab] = { key: listKeys[tab], full };
+      loadTab(tab, full);
+    }
+  };
+  /** Take the deleted plays out of the Plays list in place, so the scroll
+   *  position and the pages already loaded stay. False when the list has to be
+   *  read again: its rows belong to an earlier sort, range or query, it is
+   *  sorted by play count (which the delete changed, so the order moved), or
+   *  nothing loaded is left to show. */
+  const patchDeleted = (ids: ReadonlySet<number>): boolean => {
+    if (!recent.loaded || recent.error || recent.listKey !== listKeys.recent) return false;
+    if (chainDir(sortChains.recent, "plays")) return false;
+    const rows = withoutPlays(recent.rows, ids);
+    if (rows.length === 0 && recent.hasMore) return false;
+    const removed = recent.rows.length - rows.length;
+    const next = { ...recent, rows, total: recent.total - removed, fetched: recent.fetched - removed, loadingMore: false };
+    genRef.current.recent++; // a page in flight was read at the old offset
+    setRecent(next);
+    // Ask for that page again: the sentinel may already be on screen, and it
+    // only fires when it comes into view.
+    if (recent.loadingMore) loadMore("recent", next);
+    return true;
+  };
+  const settleDeleteRef = useLatestRef(settleDelete);
+  const confirmDelete = () => {
+    if (!deletePrompt) return;
+    const ids = deletePrompt.map(p => p.id);
+    setDeleting(true);
+    invoke("history_delete_plays", { playIds: ids })
+      .then(() => {
+        settleDeleteRef.current(new Set(ids));
+        onPlaysDeleted();
+      })
+      .catch(e => {
+        console.error("Failed to delete plays from history:", e);
+        onNotify("Couldn't remove from your history", { kind: "error" });
+      })
+      .finally(() => { setDeleting(false); setDeletePrompt(null); });
+  };
 
   // --- images: the shared entity caches (album → artist), plus a video's frame ---
   const albumImages = useImageCache("album");
@@ -347,7 +400,8 @@ export function HistoryView({
     setCursor(index);
   }
 
-  // Cmd/Ctrl+A selects the loaded rows, Escape clears — as in the Library.
+  // Cmd/Ctrl+A selects the loaded rows, Escape clears, Delete asks to remove
+  // the selected plays — as in the Library.
   // Not while a modal is up: those keys are the modal's then.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -358,11 +412,17 @@ export function HistoryView({
       else if (e.key === "a" && (e.metaKey || e.ctrlKey) && orderedKeys.length > 0) {
         e.preventDefault();
         setSelected(new Set(orderedKeys));
+      } else if ((e.key === "Delete" || e.key === "Backspace") && activeTab === "recent") {
+        if (e.defaultPrevented) return; // a focused control took it (an EQ slider resets on it)
+        const plays = recent.rows.filter(r => selected.has(rowKey("recent", r)));
+        if (plays.length === 0) return;
+        e.preventDefault();
+        setDeletePrompt(plays);
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selected, orderedKeys]);
+  }, [selected, orderedKeys, activeTab, recent.rows]);
 
   // --- actions ---
   const playRows = (rows: TrackLikeRow[], index: number) => {
@@ -485,6 +545,11 @@ export function HistoryView({
     }
     const rows = (current.rows as TrackLikeRow[]).filter(r => sel.has(rowKey(activeTab, r)));
     const t = current.rows[index] as TrackLikeRow;
+    const leading: MenuItemSpec[] | undefined = activeTab === "recent" ? [{
+      kind: "item",
+      text: rows.length > 1 ? `Remove ${rows.length} plays from history…` : "Remove from history…",
+      action: () => setDeletePrompt(rows as HistoryEntry[]),
+    }] : undefined;
     const showSingle = () => onShowContextMenu(x, y, {
       kind: "track",
       trackId: t.display_track_id ?? undefined,
@@ -492,7 +557,7 @@ export function HistoryView({
       title: t.display_title,
       artistName: t.display_artist,
       albumTitle: t.display_album,
-    });
+    }, leading);
     if (rows.length <= 1) { showSingle(); return; }
     // A multi-track menu acts on library rows; ghost plays have none to name.
     // Each track once — the play log can hold several plays of one song. With
@@ -504,7 +569,7 @@ export function HistoryView({
       kind: "multi-track",
       trackIds: [...byId.keys()],
       tracks: [...byId].map(([id, path]) => ({ id, path })),
-    });
+    }, leading);
   }
 
   function handleMouseDown(e: React.MouseEvent, index: number) {
@@ -943,6 +1008,25 @@ export function HistoryView({
         {renderBody()}
         <LoadMoreSentinel hasMore={current.hasMore} loading={current.loadingMore} onLoadMore={handleLoadMore} />
       </div>
+
+      {deletePrompt && (
+        <ConfirmModal
+          title={deletePrompt.length > 1 ? `Remove ${deletePrompt.length} plays?` : "Remove this play?"}
+          message={<>
+            {deletePrompt.length > 1
+              ? "These plays are removed from your history"
+              : <>The play of <strong>{deletePrompt[0].display_title}</strong> from {formatDateTime(deletePrompt[0].played_at)} is removed from your history</>}
+            {" "}and no longer counted. This can't be undone. Plays already sent to Last.fm or another service stay there.
+          </>}
+          confirmLabel="Remove"
+          destructive
+          autoFocusConfirm
+          portal // above the queue panel and fullscreen, or it could be confirmed unseen
+          busy={deleting}
+          onConfirm={confirmDelete}
+          onCancel={() => setDeletePrompt(null)}
+        />
+      )}
     </div>
   );
 }

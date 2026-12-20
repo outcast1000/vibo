@@ -630,9 +630,14 @@ function App() {
   );
   const livePlaying = isLiveTrack(playback.currentTrack);
 
+  // Bumped when plays are deleted from history: the playing song's ranks and
+  // play count are read again.
+  const [historyRevision, setHistoryRevision] = useState(0);
   useEffect(() => {
     setTrackRank(null);
     setArtistRank(null);
+  }, [songPlaying]);
+  useEffect(() => {
     const track = songPlaying;
     if (!track) return;
     let cancelled = false;
@@ -645,7 +650,7 @@ function App() {
       if (!cancelled) { setTrackRank(tRank); setArtistRank(aRank); }
     }).catch(console.error);
     return () => { cancelled = true; };
-  }, [songPlaying]);
+  }, [songPlaying, historyRevision]);
 
 
   // Which plugin visualizer fills each host-owned slot, keyed by placement.
@@ -1261,6 +1266,7 @@ function App() {
     artistRank,
     queue: nowPlayingQueueInfo,
     playStartedAt: playback.playStartedAt,
+    historyRevision,
     pluginItems: plugins.nowPlayingInfoItems,
     isEngineDecoding: playback.isEngineDecoding,
     invokeNowPlayingInfo: plugins.invokeNowPlayingInfo,
@@ -6437,10 +6443,12 @@ function App() {
                 onPlayArtist={playActions.playArtist}
                 onEnqueueArtist={playActions.enqueueArtist}
                 onStartRadio={contextMenuActions.startRadio}
-                onShowContextMenu={(x, y, target) => buildAndShowNativeMenu({ x, y, target })}
+                onShowContextMenu={(x, y, target, leading) => buildAndShowNativeMenu({ x, y, target, leading })}
                 onToggleLike={(t) => { likeActions.handleToggleLike(t); }}
                 onToggleDislike={(t) => { likeActions.handleToggleDislike(t); }}
                 onTrackDragStart={contextMenuActions.handleTrackDragStart}
+                // Home's shelves read history too, and refresh by this revision.
+                onPlaysDeleted={() => { setHistoryRevision(k => k + 1); bumpLibraryRevision(); }}
                 onNotify={notify}
               />
             </>

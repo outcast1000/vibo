@@ -55,6 +55,11 @@ async function setup(page, { failFirst } = {}) {
           : matches(q, r.display_title, r.display_artist));
         return { rows, total: rows.length };
       }
+      if (cmd === 'history_delete_plays') {
+        window.__HISTORY_CALLS__.push({ cmd, args });
+        for (const id of args.playIds) recent.splice(recent.findIndex(r => r.id === id), 1);
+        return args.playIds.length;
+      }
       return base(cmd, args);
     };
   });
@@ -166,4 +171,121 @@ test('Play queues the tab as shown, or only the selection', async ({ page }) => 
   await expect(view(page).locator('.play-all-btn')).toHaveText('Play 1');
   await view(page).locator('.play-all-btn').click();
   await expect(page.locator('.queue-item').nth(0)).toContainText('Teardrop');
+});
+
+test('Delete removes the selected play, after asking', async ({ page }) => {
+  await setup(page);
+  const rows = view(page).locator('.entity-list-item');
+  const deletes = () => page.evaluate(() => window.__HISTORY_CALLS__.filter(c => c.cmd === 'history_delete_plays').map(c => c.args.playIds));
+  await rows.filter({ hasText: 'Teardrop' }).click();
+  await page.keyboard.press('Delete');
+  const dialog = page.getByRole('dialog', { name: 'Remove this play?' });
+  await expect(dialog).toContainText('Teardrop');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(rows).toHaveCount(3);
+  expect(await deletes()).toEqual([]);
+
+  await page.keyboard.press('Delete');
+  await dialog.getByRole('button', { name: 'Remove' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(rows).toHaveCount(2);
+  await expect(tab(page, 'Plays').locator('.ds-tab-badge')).toHaveText('2');
+  expect(await deletes()).toEqual([[2]]);
+
+  // The rankings count plays, so there is nothing to delete there.
+  await tab(page, 'Tracks').click();
+  await rows.first().click();
+  await page.keyboard.press('Delete');
+  await expect(page.locator('.ds-modal-overlay')).toHaveCount(0);
+});
+
+test('a delete sorted by play count reads the list again', async ({ page }) => {
+  await setup(page);
+  await view(page).getByTitle('Table view').click();
+  await view(page).locator('.track-header .col-plays').click();
+  const loads = () => page.evaluate(() => window.__HISTORY_CALLS__.filter(c => c.cmd === 'history_recent_page').length);
+  await expect.poll(loads).toBe(2);
+  await view(page).locator('.track-row', { hasText: 'Teardrop' }).locator('.col-played').click();
+  await page.keyboard.press('Delete');
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
+  await expect(view(page).locator('.track-row')).toHaveCount(2);
+  expect(await loads()).toBe(3);
+});
+
+test('a delete while a new range loads does not keep the old rows', async ({ page }) => {
+  await setup(page);
+  // Hold the next Plays page until released.
+  await page.evaluate(() => {
+    const base = window.__TAURI_INTERNALS__.invoke;
+    const gate = new Promise(r => { window.__RELEASE__ = r; });
+    window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      const res = await base(cmd, args);
+      if (cmd === 'history_recent_page') { await gate; return { rows: res.rows.slice(0, 1), total: 1 }; }
+      return res;
+    };
+  });
+  const rows = view(page).locator('.entity-list-item');
+  await rows.filter({ hasText: 'Teardrop' }).click();
+  await view(page).getByRole('button', { name: 'All time' }).click();
+  await page.keyboard.press('Delete');
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.evaluate(() => window.__RELEASE__());
+  await expect(rows).toHaveCount(1);
+});
+
+test('a delete while the next page loads asks for that page again', async ({ page }) => {
+  await setup(page);
+  await page.evaluate(() => {
+    const base = window.__TAURI_INTERNALS__.invoke;
+    const all = Array.from({ length: 60 }, (_, i) => ({
+      id: 1000 - i, history_track_id: 1000 - i, played_at: 1700000000 - i, display_title: `Song ${i}`, display_artist: 'A', play_count: 1,
+      display_album: null, display_album_artist: null, display_path: null, display_track_id: null, display_duration_secs: null, display_format: null,
+    }));
+    window.__OFFSETS__ = [];
+    window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      if (cmd === 'history_delete_plays') { for (const id of args.playIds) all.splice(all.findIndex(r => r.id === id), 1); return 1; }
+      if (cmd !== 'history_recent_page') return base(cmd, args);
+      const page = { rows: all.slice(args.offset, args.offset + args.limit), total: all.length };
+      if (args.offset > 0) {
+        window.__OFFSETS__.push(args.offset);
+        if (window.__OFFSETS__.length === 1) return new Promise(() => {}); // never answers
+      }
+      return page;
+    };
+  });
+  await view(page).getByRole('button', { name: 'All time' }).click();
+  const rows = view(page).locator('.entity-list-item');
+  await expect(rows).toHaveCount(50);
+  await rows.last().scrollIntoViewIfNeeded();
+  await expect.poll(() => page.evaluate(() => window.__OFFSETS__)).toEqual([50]);
+  await rows.last().click();
+  await page.keyboard.press('Delete');
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
+  await expect(rows).toHaveCount(59);
+  expect(await page.evaluate(() => window.__OFFSETS__)).toEqual([50, 49]);
+});
+
+test('the delete dialog shows above fullscreen, and a control that used the key keeps it', async ({ page }) => {
+  await setup(page);
+  const row = view(page).locator('.entity-list-item', { hasText: 'Teardrop' });
+  await row.dblclick();
+  await row.click();
+  // A slider that handles Backspace itself, as the equalizer's do.
+  await page.evaluate(() => {
+    const b = document.createElement('button');
+    b.id = 'took-it';
+    b.addEventListener('keydown', e => e.preventDefault());
+    document.body.appendChild(b);
+    b.focus();
+  });
+  await page.keyboard.press('Backspace');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.evaluate(() => document.getElementById('took-it').remove());
+
+  await page.keyboard.press('Meta+f');
+  await expect(page.locator('.audio-fs')).toBeVisible({ timeout: 5000 });
+  await page.keyboard.press('Backspace');
+  const remove = page.getByRole('dialog', { name: 'Remove this play?' }).getByRole('button', { name: 'Remove' });
+  await remove.click({ trial: true }); // fails if anything covers it
 });

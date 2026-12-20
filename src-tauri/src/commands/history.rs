@@ -77,6 +77,11 @@ pub async fn history_artists_page(
 }
 
 #[tauri::command]
+pub async fn history_delete_plays(state: State<'_, AppState>, play_ids: Vec<i64>) -> Result<i64, String> {
+    with_db(&state, move |db| db.delete_history_plays(&play_ids)).await
+}
+
+#[tauri::command]
 pub async fn get_history_play_count(state: State<'_, AppState>) -> Result<i64, String> {
     with_db(&state, move |db| db.get_history_play_count()).await
 }

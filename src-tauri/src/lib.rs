@@ -189,6 +189,7 @@ macro_rules! invoke_handler {
             commands::history_recent_page,
             commands::history_tracks_page,
             commands::history_artists_page,
+            commands::history_delete_plays,
             commands::get_history_play_count,
             commands::get_history_plays_page,
             commands::get_history_most_played,

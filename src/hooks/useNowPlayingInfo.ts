@@ -794,6 +794,8 @@ interface UseNowPlayingInfoArgs {
   // When the current play started (usePlayback; unix seconds, 0 before any
   // play): what Listening history measures "before" against.
   playStartedAt: number;
+  // Moves when plays are deleted from history, so the count is read again.
+  historyRevision?: number;
   invokeNowPlayingInfo: (pluginId: string, itemId: string, track: PluginTrack) => Promise<NowPlayingInfoResult>;
   selection: Record<string, boolean>;
   // Per-item time-of-persistence multipliers (id → 1/2/5/10). Missing = 1.
@@ -839,6 +841,7 @@ export function useNowPlayingInfo({
   isEngineDecoding,
   queue,
   playStartedAt,
+  historyRevision = 0,
   invokeNowPlayingInfo,
   selection,
   persistence,
@@ -1058,9 +1061,9 @@ export function useNowPlayingInfo({
     // Re-read per play (playStartedAt moves on a replay of the same entry),
     // per track (an Edit info rename keeps the play's start), and when the
     // rank moves — which happens once this play is recorded, so the count
-    // takes it in.
+    // takes it in — or plays were deleted (historyRevision).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [trackSig, playsEnabled, historyEnabled, playStartedAt, trackRank]);
+  }, [trackSig, playsEnabled, historyEnabled, playStartedAt, trackRank, historyRevision]);
 
   const artistAlbumEnabled = isNowPlayingItemSelected(NOW_PLAYING_ARTIST_ALBUM_ID, selection, availableItems);
   useEffect(() => {

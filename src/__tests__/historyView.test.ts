@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  coerceHistorySettings, rangeSinceTs, historyQueueTrack, playsLabel, DEFAULT_HISTORY_SETTINGS,
+  coerceHistorySettings, rangeSinceTs, historyQueueTrack, playsLabel, withoutPlays, DEFAULT_HISTORY_SETTINGS,
 } from "../utils/historyView";
 import { toggleSortKey } from "../sortChain";
 
@@ -85,4 +85,18 @@ it("playsLabel", () => {
   expect(playsLabel(1)).toBe("1 play");
   expect(playsLabel(0)).toBe("0 plays");
   expect(playsLabel(12)).toBe("12 plays");
+});
+
+describe("withoutPlays", () => {
+  it("drops the deleted plays and lowers the song's count on its other rows", () => {
+    const rows = [
+      { id: 1, history_track_id: 10, play_count: 3 },
+      { id: 2, history_track_id: 20, play_count: 1 },
+      { id: 3, history_track_id: 10, play_count: 3 },
+    ];
+    expect(withoutPlays(rows, new Set([1, 99]))).toEqual([
+      { id: 2, history_track_id: 20, play_count: 1 },
+      { id: 3, history_track_id: 10, play_count: 2 },
+    ]);
+  });
 });

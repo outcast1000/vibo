@@ -122,3 +122,18 @@ export function historyQueueTrack(r: HistoryTrackFields): QueueTrack {
 export function playsLabel(n: number): string {
   return `${n} play${n === 1 ? "" : "s"}`;
 }
+
+/** The play log after some of its plays were deleted: those rows gone, and the
+ *  song's count on its other rows down by as many. */
+export function withoutPlays<T extends { id: number; history_track_id: number; play_count: number }>(
+  rows: T[], deleted: ReadonlySet<number>,
+): T[] {
+  const gone = new Map<number, number>();
+  for (const r of rows) if (deleted.has(r.id)) gone.set(r.history_track_id, (gone.get(r.history_track_id) ?? 0) + 1);
+  return rows
+    .filter(r => !deleted.has(r.id))
+    .map(r => {
+      const n = gone.get(r.history_track_id);
+      return n ? { ...r, play_count: r.play_count - n } : r;
+    });
+}

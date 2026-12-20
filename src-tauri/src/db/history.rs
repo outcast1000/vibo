@@ -2001,6 +2001,57 @@ impl Database {
         Ok(rows)
     }
 
+    /// Delete single plays (History view → "Remove from history") and answer
+    /// how many went. The stored counters and first / last dates of their songs
+    /// and artists are re-derived from the plays left, since ranks and the Home
+    /// picks read those and never the plays; a song or artist with none left
+    /// drops out of history. Unknown ids are skipped.
+    pub fn delete_history_plays(&self, play_ids: &[i64]) -> SqlResult<i64> {
+        let conn = self.conn.lock().unwrap();
+        let tx = conn.unchecked_transaction()?;
+        let mut deleted = 0;
+        let mut track_ids: HashSet<i64> = HashSet::new();
+        for id in play_ids {
+            let track_id: Option<i64> = tx
+                .query_row("DELETE FROM history_plays WHERE id = ?1 RETURNING history_track_id", params![id], |r| r.get(0))
+                .optional()?;
+            if let Some(track_id) = track_id {
+                deleted += 1;
+                track_ids.insert(track_id);
+            }
+        }
+        let mut artist_ids: HashSet<i64> = HashSet::new();
+        for id in &track_ids {
+            artist_ids.insert(tx.query_row(
+                "UPDATE history_tracks SET
+                    play_count      = (SELECT COUNT(*)       FROM history_plays WHERE history_track_id = ?1),
+                    first_played_at = (SELECT MIN(played_at) FROM history_plays WHERE history_track_id = ?1),
+                    last_played_at  = (SELECT MAX(played_at) FROM history_plays WHERE history_track_id = ?1)
+                 WHERE id = ?1 RETURNING history_artist_id",
+                params![id],
+                |r| r.get(0),
+            )?);
+            tx.execute("DELETE FROM history_tracks WHERE id = ?1 AND play_count = 0", params![id])?;
+        }
+        for id in &artist_ids {
+            tx.execute(
+                "UPDATE history_artists SET
+                    play_count      = (SELECT COALESCE(SUM(play_count), 0) FROM history_tracks WHERE history_artist_id = ?1),
+                    first_played_at = (SELECT MIN(first_played_at)         FROM history_tracks WHERE history_artist_id = ?1),
+                    last_played_at  = (SELECT MAX(last_played_at)          FROM history_tracks WHERE history_artist_id = ?1)
+                 WHERE id = ?1",
+                params![id],
+            )?;
+            tx.execute(
+                "DELETE FROM history_artists
+                 WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM history_tracks WHERE history_artist_id = ?1)",
+                params![id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(deleted)
+    }
+
     /// Rename or merge history records — the one write history has besides
     /// recording a play.
     ///
@@ -2599,6 +2650,28 @@ mod tests {
         assert!(db.rename_history("Nobody", None, Some("B"), None, false).unwrap().is_none());
         assert!(db.rename_history("A", Some("missing"), Some("B"), None, false).unwrap().is_none());
         assert_eq!(history_artists(&db).len(), 1);
+    }
+
+    #[test]
+    fn test_delete_history_plays_recounts_and_drops_what_emptied() {
+        let db = test_db();
+        seed_plays(&db, &[("Ann", "One", 100), ("Ann", "One", 200), ("Ann", "Two", 300), ("Bob", "Solo", 400)]);
+        let id_at = |ts: i64| {
+            db.get_history_plays_page(None, None, 50).unwrap().into_iter().find(|p| p.played_at == ts).unwrap().id
+        };
+
+        // The latest of One's two plays: its count and last date step back.
+        assert_eq!(db.delete_history_plays(&[id_at(200)]).unwrap(), 1);
+        let stats = db.get_track_play_stats("One", Some("Ann")).unwrap().unwrap();
+        assert_eq!((stats.play_count, stats.first_played_at, stats.last_played_at), (1, Some(100), Some(100)));
+        assert_eq!(db.get_artist_rank("Ann").unwrap(), Some(1));
+
+        // Two's only play and Bob's only play: the song goes, and so does Bob.
+        assert_eq!(db.delete_history_plays(&[id_at(300), id_at(400), 9999]).unwrap(), 2);
+        assert!(db.get_track_play_stats("Two", Some("Ann")).unwrap().is_none());
+        let artists = db.history_artists_page(&pq(None, None, &[], 0, 50)).unwrap();
+        assert_eq!(artists.rows.iter().map(|a| (a.display_name.as_str(), a.play_count)).collect::<Vec<_>>(), vec![("Ann", 1)]);
+        assert_eq!(db.get_history_play_count().unwrap(), 1);
     }
 
     #[test]
