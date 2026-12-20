@@ -112,7 +112,7 @@ See [DEVELOPMENT.md](DEVELOPMENT.md) for the full guide.
 
 ### Prerequisites
 
-- Node.js 18+
+- Node.js 26 (the version CI uses, see `.nvmrc`)
 - Rust 1.70+
 - Platform-specific Tauri requirements ([see Tauri docs](https://tauri.app/v2/guides/prerequisites/))
 
