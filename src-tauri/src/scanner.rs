@@ -13,7 +13,7 @@ use crate::db::Database;
 // Decoded by the bundled libmpv/ffmpeg. lofty reads tags for most; formats it
 // can't (dsf/dff/tta/mka/caf) fall back to filename parsing in `read_tags`, the
 // same graceful path video files use — so listing them never breaks scanning.
-const AUDIO_EXTENSIONS: &[&str] = &[
+pub const AUDIO_EXTENSIONS: &[&str] = &[
     // Common
     "mp3", "flac", "aac", "m4a", "wav", "opus", "alac", "wma",
     // Ogg family

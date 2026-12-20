@@ -37,6 +37,7 @@ mod publish_server;
 mod tag_writer;
 mod media_import;
 mod mixtape;
+mod media_open;
 mod main_playlist;
 mod recent_plays;
 mod mpv_engine;
@@ -361,6 +362,7 @@ macro_rules! invoke_handler {
             commands::export_mixtape_full,
             commands::import_mixtape,
             commands::take_pending_mixtape_open,
+            media_open::take_pending_media_open,
             commands::cancel_mixtape_operation,
             commands::open_mixtape_for_play,
             commands::mixtape_cover,
@@ -1001,9 +1003,17 @@ pub fn run() {
         log::info!("Launched to open mixtape: {}", path);
         pending_mixtape.stash(path);
     }
+    // Same for audio/video files (Explorer "Open with"; see media_open.rs).
+    let pending_media = media_open::PendingMediaOpen::default();
+    let launch_media = media_open::media_paths_from_argv(&std::env::args().collect::<Vec<_>>());
+    if !launch_media.is_empty() {
+        log::info!("Launched to open {} media file(s)", launch_media.len());
+        pending_media.stash(launch_media);
+    }
     let builder = tauri::Builder::default()
         .manage(profiles::PendingProfileSwitch::default())
-        .manage(pending_mixtape);
+        .manage(pending_mixtape)
+        .manage(pending_media);
     #[cfg(not(debug_assertions))]
     let builder = timer.time("plugin: single_instance", || {
         let current_profile = profile_name.clone();
@@ -1033,6 +1043,13 @@ pub fn run() {
             if let Some(path) = mixtape::mixtape_path_from_argv(&argv) {
                 app.state::<mixtape::PendingMixtapeOpen>().stash(path.clone());
                 let _ = app.emit("mixtape-file-opened", path);
+            }
+            // Audio/video files opened while running (Explorer starts one
+            // process per selected file; each lands here).
+            let media = media_open::media_paths_from_argv(&argv);
+            if !media.is_empty() {
+                app.state::<media_open::PendingMediaOpen>().stash(media);
+                let _ = app.emit(media_open::MEDIA_FILES_OPENED_EVENT, ());
             }
             // Check argv for subsonic:// and viboplr:// deep link URLs
             for arg in &argv {
@@ -1873,7 +1890,18 @@ pub fn run() {
                 #[cfg(target_os = "macos")]
                 tauri::RunEvent::Opened { urls } => {
                     eprintln!("[RunEvent::Opened] urls: {:?}", urls);
+                    // Media files Finder asked us to open ("Open With", a
+                    // multi-file selection), kept in Finder's order as one batch.
+                    let mut media: Vec<String> = Vec::new();
                     for url in urls {
+                        if url.scheme() == "file" {
+                            if let Ok(p) = url.to_file_path() {
+                                if crate::scanner::is_media_file(&p) {
+                                    media.push(p.to_string_lossy().into_owned());
+                                    continue;
+                                }
+                            }
+                        }
                         let url_str = url.to_string();
                         if url_str.ends_with(".mixtape") {
                             // to_file_path decodes %20 etc.; a raw strip_prefix
@@ -1891,6 +1919,12 @@ pub fn run() {
                             eprintln!("[RunEvent::Opened] emitting deep-link-received: {}", url);
                             let _ = app.emit("deep-link-received", url.to_string());
                         }
+                    }
+                    if !media.is_empty() {
+                        // Stash first: on a cold launch this fires before the
+                        // webview has subscribed, so the event alone is lost.
+                        app.state::<media_open::PendingMediaOpen>().stash(media);
+                        let _ = app.emit(media_open::MEDIA_FILES_OPENED_EVENT, ());
                     }
                 }
                 #[cfg(target_os = "macos")]

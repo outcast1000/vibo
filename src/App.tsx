@@ -22,7 +22,7 @@ import { saveSongLyrics } from "./utils/localLyrics";
 import type { InfoEntity } from "./types/informationTypes";
 
 import { store } from "./store";
-import { parseUrlScheme, mediaServerOf, hasVideoArtSource, MEDIA_SERVER_LABELS, type MediaServerKind, localTrackSource, trackToQueueTrack, nextQueueKey, isLocalTrack, effectiveLocalPath, pluginTrackToQueueTrack, trackRowToQueueTrack, trackSelection, queueTrackSelection, isPlayingSelection, isPlayingLibraryRow, withLibraryNames, indicesOfKeys } from "./queueEntry";
+import { parseUrlScheme, mediaServerOf, hasVideoArtSource, MEDIA_SERVER_LABELS, type MediaServerKind, localTrackSource, trackToQueueTrack, isLocalTrack, effectiveLocalPath, pluginTrackToQueueTrack, trackRowToQueueTrack, trackSelection, queueTrackSelection, isPlayingSelection, isPlayingLibraryRow, withLibraryNames, indicesOfKeys } from "./queueEntry";
 import { partitionTrackIds, buildDeleteConfirmPayload } from "./utils/deleteTracks";
 import { resolveLibraryIds } from "./utils/resolveLibraryIds";
 import { subscribeTrackEvents } from "./trackEvents";
@@ -88,6 +88,8 @@ import { Toasts } from "./components/Toasts";
 import { useLibrary } from "./hooks/useLibrary";
 import { useEventListeners, type ResyncProgress } from "./hooks/useEventListeners";
 import { useFileDrop, isMixtapePath } from "./hooks/useFileDrop";
+import { useOpenedMediaFiles } from "./hooks/useOpenedMediaFiles";
+import { droppedToQueueTrack, type DroppedTrack } from "./utils/droppedMedia";
 import { useImageCache } from "./hooks/useImageCache";
 import { useAutoContinue } from "./hooks/useAutoContinue";
 import { usePasteImage } from "./hooks/usePasteImage";
@@ -2640,6 +2642,14 @@ function App() {
     notify,
   });
 
+  // Audio/video files the OS asked us to open ("Open with", a double-click):
+  // they replace the queue (media_open.rs, useOpenedMediaFiles).
+  const openedMedia = useOpenedMediaFiles({
+    restoreAppliedRef,
+    playTracks: queueHook.playTracks,
+    notify,
+  });
+
   // Download-orchestration engine: the provider list and the download modal.
   // The host's only download trigger is the now-playing button (below), which
   // downloads from the source the track is playing from. There is no host
@@ -3606,11 +3616,7 @@ function App() {
   // uses — so folder walking, tag reading and the media filter behave exactly
   // as they do for a real drop, and video is picked up like any other media.
   const openProbePathRef = useLatestRef(async (path: string, kind?: "audio" | "video") => {
-    const resolved = await invoke<Array<{
-      path: string; title: string; artist_name: string | null;
-      album_artist_name: string | null;
-      album_title: string | null; duration_secs: number | null; format: string | null;
-    }>>("resolve_dropped_paths", { paths: [path] });
+    const resolved = await invoke<DroppedTrack[]>("resolve_dropped_paths", { paths: [path] });
     // A folder is the only practical way to seed a queue, and the resolver
     // accepts every media type — so one stray video sorts to the front and a
     // "playing audio" measurement quietly becomes a video-decode measurement.
@@ -3622,18 +3628,7 @@ function App() {
       return;
     }
     queueHook.playTracks(
-      wanted.map((d) => ({
-        key: nextQueueKey(),
-        path: d.path,
-        title: d.title,
-        artist_name: d.artist_name,
-        album_artist_name: d.album_artist_name,
-        album_title: d.album_title,
-        duration_secs: d.duration_secs,
-        format: d.format,
-        image_url: undefined,
-        liked: 0,
-      })),
+      wanted.map(droppedToQueueTrack),
       0,
     );
   });
@@ -3905,6 +3900,8 @@ function App() {
       const dropped = pendingDroppedMixtapeRef.current;
       pendingDroppedMixtapeRef.current = null;
       if (dropped) playMixtapeFile(dropped);
+      // ...and for audio/video files the app was launched to open.
+      openedMedia.onRestoreApplied();
       // ...and for a play/open link that launched the app.
       for (const link of pendingAppLinksRef.current.splice(0)) {
         runAppLinkRef.current(link).catch((e) => console.error("Failed to follow a viboplr link:", e));

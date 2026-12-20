@@ -4,7 +4,7 @@ import { TauriEvent } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { combineUnlisten, subscribe } from "../utils/tauriEvents";
 import type { QueueTrack } from "../types";
-import { nextQueueKey } from "../queueEntry";
+import { droppedToQueueTrack, type DroppedTrack } from "../utils/droppedMedia";
 
 import { useAssignRef } from "./useLatestRef";
 import type { Notify } from "./useToasts";
@@ -13,18 +13,6 @@ import type { Notify } from "./useToasts";
  * (`playMixtapeFile`), so this hook leaves it alone. */
 export function isMixtapePath(path: string): boolean {
   return /\.mixtape$/i.test(path);
-}
-
-/** One media file resolved from an OS file-manager drop (see the Rust
- * `resolve_dropped_paths` command / `DroppedTrack`). */
-interface DroppedTrack {
-  path: string;
-  title: string;
-  artist_name: string | null;
-  album_artist_name: string | null;
-  album_title: string | null;
-  duration_secs: number | null;
-  format: string | null;
 }
 
 interface UseFileDropDeps {
@@ -67,17 +55,7 @@ export function useFileDrop(deps: UseFileDropDeps) {
           notify("No playable media found in the dropped files", { kind: "warning" });
           return;
         }
-        const tracks: QueueTrack[] = resolved.map((d) => ({
-          key: nextQueueKey(),
-          path: d.path,
-          title: d.title,
-          artist_name: d.artist_name,
-          album_artist_name: d.album_artist_name,
-          album_title: d.album_title,
-          duration_secs: d.duration_secs,
-          format: d.format,
-          liked: 0,
-        }));
+        const tracks = resolved.map(droppedToQueueTrack);
         const { added } = enqueue(tracks);
         expandQueue();
         if (added > 0) {

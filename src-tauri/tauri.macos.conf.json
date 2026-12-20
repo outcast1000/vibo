@@ -5,6 +5,60 @@
       "frameworks": [
         "vendor/libmpv/macos-aarch64/lib/libmpv.2.dylib"
       ]
-    }
+    },
+    "fileAssociations": [
+      {
+        "ext": [
+          "mixtape"
+        ],
+        "mimeType": "application/x-viboplr-mixtape",
+        "description": "Vibo Mixtape"
+      },
+      {
+        "name": "Viboplr.Audio",
+        "ext": [
+          "mp3",
+          "flac",
+          "aac",
+          "m4a",
+          "wav",
+          "opus",
+          "alac",
+          "wma",
+          "ogg",
+          "oga",
+          "spx",
+          "aiff",
+          "aif",
+          "aifc",
+          "ape",
+          "wv",
+          "tta",
+          "dsf",
+          "dff",
+          "mpc",
+          "mka",
+          "caf"
+        ],
+        "description": "Audio file",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "name": "Viboplr.Video",
+        "ext": [
+          "mp4",
+          "m4v",
+          "mov",
+          "webm",
+          "mkv",
+          "avi",
+          "wmv"
+        ],
+        "description": "Video file",
+        "role": "Viewer",
+        "rank": "Alternate"
+      }
+    ]
   }
 }

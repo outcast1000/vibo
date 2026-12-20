@@ -4,6 +4,11 @@
     "resources": {
       "plugins/": "plugins/",
       "vendor/libmpv/windows-x86_64/lib/libmpv-2.dll": "./libmpv-2.dll"
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows/media-associations.nsh"
+      }
     }
   }
 }
