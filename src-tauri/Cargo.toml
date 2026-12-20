@@ -124,6 +124,8 @@ windows = { version = "0.62", features = [
     # Telemetry's Windows version (telemetry.rs): CurrentBuild / UBR /
     # DisplayVersion from the CurrentVersion registry key.
     "Win32_System_Registry",
+    # Mapped network drives (models.rs `is_on_network_volume`).
+    "Win32_Storage_FileSystem",
 ] }
 
 [dev-dependencies]

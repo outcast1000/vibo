@@ -209,6 +209,8 @@ export interface Collection {
   last_sync_error: string | null;
   /** A `jellyfin` collection's server, `"jellyfin"` or `"emby"`, once known. */
   server_flavor?: string | null;
+  /** A `local` collection whose folder is on a network share (SMB, mapped drive). */
+  is_network?: boolean;
 }
 
 export interface CollectionStats {

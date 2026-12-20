@@ -1073,6 +1073,7 @@ async fn handle_get_collections(AxumState(state): AxumState<ServerState>) -> Res
                     "kind": c.kind,
                     "name": c.name,
                     "path": c.path,
+                    "is_network": c.is_network,
                     "url": c.url,
                     "enabled": c.enabled,
                     "auto_update": c.auto_update,

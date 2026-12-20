@@ -1582,6 +1582,7 @@ mod tests").next().unwrap();
             last_sync_duration_secs: None,
             last_sync_error,
             server_flavor: None,
+            is_network: false,
         }
     }
 

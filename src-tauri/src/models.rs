@@ -328,6 +328,77 @@ pub fn is_network_path(bare_path: &str) -> bool {
     bare_path.starts_with("\\\\") || bare_path.starts_with("//")
 }
 
+/// True when `path` lives on a network share however it is reached: a UNC path,
+/// a mapped Windows drive, or a mounted share on macOS (`/Volumes/…`).
+///
+/// For telling the user what a folder is. Deletes and the reveal action keep
+/// asking `is_network_path`, which means "Windows UNC, no Recycle Bin".
+pub fn is_on_network_volume(path: &str) -> bool {
+    is_network_path(path) || on_network_mount(path)
+}
+
+#[cfg(target_os = "macos")]
+fn on_network_mount(path: &str) -> bool {
+    is_remote_mount(path, &mounted_volumes())
+}
+
+/// Every mounted volume as (mount point, is local). `MNT_NOWAIT` answers from
+/// the kernel's own table: a `statfs` of the path would hang on a share whose
+/// server has gone away.
+#[cfg(target_os = "macos")]
+fn mounted_volumes() -> Vec<(String, bool)> {
+    // SAFETY: a null buffer only asks for the count; the second call is given
+    // the buffer's real size in bytes and returns how many entries it filled.
+    unsafe {
+        let count = libc::getfsstat(std::ptr::null_mut(), 0, libc::MNT_NOWAIT);
+        if count <= 0 {
+            return Vec::new();
+        }
+        // Room for a volume mounted between the two calls.
+        let mut buf: Vec<libc::statfs> = Vec::with_capacity(count as usize + 4);
+        let bytes = buf.capacity() * std::mem::size_of::<libc::statfs>();
+        let filled = libc::getfsstat(buf.as_mut_ptr(), bytes as libc::c_int, libc::MNT_NOWAIT);
+        if filled <= 0 {
+            return Vec::new();
+        }
+        buf.set_len((filled as usize).min(buf.capacity()));
+        buf.iter()
+            .map(|fs| {
+                let point = std::ffi::CStr::from_ptr(fs.f_mntonname.as_ptr());
+                (point.to_string_lossy().into_owned(), fs.f_flags & libc::MNT_LOCAL as u32 != 0)
+            })
+            .collect()
+    }
+}
+
+/// Whether the volume holding `path` (the deepest mount point above it) is remote.
+#[cfg(target_os = "macos")]
+fn is_remote_mount(path: &str, volumes: &[(String, bool)]) -> bool {
+    let path = std::path::Path::new(path);
+    volumes
+        .iter()
+        .filter(|(point, _)| path.starts_with(point))
+        .max_by_key(|(point, _)| point.len())
+        .is_some_and(|(_, local)| !local)
+}
+
+#[cfg(windows)]
+fn on_network_mount(path: &str) -> bool {
+    const DRIVE_REMOTE: u32 = 4;
+    let bytes = path.as_bytes();
+    if bytes.len() < 2 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' {
+        return false;
+    }
+    let root = windows::core::HSTRING::from(format!("{}:\\", bytes[0] as char));
+    // SAFETY: `root` is a NUL-terminated wide string that outlives the call.
+    unsafe { windows::Win32::Storage::FileSystem::GetDriveTypeW(&root) == DRIVE_REMOTE }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn on_network_mount(_path: &str) -> bool {
+    false
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Collection {
     pub id: i64,
@@ -346,6 +417,11 @@ pub struct Collection {
     /// (`collections.server_flavor`). `None` for other kinds.
     #[serde(default)]
     pub server_flavor: Option<String>,
+    /// A `local` collection whose folder is on a network share right now
+    /// (`is_on_network_volume`). Display only, never stored: the kind stays
+    /// `local`, and an unmounted macOS share reads false.
+    #[serde(default)]
+    pub is_network: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -973,6 +1049,34 @@ mod tests {
         assert_eq!(v["REPLAYGAIN_ALBUM_PEAK"], "0.99");
         // All-absent -> no JSON at all.
         assert!(replaygain_extra_tags_json(None, None, None, None).is_none());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn test_is_remote_mount_uses_the_deepest_volume() {
+        let volumes = vec![
+            ("/".to_string(), true),
+            ("/Volumes/nas".to_string(), false),
+            ("/Volumes/usb".to_string(), true),
+        ];
+        assert!(is_remote_mount("/Volumes/nas/Torrents", &volumes));
+        assert!(is_remote_mount("/Volumes/nas", &volumes));
+        assert!(!is_remote_mount("/Volumes/usb/Music", &volumes));
+        assert!(!is_remote_mount("/Users/alex/Music", &volumes));
+        // A sibling that only shares the name's start is another folder.
+        assert!(!is_remote_mount("/Volumes/nas-backup/Music", &volumes));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn test_mounted_volumes_reads_the_boot_volume_as_local() {
+        assert!(mounted_volumes().contains(&("/".to_string(), true)));
+        assert!(!is_on_network_volume("/Users"));
+    }
+
+    #[test]
+    fn test_unc_paths_are_on_a_network_volume() {
+        assert!(is_on_network_volume("\\\\server\\share\\Music"));
     }
 
     #[test]

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { collectionKindLabel } from "../utils";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { audioDir } from "@tauri-apps/api/path";
@@ -534,7 +535,7 @@ export function MusicStep({
           {collections.map((c) => (
             <div key={c.id} className="onboarding-collection-row">
               <span className="onboarding-collection-name">{c.name}</span>
-              <span className="onboarding-collection-kind">{c.kind}</span>
+              <span className="onboarding-collection-kind">{collectionKindLabel(c.kind, c.server_flavor, c.is_network)}</span>
               <span className="onboarding-collection-status">
                 {resync && resync.collectionId === c.id
                   ? resyncStatusText(resync)

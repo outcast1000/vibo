@@ -212,6 +212,7 @@ impl Database {
             last_sync_duration_secs: None,
             last_sync_error: None,
             server_flavor: None,
+            is_network: path.is_some_and(crate::models::is_on_network_volume),
         })
     }
 

@@ -89,6 +89,11 @@ describe("collectionKindLabel", () => {
     expect(collectionKindLabel("seed")).toBe("Test");
   });
 
+  it("names a local folder on a network share", () => {
+    expect(collectionKindLabel("local", null, true)).toBe("Network");
+    expect(collectionKindLabel("local", null, false)).toBe("Local");
+  });
+
   it("names an Emby server by its saved flavor", () => {
     expect(collectionKindLabel("jellyfin", "emby")).toBe("Emby");
     expect(collectionKindLabel("jellyfin", "jellyfin")).toBe("Jellyfin");

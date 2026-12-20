@@ -282,11 +282,13 @@ fn track_from_row(row: &rusqlite::Row) -> rusqlite::Result<Track> {
 }
 
 fn collection_from_row(row: &rusqlite::Row) -> rusqlite::Result<Collection> {
+    let path: Option<String> = row.get(3)?;
     Ok(Collection {
         id: row.get(0)?,
         kind: row.get(1)?,
         name: row.get(2)?,
-        path: row.get(3)?,
+        is_network: path.as_deref().is_some_and(crate::models::is_on_network_volume),
+        path,
         url: row.get(4)?,
         username: row.get(5)?,
         last_synced_at: row.get(6)?,
