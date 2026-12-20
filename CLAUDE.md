@@ -33,7 +33,8 @@ npm run capture:media -- --list          # website persona media from the RUNNIN
 npm run short -- --demo ~/ViboplrDemo    # YouTube Shorts from the RUNNING demo profile (needs Settings → AI control → Click and type; see site.md)
 npm run eval:setup -- --music ~/ViboplrDemo  # once: the perf-eval profile + its snapshot, for the assistant eval
 npm run eval:assistant -- --repeat 3 --save  # Claude drives the installed app through MCP on tests/assistant-eval/cases.json; pass rate + cost (quits the running app; see testing.md)
-npm run bump -- [version] --autocommit --watch  # release, then follow its GitHub run to the end and check both installers + updater files are published (exits non-zero if not)
+npm run bump -- [version] --autocommit --watch  # release, then follow its GitHub run to the end and check both installers + updater files are published (exit 1 = the release failed or is incomplete, 2 = watching stopped, outcome unknown)
+npm run release:watch -- [tag]            # pick that watch up again (default: package.json's version); never re-run `bump` for it — that pushes the next version and cancels the running build
 npm run loc                               # code size now vs the last release (see below); `npm run bump` runs this
 npm run loc -- save --ref v1.0.21         # back-fill one past release into benchmarks/loc-history.json
 ```

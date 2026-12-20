@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // @ts-expect-error — plain .mjs dev script, no type declarations
-import { changedLines, failures, findRun, jobLine, missingAssets } from "../../scripts/lib/watchRelease.mjs";
+import { changedLines, failures, findRun, jobLine, manifestProblems, missingAssets, watchRelease } from "../../scripts/lib/watchRelease.mjs";
 
 describe("bump --watch", () => {
   it("finds the run of the pushed tag, at the pushed commit", () => {
@@ -58,5 +58,87 @@ describe("bump --watch", () => {
 
   it("doesn't take another version's installers for this one's", () => {
     expect(missingAssets("v1.0.128", published)).toContain("Viboplr_1.0.128_aarch64.dmg");
+  });
+});
+
+const TAG = "v1.0.128-beta.3";
+const entry = (file: string) => ({ signature: "sig", url: `https://github.com/o/r/releases/download/${TAG}/${file}` });
+const goodManifest = {
+  version: "1.0.128-beta.3",
+  platforms: { "darwin-aarch64": entry("Viboplr_aarch64.app.tar.gz"), "windows-x86_64": entry("setup.exe") },
+};
+
+describe("manifestProblems", () => {
+  it("accepts a manifest covering both platforms", () => {
+    expect(manifestProblems(TAG, goodManifest)).toEqual([]);
+  });
+
+  it("names a platform the other build's upload dropped", () => {
+    const platforms = { "darwin-aarch64": goodManifest.platforms["darwin-aarch64"] };
+    expect(manifestProblems(TAG, { ...goodManifest, platforms })).toEqual(["has no windows-x86_64 entry"]);
+  });
+
+  it("rejects another version, a missing signature and a url outside the release", () => {
+    expect(manifestProblems(TAG, {
+      version: "1.0.127",
+      platforms: {
+        "darwin-aarch64": { ...entry("a"), signature: "" },
+        "windows-x86_64": { signature: "sig", url: "https://github.com/o/r/releases/download/untagged-1/a" },
+      },
+    })).toHaveLength(3);
+  });
+});
+
+describe("watchRelease", () => {
+  beforeEach(() => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  /** Runs the watch on a fake clock; `fail(call, time)` makes a `gh` call throw. */
+  function watch({ fail = () => false, conclusion = "success", manifest = goodManifest as unknown, runs = true }: {
+    fail?: (call: string, time: number) => boolean; conclusion?: string; manifest?: unknown; runs?: boolean;
+  } = {}) {
+    let time = 0;
+    return watchRelease({ tag: TAG, sha: "aaa", cwd: "." }, {
+      now: () => time,
+      sleep: async (ms: number) => { time += ms; },
+      runGh: (args: string[]) => {
+        const call = `${args[0]} ${args[1]}`;
+        if (fail(call, time)) throw new Error("HTTP 502");
+        if (call === "run list") return JSON.stringify(runs ? [{ headBranch: TAG, headSha: "aaa", databaseId: 1, url: "u" }] : []);
+        // The build takes 20 minutes.
+        if (call === "run view") return JSON.stringify(time < 20 * 60_000 ? { status: "in_progress", jobs: [] } : { status: "completed", conclusion, jobs: [] });
+        if (call === "release view") return JSON.stringify({ isDraft: false, isPrerelease: true, url: "u", assets: missingAssets(TAG, []).map((name: string) => ({ name })) });
+        return JSON.stringify(manifest);
+      },
+    });
+  }
+
+  it("reports a complete release", async () => {
+    expect(await watch()).toBe("released");
+  });
+
+  it("retries the closing checks", async () => {
+    const failed = new Set<string>();
+    const once = (call: string) => call.startsWith("release") && !failed.has(call) && !!failed.add(call);
+    expect(await watch({ fail: once })).toBe("released");
+    expect(failed.size).toBe(2);
+  });
+
+  it("rides out an outage of a few minutes, in either phase", async () => {
+    expect(await watch({ fail: (_c, t) => t < 5 * 60_000 })).toBe("released");
+    expect(await watch({ fail: (_c, t) => t > 5 * 60_000 && t < 12 * 60_000 })).toBe("released");
+  });
+
+  it("tells a lost connection and a missing run apart from a failed release", async () => {
+    expect(await watch({ fail: (_c, t) => t > 5 * 60_000 })).toBe("stopped");
+    expect(await watch({ runs: false })).toBe("stopped");
+    expect(await watch({ conclusion: "failure" })).toBe("failed");
+  });
+
+  it("fails a release whose updater manifest lacks a platform", async () => {
+    expect(await watch({ manifest: { ...goodManifest, platforms: {} } })).toBe("failed");
   });
 });

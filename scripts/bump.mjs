@@ -21,8 +21,10 @@
 //   8. Commits, tags, and pushes (with --autocommit)
 //   9. With --watch (needs --autocommit): follows the release run on GitHub
 //      until it ends, then checks the release is published with both installers
-//      and the updater files (scripts/lib/watchRelease.mjs). Exits non-zero
-//      when it isn't
+//      and the updater files (scripts/lib/watchRelease.mjs). Exits 1 when
+//      it isn't, and 2 when watching stopped before the outcome was known;
+//      `npm run release:watch` picks it up again (never re-run bump for that:
+//      it would push the next version, which cancels this one's run)
 //
 // BETA releases: a hyphenated version (e.g. 0.9.152-beta.1) switches to beta
 // mode automatically — the version files are bumped and the tag is pushed
@@ -41,7 +43,7 @@ import { renderFeaturesHtml } from "./lib/features.mjs";
 import { locStep } from "./lib/locRepo.mjs";
 import { ENGINE_COMPONENTS_REPO, ENGINE_COMPONENTS_TAG, LIBMPV_BUILD_REPO, engineComponentMismatches, hostPlatformKey, newestBuild, pinnedBuild, unpublishedComponents, vendorState } from "./lib/libmpvPin.mjs";
 import { MPV_BRANCH, MPV_REPO, commitLine, compareUrl, furthestBehind, pinnedMpvCommits } from "./lib/mpvUpstream.mjs";
-import { watchRelease } from "./lib/watchRelease.mjs";
+import { EXIT_CODES, watchRelease } from "./lib/watchRelease.mjs";
 import { createInterface } from "readline/promises";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -673,8 +675,9 @@ if (autocommit) {
     );
   }
   // Step 9 — the tag is pushed, so a failure from here on is the release run's.
-  if (watch && !(await watchRelease({ tag: `v${version}`, sha: git("rev-parse HEAD"), cwd: root }))) {
-    process.exit(1);
+  if (watch) {
+    const outcome = await watchRelease({ tag: `v${version}`, sha: git("rev-parse HEAD"), cwd: root });
+    if (outcome !== "released") process.exit(EXIT_CODES[outcome]);
   }
   printSmokeReminder(version);
 } else {

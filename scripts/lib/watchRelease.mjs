@@ -1,7 +1,8 @@
 // Follows a release's GitHub Actions run (.github/workflows/release.yml) until
 // it ends, then checks the release itself: published, with both installers and
-// the updater's files. Used by `scripts/bump.mjs --watch`. Ported from
-// viboplr-mobile's scripts/lib/watchRelease.mjs @ 4004ce8.
+// the updater's files. Used by `scripts/bump.mjs --watch`, and on its own by
+// `npm run release:watch` (scripts/watch-release.mjs) to pick a watch back up.
+// Ported from viboplr-mobile's scripts/lib/watchRelease.mjs @ 4004ce8.
 //
 // It polls `gh` (no webhook): every POLL_MS it reads the run's jobs and prints
 // only what changed (a job starting, finishing, or moving to a new step).
@@ -14,13 +15,32 @@ const POLL_MS = 15_000;
 const APPEAR_MS = 3 * 60_000;
 /** The longest a run is followed; it carries on on GitHub after that. */
 const TIMEOUT_MS = 90 * 60_000;
-/** Consecutive failed `gh` calls before giving up. */
-const MAX_GH_FAILURES = 5;
+/** One `gh` call may take this long. The calls are synchronous, so a stalled
+ *  one would otherwise block every other limit here. */
+const GH_CALL_MS = 60_000;
+/** Give up once `gh` has kept failing this long AND this many times in a row.
+ *  Time alone isn't enough: a laptop that slept between two failed calls would
+ *  look like an outage that long. */
+const GH_OUTAGE_MS = 10 * 60_000;
+const MIN_GH_FAILURES = 5;
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** The process exit code for each outcome. `stopped` means the outcome isn't
+ *  known (the run may well be fine), so it must not read as a failed release. */
+export const EXIT_CODES = { released: 0, failed: 1, stopped: 2 };
+
+/** What the in-app updater looks itself up by in latest.json. */
+const UPDATER_PLATFORMS = ["darwin-aarch64", "windows-x86_64"];
+
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function gh(args, cwd) {
-  return execFileSync("gh", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  return execFileSync("gh", args, {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: GH_CALL_MS,
+    killSignal: "SIGKILL",
+  }).trim();
 }
 
 const ghError = (e) => (e.stderr || e.message || String(e)).toString().trim();
@@ -83,106 +103,152 @@ export function missingAssets(tag, names) {
   ].filter((n) => !names.includes(n));
 }
 
-const elapsed = (since) => {
-  const s = Math.round((Date.now() - since) / 1000);
+/**
+ * What is wrong with the updater's manifest for `tag`, as short lines. Both
+ * platform builds write their entry into the one latest.json, so it can exist
+ * and still lack a platform, which then never hears of the update.
+ */
+export function manifestProblems(tag, manifest) {
+  const problems = [];
+  const v = tag.replace(/^v/, "");
+  const found = String(manifest?.version ?? "").replace(/^v/, "");
+  if (found !== v) problems.push(`is for version ${found || "(none)"}, not ${v}`);
+  for (const platform of UPDATER_PLATFORMS) {
+    const entry = manifest?.platforms?.[platform];
+    if (!entry) problems.push(`has no ${platform} entry`);
+    else if (!entry.signature) problems.push(`has no signature for ${platform}`);
+    else if (!entry.url?.includes(`/download/${tag}/`)) problems.push(`points ${platform} outside this release (${entry.url || "no url"})`);
+  }
+  return problems;
+}
+
+const duration = (ms) => {
+  const s = Math.round(ms / 1000);
   return `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`;
 };
 
 /**
  * Follow the release run for `tag` (pushed at `sha`) and the release after it.
- * Resolves true when the run succeeded and the release is published with all
- * its files; false otherwise (the reason printed).
+ * Resolves with the outcome, a key of EXIT_CODES, the reason printed:
+ * - `released`: the run succeeded and the release is published, complete
+ * - `failed`: the run failed, or the release it made is incomplete
+ * - `stopped`: watching ended before the outcome was known
+ * `deps` is for tests.
  */
-export async function watchRelease({ tag, sha, cwd }) {
-  const started = Date.now();
+export async function watchRelease({ tag, sha, cwd }, deps = {}) {
+  const { runGh = gh, sleep = sleepMs, now = Date.now } = deps;
+  const started = now();
+  const elapsed = () => duration(now() - started);
+  const resume = `npm run release:watch -- ${tag}`;
+
   let ghFailures = 0;
-  const call = (args) => {
+  let failingSince = 0;
+  /** One `gh` call put through `parse`; null when it failed and is worth another try. */
+  const attempt = (args, parse) => {
     try {
-      const out = gh(args, cwd);
+      const out = parse(runGh(args, cwd));
       ghFailures = 0;
       return out;
     } catch (e) {
+      if (ghFailures === 0) failingSince = now();
       ghFailures += 1;
-      console.error(`  ⚠ gh ${args[0]} ${args[1]} failed (${ghFailures}/${MAX_GH_FAILURES}): ${ghError(e)}`);
-      if (ghFailures >= MAX_GH_FAILURES) throw new Error(`gh kept failing: ${ghError(e)}`, { cause: e });
+      console.error(`  ⚠ gh ${args[0]} ${args[1]} failed (${ghFailures} in a row): ${ghError(e)}`);
+      if (ghFailures >= MIN_GH_FAILURES && now() - failingSince >= GH_OUTAGE_MS) {
+        throw new Error(`gh kept failing for ${duration(now() - failingSince)}: ${ghError(e)}`, { cause: e });
+      }
       return null;
     }
   };
+  /** The same call, repeated until it answers. */
+  const insist = async (args, parse) => {
+    for (;;) {
+      const out = attempt(args, parse);
+      if (out !== null) return out;
+      await sleep(POLL_MS);
+    }
+  };
+  const stopped = (reason, url) => {
+    console.error(`\n✗ Stopped watching: ${reason}`);
+    console.error("  This doesn't mean the release failed; the run goes on without the watcher.");
+    if (url) console.error(`  ${url}`);
+    console.error(`  Watch again: ${resume}`);
+    return "stopped";
+  };
 
-  console.log(`\nWatching the release run for ${tag} (every ${POLL_MS / 1000} s; Ctrl-C stops watching, not the release)...\n`);
+  console.log(`\nWatching the release run for ${tag} (every ${POLL_MS / 1000} s; Ctrl-C stops watching, not the release).`);
+  console.log(`To pick it up again: ${resume}\n`);
 
-  // 1. Wait for the run the tag push started.
   let run = null;
   try {
-    while (!run) {
-      const out = call(["run", "list", "--workflow", WORKFLOW, "--limit", "20", "--json", "databaseId,headBranch,headSha,url,status"]);
-      if (out) run = findRun(JSON.parse(out), tag, sha);
-      if (run) break;
-      if (Date.now() - started > APPEAR_MS) {
-        console.error(`✗ No ${WORKFLOW} run for ${tag} appeared within ${APPEAR_MS / 60_000} minutes. Check the Actions tab.`);
-        return false;
+    // 1. Wait for the run the tag push started.
+    for (;;) {
+      const runs = attempt(
+        ["run", "list", "--workflow", WORKFLOW, "--branch", tag, "--limit", "20", "--json", "databaseId,headBranch,headSha,url,status"],
+        JSON.parse,
+      );
+      if (runs) {
+        run = findRun(runs, tag, sha);
+        if (run) break;
+        // Only an answer without the run counts: an outage has its own limit.
+        if (now() - started > APPEAR_MS) {
+          return stopped(`no ${WORKFLOW} run for ${tag} appeared within ${APPEAR_MS / 60_000} minutes. Check the Actions tab.`);
+        }
       }
       await sleep(POLL_MS / 3);
     }
-  } catch (e) {
-    console.error(`✗ Couldn't find the release run: ${e.message}`);
-    return false;
-  }
-  console.log(`  Run: ${run.url}\n`);
+    console.log(`  Run: ${run.url}\n`);
 
-  // 2. Follow its jobs until it ends.
-  const prev = new Map();
-  let view = null;
-  try {
+    // 2. Follow its jobs until it ends.
+    const prev = new Map();
+    let view = null;
     for (;;) {
-      const out = call(["run", "view", String(run.databaseId), "--json", "status,conclusion,jobs"]);
-      if (out) {
-        view = JSON.parse(out);
-        for (const line of changedLines(prev, view.jobs ?? [])) console.log(`  [${elapsed(started)}] ${line}`);
+      view = attempt(["run", "view", String(run.databaseId), "--json", "status,conclusion,jobs"], JSON.parse);
+      if (view) {
+        for (const line of changedLines(prev, view.jobs ?? [])) console.log(`  [${elapsed()}] ${line}`);
         if (view.status === "completed") break;
       }
-      if (Date.now() - started > TIMEOUT_MS) {
-        console.error(`\n✗ Stopped watching after ${TIMEOUT_MS / 60_000} minutes; the run goes on: ${run.url}`);
-        return false;
+      if (now() - started > TIMEOUT_MS) {
+        return stopped(`the run hasn't ended after ${TIMEOUT_MS / 60_000} minutes.`, run.url);
       }
       await sleep(POLL_MS);
     }
-  } catch (e) {
-    console.error(`\n✗ Stopped watching: ${e.message}\n  The run goes on: ${run.url}`);
-    return false;
-  }
 
-  if (view.conclusion !== "success") {
-    console.error(`\n✗ The release run ended "${view.conclusion}" after ${elapsed(started)}.`);
-    for (const f of failures(view.jobs ?? [])) console.error(`  ${f}`);
-    // deploy-site runs after publish, so a failed run can still have released.
-    const published = (view.jobs ?? []).some((j) => j.name === "publish" && j.conclusion === "success");
-    console.error(published
-      ? `  ${tag} itself was published; what failed came after it.`
-      : `  ${tag} was not published by this run.`);
-    console.error(`  Logs: gh run view ${run.databaseId} --log-failed`);
-    console.error(`  ${run.url}`);
-    return false;
-  }
+    if (view.conclusion !== "success") {
+      console.error(`\n✗ The release run ended "${view.conclusion}" after ${elapsed()}.`);
+      for (const f of failures(view.jobs ?? [])) console.error(`  ${f}`);
+      // deploy-site runs after publish, so a failed run can still have released.
+      const published = (view.jobs ?? []).some((j) => j.name === "publish" && j.conclusion === "success");
+      console.error(published
+        ? `  ${tag} itself was published; what failed came after it.`
+        : `  ${tag} was not published by this run.`);
+      console.error(`  Logs: gh run view ${run.databaseId} --log-failed`);
+      console.error(`  ${run.url}`);
+      return "failed";
+    }
 
-  // 3. The run passed: is the release out, with its files?
-  let release;
-  try {
-    release = JSON.parse(gh(["release", "view", tag, "--json", "isDraft,isPrerelease,url,assets"], cwd));
+    // 3. The run passed: is the release out, with its files?
+    const release = await insist(["release", "view", tag, "--json", "isDraft,isPrerelease,url,assets"], JSON.parse);
+    if (release.isDraft) {
+      console.error(`\n✗ The run passed, but ${tag} is still a draft: ${release.url}`);
+      return "failed";
+    }
+    const missing = missingAssets(tag, (release.assets ?? []).map((a) => a.name));
+    if (missing.length > 0) {
+      console.error(`\n✗ ${tag} is published, but is missing ${missing.join(", ")}: ${release.url}`);
+      return "failed";
+    }
+    const manifest = await insist(["release", "download", tag, "--pattern", "latest.json", "--output", "-"], JSON.parse);
+    const problems = manifestProblems(tag, manifest);
+    if (problems.length > 0) {
+      console.error(`\n✗ ${tag} is published, but the in-app updater won't work everywhere. latest.json:`);
+      for (const p of problems) console.error(`  ${p}`);
+      console.error(`  ${release.url}`);
+      return "failed";
+    }
+    console.log(`\n✓ ${tag} is published${release.isPrerelease ? " as a prerelease (beta channel)" : ""} after ${elapsed()}, with both installers and an updater manifest covering both platforms.`);
+    console.log(`  ${release.url}`);
+    return "released";
   } catch (e) {
-    console.error(`\n✗ The run passed, but reading release ${tag} failed: ${ghError(e)}`);
-    return false;
+    return stopped(e.message, run?.url);
   }
-  if (release.isDraft) {
-    console.error(`\n✗ The run passed, but ${tag} is still a draft: ${release.url}`);
-    return false;
-  }
-  const missing = missingAssets(tag, (release.assets ?? []).map((a) => a.name));
-  if (missing.length > 0) {
-    console.error(`\n✗ ${tag} is published, but is missing ${missing.join(", ")}: ${release.url}`);
-    return false;
-  }
-  console.log(`\n✓ ${tag} is published${release.isPrerelease ? " as a prerelease (beta channel)" : ""} after ${elapsed(started)}, with both installers and the updater files.`);
-  console.log(`  ${release.url}`);
-  return true;
 }
