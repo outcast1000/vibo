@@ -1144,7 +1144,10 @@ mod tests {
             .add_collection("local", "more", Some("/more"), None, None, None, None, None)
             .unwrap();
         let artist = db.get_or_create_artist("Someone").unwrap();
+        // Rows hold the path as the OS writes it: backslashes on Windows.
+        let native = |rel: &str| rel.replace('/', std::path::MAIN_SEPARATOR_STR);
         let add = |rel: &str, col: i64| {
+            let rel = &native(rel);
             db.upsert_track(rel, rel, Some(artist), None, None, None, Some("mp3"), None, None, Some(col), None)
                 .unwrap()
         };
@@ -1157,8 +1160,8 @@ mod tests {
         let mut removed = db.delete_tracks_under_dir(local.id, "Album").unwrap();
         removed.sort();
         assert_eq!(removed, vec![
-            (in_album_1, "Album/01.mp3".to_string()),
-            (in_album_2, "Album/disc2/01.mp3".to_string()),
+            (in_album_1, native("Album/01.mp3")),
+            (in_album_2, native("Album/disc2/01.mp3")),
         ]);
 
         let alive = |id: i64| db.get_tracks_by_ids(&[id]).unwrap().len() == 1;
@@ -1172,9 +1175,9 @@ mod tests {
         assert!(db.delete_tracks_under_dir(local.id, "Nothing/").unwrap().is_empty());
 
         // One file: only that collection's row, reported back.
-        assert_eq!(db.delete_track_at_path(local.id, "Other/01.mp3").unwrap(), Some((sibling, "Other/01.mp3".to_string())));
+        assert_eq!(db.delete_track_at_path(local.id, &native("Other/01.mp3")).unwrap(), Some((sibling, native("Other/01.mp3"))));
         assert!(!alive(sibling));
         assert!(alive(other_collection));
-        assert_eq!(db.delete_track_at_path(local.id, "Other/01.mp3").unwrap(), None);
+        assert_eq!(db.delete_track_at_path(local.id, &native("Other/01.mp3")).unwrap(), None);
     }
 }

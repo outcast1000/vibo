@@ -1326,7 +1326,8 @@ mod tests {
         let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).collect();
         files.sort();
         for path in files.into_iter().filter(|p| p.extension().is_some_and(|e| e == "rs")) {
-            let src = std::fs::read_to_string(&path).unwrap();
+            // A Windows checkout has CRLF line endings; the split below looks for \n.
+            let src = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
             // Commands only — not the test module (this test names the attribute).
             let mut rest = src.split("#[cfg(test)]
 mod tests").next().unwrap();

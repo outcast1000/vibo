@@ -178,7 +178,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let anchor = tmp.path().join(name);
         std::fs::create_dir(&anchor).unwrap();
-        let s = anchor.to_string_lossy().to_string();
+        // Mount areas are Unix paths; on Windows the temp dir has backslashes.
+        let s = anchor.to_string_lossy().replace('\\', "/");
         (tmp, s)
     }
 

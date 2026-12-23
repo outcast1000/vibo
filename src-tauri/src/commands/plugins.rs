@@ -934,11 +934,13 @@ mod tests {
         // Display alone says only "error sending request".
         // A freed port can be taken by a parallel test's listener before we
         // connect (that answers with a reset), so try a few fresh ports.
+        // Windows retries a refused connection for about 2s before saying so,
+        // so the timeout has to be well past that.
         let mut err = String::new();
         for _ in 0..5 {
             let (listener, url) = silent_server();
             drop(listener);
-            err = plugin_fetch(url, None, None, None, None, Some(2000), None, None).await.unwrap_err();
+            err = plugin_fetch(url, None, None, None, None, Some(10_000), None, None).await.unwrap_err();
             if err.to_lowercase().contains("refused") {
                 return;
             }
