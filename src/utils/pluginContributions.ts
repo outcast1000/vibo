@@ -99,6 +99,7 @@ const TARGET_LABELS: Record<PluginTargetKind, string> = {
   artist: "artists",
   "multi-track": "track selections",
   playlist: "playlists",
+  station: "radio stations",
 };
 
 /** "Right-click menu on tracks and albums" — the row's explanatory line. */

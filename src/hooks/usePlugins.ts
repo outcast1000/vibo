@@ -21,6 +21,7 @@ import { describeProgramDownload } from "../utils/programInstall";
 import { store } from "../store";
 import type { Track, QueueTrack, Collection } from "../types";
 import type { DeleteTracksResult } from "./useContextMenuActions";
+import { sanitizeStationFilter } from "../contextMenu/stationMenu";
 import { coerceToastKind, type NotifyOptions, type ToastAction } from "./useToasts";
 import type {
   InstalledPlugin,
@@ -1460,6 +1461,7 @@ export function usePlugins(
               submenuLabel: item.submenuLabel,
               order: item.order,
               action: item.action,
+              stationFilter: sanitizeStationFilter(item.stationFilter),
             };
             return trackUnsubscribe(registerKeyed(dynamicMenuItemsRef.current, key, entry, () => setDynamicMenuItemsVersion((v) => v + 1)));
           },

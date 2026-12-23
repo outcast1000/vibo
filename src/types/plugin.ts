@@ -105,7 +105,21 @@ export interface PluginManifestContextMenuItem {
   action?: SharedMenuAction;
 }
 
-export type PluginTargetKind = "track" | "album" | "artist" | "multi-track" | "playlist";
+/** What a plugin menu item can appear on. `station` is a live stream (a queue
+ *  entry with `is_live`): never a song, so `track` items are not offered on it,
+ *  and a `station` item sees only the station (`stationUrl`, `title`). */
+export type PluginTargetKind = "track" | "album" | "artist" | "multi-track" | "playlist" | "station";
+
+/**
+ * Which stations a runtime `station` item appears on, by stream URL (exact
+ * match). `only`: just these; `except`: all but these. Lets a plugin offer
+ * "Add to favorites" and "Remove from favorites" as two items without the host
+ * asking it anything while a menu opens (native menus are built synchronously).
+ */
+export interface PluginStationFilter {
+  only?: string[];
+  except?: string[];
+}
 
 export type PluginEventName =
   | "track:started"
@@ -499,6 +513,10 @@ export interface PluginContextMenuTarget {
   playlistId?: number;
   playlistName?: string;
   tracks?: Array<{ title: string; artistName?: string | null; albumName?: string | null }>;
+  /** `station` targets: the stream URL the station plays (its queue `path`). */
+  stationUrl?: string;
+  /** `station` targets: the station's logo, when it has one. */
+  imageUrl?: string;
 }
 
 // -- View data types --
@@ -1665,6 +1683,8 @@ export interface PluginDynamicMenuItem {
   order?: number;
   /** Which shared action this item is (see `SHARED_MENU_ACTIONS`). */
   action?: SharedMenuAction;
+  /** For a `station` target: which stations the item appears on. */
+  stationFilter?: PluginStationFilter;
 }
 
 export interface PluginContextMenuAPI {
@@ -3237,6 +3257,8 @@ export interface PluginMenuItem {
   order?: number;
   /** Which shared action this item is; only a known `SharedMenuAction` groups. */
   action?: SharedMenuAction;
+  /** Runtime items only: which stations a `station` item appears on. */
+  stationFilter?: PluginStationFilter;
   /** Owning plugin's display name, stamped by `usePlugins` on the items every
    *  menu surface consumes so the rendered label can name its plugin. */
   pluginName?: string;

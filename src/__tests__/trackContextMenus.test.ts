@@ -168,3 +168,20 @@ it("a queue selection holding a live station gets no song actions", () => {
     expect(texts(buildContextMenuSpecs(queueTarget([], indices), d))).toEqual([indices.length > 1 ? "Remove 2 tracks" : "Remove"]);
   }
 });
+
+it("a single live station gets the plugin items meant for stations, not song items", () => {
+  const station = queued({ key: "q:2", title: "Groove Salad", path: "https://ice.example/groove", image_url: "https://img/x.png", is_live: true });
+  const queue = [queued(), station];
+  const add: PluginMenuItem = { pluginId: "live-radio", pluginName: "Live Radio", id: "fav-add", label: "Add to favorites", targets: ["station"], stationFilter: { except: [] } };
+  const remove: PluginMenuItem = { pluginId: "live-radio", pluginName: "Live Radio", id: "fav-remove", label: "Remove from favorites", targets: ["station"], stationFilter: { only: [] } };
+  const d = deps({ queue, menuItems: [lastfmFullAlbum, ffmpegInfo, add, remove] });
+  (d.contextMenuActions as unknown as Record<string, unknown>).handleQueueRemove = vi.fn();
+  const specs = buildContextMenuSpecs(queueTarget([], [1]), d);
+  expect(texts(specs)).toEqual(["Remove", "---", "Live Radio: Add to favorites"]);
+  run(find(specs, "Live Radio: Add to favorites"));
+  expect(d.plugins.dispatchContextMenuAction).toHaveBeenCalledWith("live-radio", "fav-add", {
+    kind: "station", title: "Groove Salad", stationUrl: "https://ice.example/groove", imageUrl: "https://img/x.png",
+  });
+  // A selection holding a station and a song gets neither kind.
+  expect(texts(buildContextMenuSpecs(queueTarget([], [0, 1]), d))).toEqual(["Remove 2 tracks"]);
+});

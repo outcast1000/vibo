@@ -8,6 +8,7 @@ import type { PluginMenuItem } from "../types/plugin";
 import { toPluginTarget } from "../types/contextMenu";
 import { buildPluginMenuSpecs, mergeHostAction, splitSharedActions } from "./pluginMenuGroups";
 import { buildGetFromProvidersSpec, type ProviderChoice } from "./providerMenus";
+import { buildStationMenuSpecs } from "./stationMenu";
 import { buildAddToPlaylistSubmenu } from "./addToPlaylistMenu";
 import type { UserPlaylist } from "../hooks/useUserPlaylists";
 import { isLocalTrack, librarySelection, queueTrackSelection } from "../queueEntry";
@@ -206,7 +207,19 @@ export function buildContextMenuSpecs(target: ContextMenuTarget, d: ContextMenuD
       // A live station is not a song: no radio from it, no lyrics, no page, and
       // a saved playlist can't record that it is live. The same for a selection
       // holding one: these actions would take the station along as a song.
-      if (selectedTracks.some((t) => t.is_live)) return specs.length === 0 ? null : specs;
+      // A single station gets the plugin items meant for stations instead.
+      if (selectedTracks.some((t) => t.is_live)) {
+        const station = count === 1 ? selectedTracks[0] : undefined;
+        if (station) {
+          const stationSpecs = buildStationMenuSpecs(
+            d.plugins.menuItems,
+            { title: station.title, url: station.path, imageUrl: station.image_url },
+            d.plugins.dispatchContextMenuAction,
+          );
+          if (stationSpecs.length > 0) specs.push({ kind: "separator" }, ...stationSpecs);
+        }
+        return specs.length === 0 ? null : specs;
+      }
 
       // Add to Playlist — queue entries are QueueTracks resolved in place, so
       // this works for id-less external entries too, not just library rows.

@@ -182,6 +182,7 @@ import type { AlbumOfTrack, GetLyricsTrack, GetMenus } from "./contextMenu/build
 import { useGetMenuProviders } from "./hooks/useGetMenuProviders";
 import { toPluginTarget } from "./types/contextMenu";
 import { buildRatingMenuSpecs } from "./contextMenu/ratingMenu";
+import { buildStationMenuSpecs } from "./contextMenu/stationMenu";
 import { buildContextMenuSpecs } from "./contextMenu/buildContextMenuSpecs";
 import { ArtistDetail } from "./components/ArtistDetail";
 import { AlbumDetail } from "./components/AlbumDetail";
@@ -5759,6 +5760,16 @@ function App() {
         specs.push({ kind: "item", text: "Next", action: handleNext });
         specs.push({ kind: "item", text: "Previous", action: queueHook.playPrevious });
         specs.push({ kind: "separator" });
+      }
+      // The station itself: the plugin items meant for stations (favorites).
+      const station = playback.currentTrack;
+      if (station && isLiveTrack(station)) {
+        const stationSpecs = buildStationMenuSpecs(
+          plugins.menuItems,
+          { title: station.title, url: station.path, imageUrl: station.image_url },
+          plugins.dispatchContextMenuAction,
+        );
+        if (stationSpecs.length > 0) specs.push(...stationSpecs, { kind: "separator" });
       }
       // The song items act on the song on the air while a station plays.
       const t = songPlaying;
