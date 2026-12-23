@@ -34,7 +34,7 @@
 // from any branch; stable releases must be cut from main.
 
 import { readFileSync, writeFileSync, existsSync } from "fs";
-import { execSync } from "child_process";
+import { execFileSync, execSync } from "child_process";
 import { resolve, dirname } from "path";
 import { fileURLToPath } from "url";
 import { generateChangelog } from "./lib/changelog.mjs";
@@ -117,7 +117,7 @@ function engineComponentStep() {
   const problems = engineComponentMismatches(lock, component)
     .map((m) => `${m.platform}: component ${m.actual ?? "(not published)"}, libmpv pin ${m.expected}`);
   try {
-    const names = execSync(`gh release view ${ENGINE_COMPONENTS_TAG} --repo ${ENGINE_COMPONENTS_REPO} --json assets --jq '.assets[].name'`,
+    const names = execFileSync("gh", ["release", "view", ENGINE_COMPONENTS_TAG, "--repo", ENGINE_COMPONENTS_REPO, "--json", "assets", "--jq", ".assets[].name"],
       { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     const published = new Set(names.split("\n").filter(Boolean));
     for (const u of unpublishedComponents(component, published)) {
@@ -163,7 +163,9 @@ async function libmpvBuildsStep() {
   // Generous buffer, and --jq everywhere: a compare across a release's worth of
   // commits carries every changed file and runs to megabytes — past execSync's
   // 1 MB default, which turned this step into a silent warning.
-  const gh = (cmd) => execSync(`gh ${cmd}`, { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] }).trim();
+  // No shell: cmd.exe doesn't treat the single quotes around a --jq filter as
+  // quotes, so on Windows gh got the filter in pieces.
+  const gh = (...args) => execFileSync("gh", args, { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] }).trim();
   const errText = (e) => (e.stderr || e.stdout || e.message).toString().trim();
   const commitJq = "{sha, commit: {message: .commit.message, committer: {date: .commit.committer.date}}}";
   const lock = JSON.parse(readFileSync(resolve(root, "scripts/libmpv.lock.json"), "utf8"));
@@ -171,7 +173,7 @@ async function libmpvBuildsStep() {
 
   console.log("Checking for a newer libmpv...\n");
   try {
-    const newest = newestBuild(JSON.parse(gh(`api "repos/${LIBMPV_BUILD_REPO}/releases?per_page=100"`)));
+    const newest = newestBuild(JSON.parse(gh("api", `repos/${LIBMPV_BUILD_REPO}/releases?per_page=100`)));
     if (newest && newest !== pinned) {
       console.log(`  ${LIBMPV_BUILD_REPO}'s newest build is ${newest}; this release pins ${pinned ?? "a mix of builds"}.`);
       console.log(`  This release goes on with the pin. To adopt it afterwards: npm run libmpv:adopt -- ${newest}\n`);
@@ -188,15 +190,15 @@ async function libmpvBuildsStep() {
   try {
     const compares = commits.map((p) => ({
       ...p,
-      aheadBy: Number(gh(`api repos/${MPV_REPO}/compare/${p.hash}...${MPV_BRANCH} --jq .ahead_by`)) || 0,
+      aheadBy: Number(gh("api", `repos/${MPV_REPO}/compare/${p.hash}...${MPV_BRANCH}`, "--jq", ".ahead_by")) || 0,
     }));
     base = furthestBehind(compares);
     if (!base) {
       console.log(`✓ mpv ${MPV_BRANCH} has nothing past the pinned mpv\n`);
       return;
     }
-    baseCommit = JSON.parse(gh(`api repos/${MPV_REPO}/commits/${base.hash} --jq '${commitJq}'`));
-    headCommit = JSON.parse(gh(`api repos/${MPV_REPO}/commits/${MPV_BRANCH} --jq '${commitJq}'`));
+    baseCommit = JSON.parse(gh("api", `repos/${MPV_REPO}/commits/${base.hash}`, "--jq", commitJq));
+    headCommit = JSON.parse(gh("api", `repos/${MPV_REPO}/commits/${MPV_BRANCH}`, "--jq", commitJq));
   } catch (e) {
     console.error(`⚠ Couldn't compare with mpv ${MPV_BRANCH} (release continues):\n${errText(e)}\n`);
     return;
