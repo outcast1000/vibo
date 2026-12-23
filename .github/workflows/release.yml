@@ -186,6 +186,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
+          GENIUS_ACCESS_TOKEN: ${{ secrets.GENIUS_ACCESS_TOKEN }}
           # The Umami website id for anonymous telemetry, baked in at compile
           # time via option_env! (src-tauri/src/telemetry.rs). Public, not a
           # secret — it must match the app.viboplr.com entry in

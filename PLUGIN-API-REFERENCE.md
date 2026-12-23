@@ -156,7 +156,7 @@ Keyed by title + artist (accent/case-insensitive), so a sheet follows the song o
 
 | API | Description | Used By |
 |-----|-------------|---------|
-| `get(key)` | Get an allowlisted build-time env var (returns null if unset) | **lastfm** — reads LASTFM_API_KEY and LASTFM_API_SECRET |
+| `get(key)` | Get an allowlisted build-time env var (returns null if unset) | **lastfm** — reads LASTFM_API_KEY and LASTFM_API_SECRET; **genius** — reads GENIUS_ACCESS_TOKEN |
 
 ## `api.system` — System Commands
 

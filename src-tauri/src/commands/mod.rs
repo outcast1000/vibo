@@ -69,6 +69,9 @@ macro_rules! env_or_empty {
 
 pub const LASTFM_API_KEY: &str = env_or_empty!("LASTFM_API_KEY");
 pub const LASTFM_API_SECRET: &str = env_or_empty!("LASTFM_API_SECRET");
+/// Read-only client access token for api.genius.com, shared by every install
+/// (10,000 calls a day in total). Never the client secret.
+pub const GENIUS_ACCESS_TOKEN: &str = env_or_empty!("GENIUS_ACCESS_TOKEN");
 
 /// `PartialEq` so the queue can reject a duplicate on the way in — see
 /// `images::queue_image_fetch`.

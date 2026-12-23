@@ -270,13 +270,14 @@ pub fn plugin_storage_delete(state: State<'_, AppState>, plugin_id: String, key:
 
 #[tauri::command]
 pub fn plugin_getenv(key: String) -> Result<Option<String>, String> {
-    let allowed = ["LASTFM_API_KEY", "LASTFM_API_SECRET"];
+    let allowed = ["LASTFM_API_KEY", "LASTFM_API_SECRET", "GENIUS_ACCESS_TOKEN"];
     if !allowed.contains(&key.as_str()) {
         return Err(format!("Environment variable not allowed: {}", key));
     }
     let value = match key.as_str() {
         "LASTFM_API_KEY" => LASTFM_API_KEY,
         "LASTFM_API_SECRET" => LASTFM_API_SECRET,
+        "GENIUS_ACCESS_TOKEN" => GENIUS_ACCESS_TOKEN,
         _ => "",
     };
     Ok(if value.is_empty() { None } else { Some(value.to_string()) })
