@@ -1,9 +1,9 @@
 {
   "id": "live-radio",
   "name": "Live Radio",
-  "version": "0.4.0",
+  "version": "0.7.0",
   "author": "Vibo",
-  "description": "Internet radio: tens of thousands of stations from the Radio Browser community directory, suggestions from your library's genres, your favorites, stations of your own, and a list of the songs you heard.",
+  "description": "Internet radio: tens of thousands of stations from the Radio Browser community directory, what each one is playing now, stations found by the song or artist they play, suggestions from your library's genres, your favorites, stations of your own, and a list of the songs you heard.",
   "minAppVersion": "1.0.128",
   "homepage": "https://github.com/outcast1000/viboplr-live-radio",
   "updateUrl": "https://github.com/outcast1000/viboplr-live-radio/releases/latest/download/update.json",
@@ -11,6 +11,7 @@
   "runtime": "worker",
   "permissions": [
     "network:*.api.radio-browser.info",
+    "network:radio.viboplr.com",
     "library:read",
     "playback:control",
     "playback:read"
@@ -19,7 +20,8 @@
     "network:*"
   ],
   "permissionReasons": {
-    "network:*.api.radio-browser.info": "Search the Radio Browser station directory, keep your stations up to date from it, look up an address you add, and count a play there (that is how it ranks stations)",
+    "network:*.api.radio-browser.info": "Search the Radio Browser directory, keep your stations up to date from it, look up an address you add, and count a play there (it ranks stations by that)",
+    "network:radio.viboplr.com": "See what stations play now and played lately, and find stations by a song or artist (only station ids and your searches are sent)",
     "library:read": "Suggest stations in the genres your library is tagged with (the tags stay on this computer; only a genre's name is searched for)",
     "playback:control": "Play the station you picked",
     "playback:read": "Keep the list of songs your stations played",
@@ -37,6 +39,7 @@
         "telemetryTabs": [
           "stations",
           "discover",
+          "onair",
           "heard"
         ]
       }
@@ -53,10 +56,14 @@
       {
         "id": "stations",
         "name": "Live radio"
+      },
+      {
+        "id": "airplay",
+        "name": "Radio airplay"
       }
     ],
     "assistant": {
-      "instructions": "Internet radio stations (live streams from the Radio Browser directory, plus the user's own). A station is not a song: it has no length, plays until stopped, and what it is playing now comes from get_status (isLive, streamTitle, song). Find stations with find_stations (name, genre, country, or similarTo a station), the user's own with list_stations (favorites, recently played, the one playing), and picks from their library's genres with suggest_stations. Stations are named back by id. play_station and set_favorite change the app, so they need Settings → AI control → \"Plugin actions\"; without it, play a station through catalog_search (provider \"live-radio:stations\", by station name — the user's own stations come first) and catalog_play. songs_heard lists songs the stations played; to play one of those songs, use the queue tools by title and artist, not play_station.",
+      "instructions": "Internet radio stations (live streams from the Radio Browser directory, plus the user's own). A station is not a song: it has no length, plays until stopped, and what the playing one is on now comes from get_status (isLive, streamTitle, song). Stations from these tools carry onAir (artist and title) when the station is known to be playing a song now. Find stations with find_stations (name, genre, country, or similarTo a station); what the most played stations are playing right now with on_air_now (filter by song, artist, station name or genre); stations by a song or an artist they play now or played this week with find_stations_playing (it covers about 500 of the most played stations, so an empty answer means none of those); a station's playlist (what it played in the last 7 days, newest first) with station_playlist; the user's own with list_stations (favorites, recently played, the one playing), and picks from their library's genres with suggest_stations. Stations are named back by id. play_station and set_favorite change the app, so they need Settings → AI control → \"Plugin actions\"; without it, play a station through catalog_search (provider \"live-radio:stations\" by station name, or \"live-radio:airplay\" by a song or artist — the user's own stations come first in the first) and catalog_play. songs_heard lists songs the stations played; to play one of those songs, use the queue tools by title and artist, not play_station.",
       "tools": [
         {
           "name": "find_stations",
@@ -129,6 +136,103 @@
           "inputSchema": {
             "type": "object",
             "properties": {}
+          }
+        },
+        {
+          "name": "find_stations_playing",
+          "readOnly": true,
+          "categories": [
+            "catalog"
+          ],
+          "description": "Stations by what they play: playing a matching song now, or that played one in the last 7 days. query matches artist and title; every word must match. Stations on air now come first. Each result has match (artistName, title, onAirNow, lastPlayed, playsThisWeek).",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string",
+                "description": "An artist, a song title, or both, e.g. \"daft punk one more time\""
+              },
+              "when": {
+                "type": "string",
+                "enum": [
+                  "now",
+                  "week",
+                  "any"
+                ],
+                "description": "now = on air now, week = played in the last 7 days, any = both (default)"
+              },
+              "limit": {
+                "type": "number",
+                "description": "At most 50; default 20"
+              }
+            },
+            "required": [
+              "query"
+            ]
+          }
+        },
+        {
+          "name": "on_air_now",
+          "readOnly": true,
+          "categories": [
+            "catalog",
+            "playback"
+          ],
+          "description": "What the ~500 most played directory stations are playing right now: every one whose stream names a song, with the song and when it started. Filter by query (words in the artist, title or station name) and genre; sort recent (song just started, default), popular or name.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string",
+                "description": "Words that must all appear in the artist, the title or the station's name"
+              },
+              "genre": {
+                "type": "string",
+                "description": "A genre tag, e.g. \"jazz\" (\"rock\" also takes \"classic rock\")"
+              },
+              "sort": {
+                "type": "string",
+                "enum": [
+                  "recent",
+                  "popular",
+                  "name"
+                ],
+                "description": "recent = song just started (default), popular = most played stations first"
+              },
+              "limit": {
+                "type": "number",
+                "description": "At most 50; default 20"
+              }
+            }
+          }
+        },
+        {
+          "name": "station_playlist",
+          "readOnly": true,
+          "categories": [
+            "catalog"
+          ],
+          "description": "What a station played, newest first: songs over the last 7 days, for the ~500 stations the radio service follows. For another station, followed is false and onAirNow is all that is known. Page back with before.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "A station id from find_stations, find_stations_playing, list_stations or suggest_stations"
+              },
+              "url": {
+                "type": "string",
+                "description": "Or the station's stream address (http/https)"
+              },
+              "limit": {
+                "type": "number",
+                "description": "At most 50; default 20"
+              },
+              "before": {
+                "type": "string",
+                "description": "From a previous answer's nextBefore"
+              }
+            }
           }
         },
         {
