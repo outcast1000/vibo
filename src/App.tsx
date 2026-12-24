@@ -183,6 +183,7 @@ import { useGetMenuProviders } from "./hooks/useGetMenuProviders";
 import { toPluginTarget } from "./types/contextMenu";
 import { buildRatingMenuSpecs } from "./contextMenu/ratingMenu";
 import { buildStationMenuSpecs } from "./contextMenu/stationMenu";
+import { describeSource } from "./components/SourceIndicator";
 import { buildContextMenuSpecs } from "./contextMenu/buildContextMenuSpecs";
 import { ArtistDetail } from "./components/ArtistDetail";
 import { AlbumDetail } from "./components/AlbumDetail";
@@ -5754,6 +5755,14 @@ function App() {
       if (t && downloadPlan) openDownloadForCurrentTrack(t, downloadPlan);
     },
     onContextMenu: (e: React.MouseEvent) => {
+      // React bubbles events out of portals: a right-click in the bar's own
+      // popovers (the EQ panel, the source panel) or on a text field keeps the
+      // text menu (App's document handler answers it, since nothing here
+      // prevents the default).
+      const target = e.target as Element;
+      if (!(e.currentTarget as Element).contains(target) || target.closest?.("input, textarea, [contenteditable]")) return;
+      // The mini player always has a menu; the full bar only while playing.
+      if (mini.miniMode) e.preventDefault();
       const specs: MenuItemSpec[] = [];
       if (playback.currentTrack) {
         specs.push({ kind: "item", text: playback.playing ? "Pause" : "Play", action: playback.handlePause });
@@ -5799,6 +5808,16 @@ function App() {
         }
         specs.push(buildGetFromProvidersSpec("Get lyrics", getMenus.lyrics, (key) => getMenus.openLyrics({ title: t.title, artistName: t.artist_name, albumTitle: t.album_title, path: t.path, durationSecs: playback.durationSecs || t.duration_secs }, key)));
         refreshGetMenuProviders();
+        // The source panel's two actions (SourceIndicator → describeSource),
+        // for a track only: a station's "source" is the stream, not a page.
+        const playing = playback.currentTrack;
+        if (playing && !isLiveTrack(playing)) {
+          const src = describeSource(playing, resolvedSource ?? null);
+          const folderPath = src.displayPath;
+          if (folderPath) specs.push({ kind: "item", text: "Open Containing Folder", action: () => { void contextMenuActions.showTrackInFolder({ path: folderPath }); } });
+          const externalUrl = src.externalUrl;
+          if (externalUrl && src.externalLabel) specs.push({ kind: "item", text: src.externalLabel, action: () => { openUrl(externalUrl).catch((err) => console.error("Failed to open the source page:", err)); } });
+        }
         // The other shared-action rows (Download, Find downloads) sit here with
         // the host's own actions, not in the plugin section below.
         const { shared, plain } = splitSharedActions(pluginItems);
@@ -5807,6 +5826,16 @@ function App() {
         const pluginSpecs = buildPluginMenuSpecs(pluginItems, pluginTarget, plugins.dispatchContextMenuAction);
         if (pluginSpecs.length > 0) specs.push({ kind: "separator" }, ...pluginSpecs);
         specs.push({ kind: "separator" });
+      }
+      // The full bar shares the playback, station and song sections; the rest
+      // (size, scrolling, info line, window) belongs to the mini player.
+      if (!mini.miniMode) {
+        while (specs.length > 0 && specs[specs.length - 1].kind === "separator") specs.pop();
+        if (specs.length > 0) {
+          e.preventDefault();
+          showNativeMenu(e.clientX, e.clientY, specs);
+        }
+        return;
       }
       const widthItems: MenuItemSpec[] = MINI_WIDTH_SIZES.map(size => ({
         kind: "check" as const,
@@ -5919,6 +5948,8 @@ function App() {
     onPlayerBarPinsChange: setPlayerBarPins,
     resolvedSource,
     onShowSourceInFolder: npBar.onShowSourceInFolder,
+    // The docked bar's right-click menu (not mini mode here, so no mini rows).
+    onContextMenu: npBar.onContextMenu,
   };
 
   // While a station plays, the info line (mini player included) is the song on

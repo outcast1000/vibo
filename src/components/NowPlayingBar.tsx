@@ -363,10 +363,7 @@ export const NowPlayingBar = memo(function NowPlayingBar({
     // there because hover has nothing left to expand (see useMiniMode.ts).
     const showAllRows = miniExpanded || isAlwaysExpanded(miniRestingSize);
     return (
-      <footer className={`now-playing now-playing-mini${showAllRows ? " mini-expanded" : ""}`} onMouseDown={handleDrag} onContextMenu={(e) => {
-          e.preventDefault();
-          onContextMenu?.(e);
-        }} onWheel={(e) => {
+      <footer className={`now-playing now-playing-mini${showAllRows ? " mini-expanded" : ""}`} onMouseDown={handleDrag} onContextMenu={onContextMenu} onWheel={(e) => {
           e.preventDefault();
           onVolume(Math.min(1, Math.max(0, volume + (e.deltaY < 0 ? 0.05 : -0.05))));
           setShowMiniVolume(true);
@@ -555,7 +552,10 @@ export const NowPlayingBar = memo(function NowPlayingBar({
   }
 
   return (
-    <footer className="now-playing">
+    // Right-click: the same menu as the mini player's, minus its mini-only rows
+    // (App's npBar.onContextMenu, which leaves portalled popovers and text
+    // fields to the text menu).
+    <footer className="now-playing" onContextMenu={onContextMenu}>
       {/* `has-filmstrip` lets the bar expand on hover (see the CSS) — only worth it
           when the frames ARE the seek surface. */}
       <div

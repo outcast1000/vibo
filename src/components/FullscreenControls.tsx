@@ -79,6 +79,8 @@ interface FullscreenControlsProps {
   resolvedSource?: ResolvedSource | null;
   /** The source panel's Open folder — same callback as the docked bar's. */
   onShowSourceInFolder?: (path: string) => void;
+  /** Right-click on the bar: the docked bar's menu (App's npBar.onContextMenu). */
+  onContextMenu?: (e: React.MouseEvent) => void;
   /**
    * This is a live fullscreen presentation. Both fullscreens are WINDOW
    * fullscreen — the audio / visualizer overlay (see AudioFullscreen) and video
@@ -99,7 +101,7 @@ export function FullscreenControls({
   onPause, onStop, onNext, onPrevious,
   onSeek, onVolume, onMute,
   onToggleLike, onToggleDislike, onToggleFullscreen, showQueue, onToggleQueue, hasSubtitles, subtitlesOn, onToggleSubtitles, onNavigateToArtistByName, onNavigateToAlbumByName,
-  eq, bitPerfect = null, playerBarPins, onPlayerBarPinsChange, resolvedSource = null, onShowSourceInFolder,
+  eq, bitPerfect = null, playerBarPins, onPlayerBarPinsChange, resolvedSource = null, onShowSourceInFolder, onContextMenu,
   active = false,
 }: FullscreenControlsProps) {
   // Subscribed here (not passed from App) so the ~4 Hz position tick — and the
@@ -152,6 +154,7 @@ export function FullscreenControls({
       className={`fs-controls${visible ? " fs-visible" : ""}`}
       onClick={handleOverlayClick}
       onDoubleClick={(e) => e.stopPropagation()}
+      onContextMenu={onContextMenu ? (e) => { resetTimer(); onContextMenu(e); } : undefined}
     >
       {/* The bubble has to live outside .fs-seek-bar, which clips (overflow: hidden).
           Mirrors .now-seek-wrap in the now-playing bar. */}

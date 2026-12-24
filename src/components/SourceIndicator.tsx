@@ -157,7 +157,14 @@ interface SourcePanelProps {
   onClose: () => void;
 }
 
-function SourcePanel({ track, resolvedSource, audioProps, mediaInfo, anchor, onShowInFolder, onKeepOpen, onClose }: SourcePanelProps) {
+/**
+ * What the source panel says about the playing entry and the two actions it
+ * offers — Open folder (`displayPath`) and Open on X / Open server
+ * (`externalUrl` + `externalLabel`). Pure, and shared with the player bars'
+ * right-click menu (App's `npBar.onContextMenu`), so the menu and the panel can
+ * never disagree about whether there is a file or a page to open.
+ */
+export function describeSource(track: QueueTrack, resolvedSource: ResolvedSource | null) {
   const path = track.path ?? "";
   const server = mediaServerOf(path);
   const isLocal = isLocalTrack(track);
@@ -207,6 +214,11 @@ function SourcePanel({ track, resolvedSource, audioProps, mediaInfo, anchor, onS
       externalLabel = "Open server";
     } catch { /* ignore */ }
   }
+  return { path, server, isLocal, resolverName, sourceUrl, sourceLabel, displayPath, externalUrl, externalLabel };
+}
+
+function SourcePanel({ track, resolvedSource, audioProps, mediaInfo, anchor, onShowInFolder, onKeepOpen, onClose }: SourcePanelProps) {
+  const { isLocal, sourceUrl, sourceLabel, displayPath, externalUrl, externalLabel } = describeSource(track, resolvedSource);
 
   // Rows. Quality has two sources: lofty (audioProps, local files only,
   // richest — bit depth + channels) and the mpv engine's live decode
