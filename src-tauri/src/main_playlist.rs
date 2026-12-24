@@ -258,13 +258,48 @@ fn fetch_source_bytes(src: &ImageSource) -> Result<Vec<u8>, String> {
     Err("ImageSource has neither path nor url".into())
 }
 
+/// Generation of the newest `set_cover` call, per profile folder. Calls run
+/// on their own blocking threads and a URL fetch can take seconds, so an
+/// older call may finish after a newer one: it must then neither write its
+/// cover over the newer one's nor delete it. Checking the generation and
+/// changing the file happen under this one lock.
+static COVER_GENERATIONS: std::sync::Mutex<Option<std::collections::HashMap<PathBuf, u64>>> =
+    std::sync::Mutex::new(None);
+
+fn next_cover_generation(profile_dir: &Path) -> u64 {
+    let mut map = COVER_GENERATIONS.lock().unwrap_or_else(|e| e.into_inner());
+    let gen = map.get_or_insert_with(Default::default).entry(profile_dir.to_path_buf()).or_insert(0);
+    *gen += 1;
+    *gen
+}
+
+/// Run `change` only while `generation` is still the newest for this profile;
+/// a superseded call changes nothing and reports success (the newer call owns
+/// the file).
+fn if_current_cover(profile_dir: &Path, generation: u64, change: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    let map = COVER_GENERATIONS.lock().unwrap_or_else(|e| e.into_inner());
+    let newest = map.as_ref().and_then(|m| m.get(profile_dir)).copied().unwrap_or(0);
+    if newest != generation {
+        return Ok(());
+    }
+    change()
+}
+
 pub fn set_cover(profile_dir: &Path, src: Option<&ImageSource>) -> Result<(), String> {
+    let generation = next_cover_generation(profile_dir);
+    set_cover_as(profile_dir, src, generation)
+}
+
+fn set_cover_as(profile_dir: &Path, src: Option<&ImageSource>, generation: u64) -> Result<(), String> {
     ensure_dirs(profile_dir)?;
     let cover_path = cover_file(profile_dir);
+    let remove = || {
+        let _ = std::fs::remove_file(&cover_path);
+        Ok(())
+    };
 
     let Some(src) = src else {
-        let _ = std::fs::remove_file(&cover_path);
-        return Ok(());
+        return if_current_cover(profile_dir, generation, remove);
     };
 
     // Skip if source path is the cover file itself (restored context)
@@ -274,10 +309,16 @@ pub fn set_cover(profile_dir: &Path, src: Option<&ImageSource>) -> Result<(), St
         }
     }
 
-    let bytes = source_image_bytes(src, COVER_MAX_DIM)?;
-
-    atomic_write(&cover_path, &bytes)?;
-    Ok(())
+    // A cover that can't be fetched or decoded (a dead station logo) must not
+    // leave the previous play's cover behind: the manifest still names
+    // `cover.jpg`, so a restored queue would show another play's picture.
+    match source_image_bytes(src, COVER_MAX_DIM) {
+        Ok(bytes) => if_current_cover(profile_dir, generation, || atomic_write(&cover_path, &bytes)),
+        Err(e) => {
+            if_current_cover(profile_dir, generation, remove)?;
+            Err(e)
+        }
+    }
 }
 
 /// Ensure a thumbnail exists for `key` and return its on-disk filename
@@ -705,6 +746,47 @@ mod tests {
         set_cover(t.path(), Some(&ImageSource { path: Some(cover.to_string_lossy().into()), url: None })).unwrap();
         let m2 = std::fs::metadata(cover_file(t.path())).unwrap().modified().unwrap();
         assert_eq!(m1, m2, "cover should not be rewritten when source is cover file itself");
+    }
+
+    #[test]
+    fn a_cover_that_fails_removes_the_previous_plays_cover() {
+        let t = tmp();
+        let src = t.path().join("src.jpg");
+        let img = image::ImageBuffer::from_pixel(1u32, 1u32, image::Rgb([255u8, 255u8, 255u8]));
+        img.save(&src).unwrap();
+        ensure_dirs(t.path()).unwrap();
+        set_cover(t.path(), Some(&ImageSource { path: Some(src.to_string_lossy().into()), url: None })).unwrap();
+        assert!(cover_file(t.path()).exists());
+        // The next play's cover can't be read (a dead station logo): the old
+        // cover must not stay to be shown under the new play's name.
+        let missing = t.path().join("gone.png");
+        assert!(set_cover(t.path(), Some(&ImageSource { path: Some(missing.to_string_lossy().into()), url: None })).is_err());
+        assert!(!cover_file(t.path()).exists());
+    }
+
+    #[test]
+    fn a_superseded_cover_call_leaves_the_newer_cover_alone() {
+        let t = tmp();
+        ensure_dirs(t.path()).unwrap();
+        let src = t.path().join("src.jpg");
+        image::ImageBuffer::from_pixel(1u32, 1u32, image::Rgb([255u8, 255u8, 255u8])).save(&src).unwrap();
+        let ok = ImageSource { path: Some(src.to_string_lossy().into()), url: None };
+        let dead = ImageSource { path: Some(t.path().join("gone.png").to_string_lossy().into()), url: None };
+
+        // An older call (a dead station logo still fetching) took its
+        // generation, then a newer play wrote its cover.
+        let older = next_cover_generation(t.path());
+        set_cover(t.path(), Some(&ok)).unwrap();
+        let newer = std::fs::read(cover_file(t.path())).unwrap();
+
+        // The older call fails late: the newer cover stays.
+        assert!(set_cover_as(t.path(), Some(&dead), older).is_err());
+        assert_eq!(std::fs::read(cover_file(t.path())).unwrap(), newer);
+        // Nor does a late success, or a late clear, replace it.
+        let older = next_cover_generation(t.path()) ;
+        set_cover(t.path(), Some(&ok)).unwrap();
+        set_cover_as(t.path(), None, older).unwrap();
+        assert!(cover_file(t.path()).exists());
     }
 
     #[test]

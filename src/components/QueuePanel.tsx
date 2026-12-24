@@ -677,11 +677,32 @@ export function QueuePanel({
   // it goes through the track's own image_url (external art) and the fetching
   // entity caches, it fills in reactively instead of staying a blank
   // (see-through on macOS) placeholder.
-  const bannerCover: string | null = !playlistContext
-    ? null
-    : playlistContext.imagePath
-      ? (resolveImageUrl(playlistContext.imagePath) ?? null)
-      : (queue.length > 0 ? getTrackImage(queue[0]) : null);
+  //
+  // The explicit image is never the only candidate (same rule as the rows and
+  // Home's cards): a plugin's cover can be a dead URL (a station logo Radio
+  // Browser still lists) and a restored cover a file that is gone. A source
+  // that fails to load is remembered and the next one is asked, down to the
+  // placeholder — hiding the broken <img> left an empty frame. Later
+  // candidates are asked only once the earlier ones failed.
+  const [failedBannerSrcs, setFailedBannerSrcs] = useState<ReadonlySet<string>>(() => new Set());
+  // A failure counts for the play it happened in: a new context asks every
+  // source again, so a logo that failed while offline loads on a later play.
+  const [failedBannerContext, setFailedBannerContext] = useState(playlistContext);
+  if (failedBannerContext !== playlistContext) {
+    setFailedBannerContext(playlistContext);
+    if (failedBannerSrcs.size > 0) setFailedBannerSrcs(new Set());
+  }
+  const bannerCover: string | null = (() => {
+    if (!playlistContext) return null;
+    const usable = (s: string | null | undefined): s is string => !!s && !failedBannerSrcs.has(s);
+    const explicit = playlistContext.imagePath ? resolveImageUrl(playlistContext.imagePath) : null;
+    if (usable(explicit)) return explicit;
+    if (queue.length === 0) return null;
+    const own = getTrackImage(queue[0]);
+    if (usable(own)) return own;
+    const entity = getEntityImage(queue[0]);
+    return usable(entity) ? entity : null;
+  })();
 
   // Extract dominant color from the resolved banner cover for the gradient.
   useEffect(() => {
@@ -1056,9 +1077,10 @@ export function QueuePanel({
           <div className="queue-context-cover">
             {bannerCover ? (
               <img
+                key={bannerCover}
                 src={bannerCover}
                 alt=""
-                onError={e => { e.currentTarget.style.display = "none"; }}
+                onError={() => setFailedBannerSrcs(prev => new Set(prev).add(bannerCover))}
               />
             ) : (
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
