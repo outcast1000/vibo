@@ -77,6 +77,28 @@ if (!version) {
   console.log(`No version specified, bumping ${version.includes("-") ? "prerelease" : "patch"}: ${pkg.version} -> ${version}`);
 }
 
+// A version that is already tagged has nothing left to release: the files
+// already carry it, so the release commit at the very end finds "nothing to
+// commit" and dies after every check has run (seen with v1.0.128-beta.6).
+// Checked locally and on origin — a tag pushed from another checkout or
+// worktree may not have been fetched here.
+{
+  const tag = `v${version}`;
+  const localTag = git(`tag -l ${tag}`);
+  let remoteTag = "";
+  try {
+    remoteTag = git(`ls-remote --tags origin refs/tags/${tag}`);
+  } catch (e) {
+    console.error(`⚠ Couldn't ask origin whether ${tag} exists (checked local tags only):`, e.message);
+  }
+  if (localTag || remoteTag) {
+    console.error(`✗ ${tag} is already released (tag exists ${localTag ? "locally" : "on origin"}).`);
+    console.error(`  Run without a version to bump to the next one, or pass a newer version.`);
+    console.error(`  To follow that release's build instead: npm run release:watch -- ${tag}`);
+    process.exit(1);
+  }
+}
+
 // Hyphen = prerelease = beta channel (mirrors the release.yml prerelease guard).
 const isBeta = version.includes("-");
 if (isBeta) {
