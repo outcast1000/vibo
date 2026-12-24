@@ -41,6 +41,7 @@ import { applyReduceMotionAttr } from "./utils/reducedMotion";
 import { parseProbeCommand, isProbeProfile, buildProbeDump, type ProbeCommand } from "./utils/probeControl";
 import { parseAppLink, type AppLink } from "./utils/appLinks";
 import { playableByName } from "./utils/externalTrack";
+import { CONTINUITY_SOURCE, continuityContextName, continuityPlan, type ContinuitySession } from "./utils/continuity";
 import type { NavigateTarget, UiAction, UiStateInput } from "./utils/uiControl";
 import type { UiContext, UiContextEntity } from "./utils/uiContext";
 import { useUiContext } from "./hooks/useUiContext";
@@ -3289,6 +3290,38 @@ function App() {
     setPluginSearchSeed((s) => (s?.nonce === nonce ? null : s));
   }, []);
 
+  // Home's "Continue from …" card: the queue another device left replaces this
+  // one through the canonical play (so Latest play records it), started on the
+  // entry that device was on — cued at its position when it was paused there,
+  // playing otherwise. Server entries play the same file through this
+  // machine's matching collection; the rest go to the stream resolvers.
+  const handleContinueSession = useCallback((session: ContinuitySession) => {
+    const plan = continuityPlan(session, library.collections);
+    const metadata: Record<string, string> = { Device: session.deviceName };
+    if (session.queueLength > 0) metadata["Queue place"] = `${session.queueIndex + 1} of ${session.queueLength}`;
+    queueHook.playTracks(
+      plan.tracks,
+      plan.startIndex,
+      { name: continuityContextName(session), source: CONTINUITY_SOURCE, metadata },
+      {
+        start: (track) => {
+          if (plan.paused) {
+            playback.loadPaused(track, plan.seekSecs);
+          } else {
+            playback.setPendingSeek(plan.seekSecs);
+            playback.handlePlay(track);
+          }
+        },
+      },
+    );
+  }, [library.collections, queueHook, playback]);
+  const continuityProps = useMemo(() => ({
+    fetchSession: plugins.fetchContinuitySession,
+    providerVersion: plugins.continuityVersion,
+    collections: library.collections,
+    onContinue: handleContinueSession,
+  }), [plugins.fetchContinuitySession, plugins.continuityVersion, library.collections, handleContinueSession]);
+
   const handleHomeShelfItemPlay = useCallback((shelf: ResolvedShelf, item: HomeShelfItem) => {
     // "Latest play" tiles replay their session (the shipped `tracks` are empty).
     if (shelf.id === LATEST_PLAY_SHELF_ID) {
@@ -6360,6 +6393,7 @@ function App() {
             onRunSetup={() => setShowOnboarding(true)}
             resolveStoryboardByUri={plugins.resolveStoryboardByUri}
             videoStoryboards={videoStoryboards}
+            continuity={continuityProps}
           />
           </FreezeWhileHidden>
 

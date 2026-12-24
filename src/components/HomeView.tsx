@@ -18,6 +18,9 @@ import {
 import { useImageCache } from "../hooks/useImageCache";
 import { HeroCarousel } from "./HeroCarousel";
 import { HomeShelf } from "./HomeShelf";
+import { ContinueCard } from "./ContinueCard";
+import type { ContinuitySession } from "../utils/continuity";
+import type { Collection } from "../types";
 import type { HoverPreviewSource } from "../hooks/useHoverStoryboard";
 import type { Storyboard } from "../utils/storyboard";
 import { CustomizeHomeModal, type CustomizeShelfRow } from "./CustomizeHomeModal";
@@ -79,6 +82,13 @@ export interface HomeViewProps {
   /** Settings > Playback > "Video seek previews": off, a hover preview shows
    *  only sheets that already exist and never starts an ffmpeg pass. */
   videoStoryboards: boolean;
+  /** "Continue from …" (ContinueCard): the session another device left. */
+  continuity: {
+    fetchSession: () => Promise<ContinuitySession | null>;
+    providerVersion: number;
+    collections: Pick<Collection, "kind" | "url" | "enabled">[];
+    onContinue: (session: ContinuitySession) => void;
+  };
 }
 
 export function HomeView(props: HomeViewProps) {
@@ -290,6 +300,15 @@ export function HomeView(props: HomeViewProps) {
           onClose={() => setCustomizeOpen(false)}
         />
       )}
+
+      <ContinueCard
+        isVisible={props.isVisible}
+        providerVersion={props.continuity.providerVersion}
+        fetchSession={props.continuity.fetchSession}
+        collections={props.continuity.collections}
+        albumImageFor={albumImageFor}
+        onContinue={props.continuity.onContinue}
+      />
 
       {/* Gated on `settled` for every branch, including the no-sources one:
           `collectionCount` is 0 until the collections fetch resolves, so an

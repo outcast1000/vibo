@@ -5,7 +5,7 @@
 
 /** The play-context sources the app itself sets (`PlaylistContext.source`). */
 const PLAY_SOURCES = new Set([
-  "album", "artist", "tag", "playlist", "radio", "mixtape", "queue", "track", "control-api",
+  "album", "artist", "tag", "playlist", "radio", "mixtape", "queue", "track", "control-api", "continuity",
 ]);
 
 /**

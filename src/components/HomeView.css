@@ -227,3 +227,96 @@
   margin-top: 2px;
   color: var(--text-tertiary);
 }
+
+/* "Continue from …" (ContinueCard.tsx): the session another device left. */
+.continue-card {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  margin-bottom: 24px;
+  border-radius: 12px;
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border);
+  animation: fade-in var(--dur-base) var(--ease-out-quart);
+}
+.continue-card-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 44px 12px 12px;
+  background: none;
+  border: 0;
+  border-radius: inherit;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.continue-card-main:hover { background-color: var(--bg-hover); }
+.continue-card-main:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.continue-card-art {
+  flex-shrink: 0;
+  width: 56px;
+  height: 56px;
+  border-radius: 8px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--placeholder-spotlight);
+}
+.continue-card-art img { width: 100%; height: 100%; object-fit: cover; }
+.continue-card-fallback { width: 72%; height: auto; aspect-ratio: 1; }
+.continue-card-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.continue-card-label {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.continue-card-song {
+  font-size: var(--fs-base);
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.continue-card-sub {
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.continue-card-play {
+  flex-shrink: 0;
+  margin-left: auto;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--accent);
+  color: var(--accent-text, #fff);
+}
+.continue-card-close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.continue-card-close:hover { background-color: var(--bg-hover); color: var(--text-primary); }

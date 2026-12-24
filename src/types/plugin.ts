@@ -3152,11 +3152,11 @@ export interface ContinuitySession {
 
 export interface PluginContinuityAPI {
   /** Offer the session another of the user's devices left, for the host's
-   *  "Continue from …" card (Vibo Mobile's Home). The host asks when it shows
+   *  "Continue from …" card (Home, on the desktop and Vibo Mobile). The host asks when it shows
    *  the card; answer `null` when there is none, the user is signed out, or
    *  the session is this device's own. One handler per plugin. No
-   *  permission: it hands the host data, it reads nothing. Not served by the
-   *  desktop yet — feature-detect. */
+   *  permission: it hands the host data, it reads nothing. Feature-detect
+   *  (older desktop hosts don't serve it). */
   onFetch(handler: () => ContinuitySession | null | Promise<ContinuitySession | null>): () => void;
 }
 
@@ -3256,7 +3256,7 @@ export interface ViboplrPluginAPI {
   assistant: PluginAssistantAPI;
   /** Read-only discovery of the other installed plugins. */
   plugins: PluginPluginsAPI;
-  /** Hand the host a session another device left to continue (Vibo Mobile). */
+  /** Hand the host a session another device left to continue (Home's card). */
   continuity?: PluginContinuityAPI;
   /** Items that follow the user to their other devices. */
   saved?: PluginSavedAPI;

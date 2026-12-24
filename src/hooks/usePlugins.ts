@@ -98,6 +98,7 @@ import type {
 import { fromRawSavedItem, groupSavedChanges, toRawSavedItem, type RawSyncedSavedItem } from "../utils/savedItems";
 import { sanitizePluginRms, type WaveformPluginBridge } from "../waveform/pluginProvider";
 import { PLUGIN_AUTO_CONTINUE_TIMEOUT_MS, type AutoContinuePluginBridge } from "../utils/autoContinue";
+import { CONTINUITY_TIMEOUT_MS, pickContinuitySession, type ContinuitySession } from "../utils/continuity";
 import type { UiContext } from "../utils/uiContext";
 import type { InfoEntity, InfoFetchResult } from "../types/informationTypes";
 import type { Storyboard } from "../utils/storyboard";
@@ -303,6 +304,8 @@ interface LoadedPlugin {
   waveformShareHandler: PluginWaveformShareHandler | null;
   /** `api.playback.onAutoContinue` — one per plugin, last wins. */
   autoContinueHandler: PluginAutoContinueHandler | null;
+  /** `api.continuity.onFetch` — one per plugin, last wins. */
+  continuityHandler: (() => unknown) | null;
   schedulerHandlers: Map<string, () => void>;
   visualizerFactories: Map<string, () => PluginVisualizer>;
 }
@@ -773,6 +776,9 @@ export function usePlugins(
   }>());
   const nowPlayingInfoHandlersRef = useRef(new Map<string, (track: PluginTrack) => Promise<NowPlayingInfoResult>>());
   const [nowPlayingInfoVersion, setNowPlayingInfoVersion] = useState(0);
+  // Bumped when a plugin registers or drops its `api.continuity.onFetch`, so
+  // Home asks again once the provider is there (plugins load after Home).
+  const [continuityVersion, setContinuityVersion] = useState(0);
 
   // Per-contribution on/off for context-menu items and sidebar views, keyed
   // `${pluginId}:${kind}:${itemId}`. See utils/pluginContributions.ts — a
@@ -2400,6 +2406,23 @@ export function usePlugins(
           },
         },
 
+        // Hands Home a session another of the user's devices left, for its
+        // "Continue from …" card (utils/continuity.ts). One per plugin.
+        continuity: {
+          onFetch(handler: () => unknown): () => void {
+            if (typeof handler !== "function") throw new TypeError("continuity.onFetch: the handler must be a function");
+            loaded.continuityHandler = handler;
+            setContinuityVersion((v) => v + 1);
+            const unsub = () => {
+              if (loaded.continuityHandler !== handler) return;
+              loaded.continuityHandler = null;
+              setContinuityVersion((v) => v + 1);
+            };
+            trackUnsubscribe(unsub);
+            return unsub;
+          },
+        },
+
         nowPlayingInfo: {
           registerItem(descriptor: { id: string; label: string; priority?: number; defaultEnabled?: boolean; kind?: string; icon?: string }): () => void {
             const key = `${pluginId}:${descriptor.id}`;
@@ -2847,6 +2870,10 @@ export function usePlugins(
     loaded.waveformLookupHandler = null;
     loaded.waveformShareHandler = null;
     loaded.autoContinueHandler = null;
+    if (loaded.continuityHandler) {
+      loaded.continuityHandler = null;
+      setContinuityVersion((v) => v + 1);
+    }
     loaded.schedulerHandlers.clear();
     loaded.visualizerFactories.clear();
 
@@ -2929,6 +2956,7 @@ export function usePlugins(
         waveformLookupHandler: null,
         waveformShareHandler: null,
         autoContinueHandler: null,
+        continuityHandler: null,
         schedulerHandlers: new Map(),
         visualizerFactories: new Map(),
       };
@@ -3061,6 +3089,9 @@ export function usePlugins(
         }
 
         loadedPluginsRef.current.set(id, loaded);
+        // A continuity handler registered during activate() was announced
+        // before the plugin was askable; announce it again now that it is.
+        if (loaded.continuityHandler) setContinuityVersion((v) => v + 1);
 
         return {
           state: { id, manifest, status: "active", enabled: true, builtin, dev, devPath },
@@ -4863,6 +4894,33 @@ export function usePlugins(
     };
   }, []);
 
+  // The session another of the user's devices left (`api.continuity.onFetch`):
+  // every registered plugin is asked at once, each for at most `timeoutMs`; the
+  // first well-formed answer in plugin load order wins. A throw, a timeout or
+  // a malformed answer counts as none (logged — nobody asked for the card).
+  const fetchContinuitySession = useCallback(async (timeoutMs: number = CONTINUITY_TIMEOUT_MS): Promise<ContinuitySession | null> => {
+    const asks = [...loadedPluginsRef.current.values()].flatMap((lp) => {
+      const handler = lp.continuityHandler;
+      if (!handler) return [];
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<null>((resolve) => {
+        timer = setTimeout(() => {
+          console.error(`Continuity via ${lp.id} took over ${timeoutMs} ms`);
+          resolve(null);
+        }, timeoutMs);
+      });
+      const answer = Promise.resolve()
+        .then(() => handler())
+        .catch((e) => {
+          console.error(`Continuity via ${lp.id} failed:`, e);
+          return null;
+        });
+      return [Promise.race([answer, late]).finally(() => clearTimeout(timer))];
+    });
+    if (asks.length === 0) return null;
+    return pickContinuitySession(await Promise.all(asks));
+  }, []);
+
   // What Settings lists: active plugins that declare `contributes.autoContinue`
   // (the registration itself isn't state, so the declaration is the reactive
   // signal; the bridge above asks only these, once they have registered).
@@ -4966,6 +5024,8 @@ export function usePlugins(
     waveformBridge,
     autoContinueBridge,
     autoContinueProviders,
+    fetchContinuitySession,
+    continuityVersion,
     invokeHomeShelf,
     nowPlayingInfoItems,
     invokeNowPlayingInfo,

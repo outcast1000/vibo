@@ -348,7 +348,14 @@ export function useQueue(
     tracks: Array<Track | QueueTrack>,
     startIndex: number,
     context?: PlaylistContext | null,
-    opts?: { fillsLater?: boolean },
+    opts?: {
+      fillsLater?: boolean;
+      /** How to start the entry at `startIndex`, instead of playing it from
+       *  the top: a play that resumes elsewhere (Continue from another device:
+       *  seek to where it stopped, or cue it paused there). Skipped, like
+       *  `handlePlay`, when the entry is the song already playing. */
+      start?: (track: QueueTrack) => void;
+    },
   ): number {
     const incoming = toQueueTracks(tracks);
     // Anonymous: an intentional play + its origin (album/artist/tag/radio/
@@ -385,7 +392,10 @@ export function useQueue(
     handOver("play");
     setQueue(dedupedTracks);
     setQueueIndex(startIndex);
-    if (!continues) handlePlay(dedupedTracks[startIndex]);
+    if (!continues) {
+      if (opts?.start) opts.start(dedupedTracks[startIndex]);
+      else handlePlay(dedupedTracks[startIndex]);
+    }
     setPlaylistContext(context ?? null);
     endPlaySession();
     sessionTracksRef.current = { gen: playGenRef.current, tracks: dedupedTracks };
