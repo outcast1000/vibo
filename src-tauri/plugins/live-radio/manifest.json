@@ -1,7 +1,7 @@
 {
   "id": "live-radio",
   "name": "Live Radio",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "author": "Vibo",
   "description": "Internet radio: tens of thousands of stations from the Radio Browser community directory, what each one is playing now, stations found by the song or artist they play, suggestions from your library's genres, your favorites, stations of your own, and a list of the songs you heard.",
   "minAppVersion": "1.0.128",
@@ -144,7 +144,7 @@
           "categories": [
             "catalog"
           ],
-          "description": "Stations by what they play: playing a matching song now, or that played one in the last 7 days. query matches artist and title; every word must match. Stations on air now come first. Each result has match (artistName, title, onAirNow, lastPlayed, playsThisWeek).",
+          "description": "Stations by what they play: playing a matching song now, or that played one in the last 7 days. query matches artist and title; every word must match. Stations on air now come first. Each result has match (artistName, title, onAirNow, lastPlayed, playsThisWeek, and stationNowPlaying: what a station that played it earlier is on now). With when=any, some room is kept for stations that played it earlier.",
           "inputSchema": {
             "type": "object",
             "properties": {
