@@ -9,6 +9,16 @@
         "index.js": "6002a8ab317916cc221def3f76c7ab1b2cbf7fed304be409b72ba76b967ad065",
         "signature.sig": "ae72e4ff3450f6b494bec33549f7900503a551d41737e50707fd4134b6373439"
       }
+    },
+    "live-radio": {
+      "repo": "outcast1000/viboplr-live-radio",
+      "asset": "live-radio.zip",
+      "version": "0.3.0",
+      "files": {
+        "manifest.json": "95d9d9ea1af7fa6a0cdee5fdc81ffeeb76c472e708f4f6cdfbd356811dad1aa7",
+        "index.js": "c8de12cc9528e0c2ed787a699291603fbab985ad32e687d6831340ba6d306bf1",
+        "signature.sig": "69a292a1f5a14367e9b93516906843db770976c34b821e85d8f4cdffeca3c21f"
+      }
     }
   }
 }

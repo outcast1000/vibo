@@ -1,0 +1,59 @@
+{
+  "id": "live-radio",
+  "name": "Live Radio",
+  "version": "0.3.0",
+  "author": "Vibo",
+  "description": "Internet radio: tens of thousands of stations from the Radio Browser community directory, suggestions from your library's genres, your favorites, stations of your own, and a list of the songs you heard.",
+  "minAppVersion": "1.0.128",
+  "homepage": "https://github.com/outcast1000/viboplr-live-radio",
+  "updateUrl": "https://github.com/outcast1000/viboplr-live-radio/releases/latest/download/update.json",
+  "icon": "M4.9 19.1a10 10 0 0 1 0-14.2M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4M19.1 4.9a10 10 0 0 1 0 14.2M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4z",
+  "runtime": "worker",
+  "permissions": [
+    "network:*.api.radio-browser.info",
+    "library:read",
+    "playback:control",
+    "playback:read"
+  ],
+  "optionalPermissions": [
+    "network:*"
+  ],
+  "permissionReasons": {
+    "network:*.api.radio-browser.info": "Search the Radio Browser station directory, keep your stations up to date from it, look up an address you add, and count a play there (that is how it ranks stations)",
+    "library:read": "Suggest stations in the genres your library is tagged with (the tags stay on this computer; only a genre's name is searched for)",
+    "playback:control": "Play the station you picked",
+    "playback:read": "Keep the list of songs your stations played",
+    "network:*": "Read a station's playlist file (.pls or .m3u) when you add one by its address"
+  },
+  "viewHeader": {
+    "subtitle": "Internet radio stations"
+  },
+  "contributes": {
+    "sidebarItems": [
+      {
+        "id": "radio",
+        "label": "Live Radio",
+        "icon": "M4.9 19.1a10 10 0 0 1 0-14.2M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4M19.1 4.9a10 10 0 0 1 0 14.2M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4z",
+        "telemetryTabs": [
+          "stations",
+          "discover",
+          "heard"
+        ]
+      }
+    ],
+    "homeShelves": [
+      {
+        "id": "favorites",
+        "title": "Live radio",
+        "displayKind": "playlist-cards",
+        "limit": 20
+      }
+    ],
+    "searchProviders": [
+      {
+        "id": "stations",
+        "name": "Live radio"
+      }
+    ]
+  }
+}

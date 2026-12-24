@@ -4,6 +4,7 @@ import { saveCueSheet } from "../utils/cueOps";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { subscribe, safeUnlisten } from "../utils/tauriEvents";
 import { isExperimental, pluginIncompatibility } from "../utils/pluginStability";
+import { enableNewBuiltins, SEEN_BUILTIN_PLUGINS_KEY } from "../utils/newBuiltinPlugins";
 import { recordPluginLog } from "../utils/pluginLog";
 import { pluginItemIconPath } from "../utils/pluginIconPath";
 import { foldHeaderPairs, setCookieValues, type PluginHeaderPairs } from "../utils/pluginFetchHeaders";
@@ -3085,6 +3086,35 @@ export function usePlugins(
           }
         }
         await store.set("enabledPlugins", Array.from(enabledSet));
+      }
+
+      // A plugin added to the bundle after this profile's first launch is
+      // switched on once (utils/newBuiltinPlugins.ts). Its code wasn't read
+      // with the listing; activation falls back to plugin_read_file.
+      const bundledFacts = installed
+        .filter((p) => p.builtin || p.shadowsBuiltin)
+        .map((p) => ({
+          id: p.id,
+          shadowsBuiltin: !!p.shadowsBuiltin,
+          autoEnables: p.manifest.autoEnable !== false && !isExperimental(p.manifest.stability),
+        }));
+      const storedSeen = await store.get<string[]>(SEEN_BUILTIN_PLUGINS_KEY);
+      const newBuiltins = enableNewBuiltins(
+        Array.from(enabledSet),
+        // On first launch the block above already decided every built-in.
+        enabled === null ? bundledFacts.map((p) => p.id) : (storedSeen ?? null),
+        bundledFacts,
+      );
+      if (newBuiltins.added.length > 0) {
+        for (const id of newBuiltins.added) enabledSet.add(id);
+        await store.set("enabledPlugins", Array.from(enabledSet));
+      }
+      if (
+        !storedSeen ||
+        storedSeen.length !== newBuiltins.seen.length ||
+        storedSeen.some((id, i) => id !== newBuiltins.seen[i])
+      ) {
+        await store.set(SEEN_BUILTIN_PLUGINS_KEY, newBuiltins.seen);
       }
 
       enabledPluginsRef.current = enabledSet;
