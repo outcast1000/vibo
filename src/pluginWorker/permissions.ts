@@ -23,6 +23,9 @@
 //   system:open        opening URLs / files / folders with the OS
 //   env:<NAME>         reading one environment variable
 //   plugins:call       reaching other plugins (search, assistant tools, info chain)
+//   saved:sync         reading and applying every plugin's saved items, to
+//                      carry them to the user's other devices (a plugin's own
+//                      items need nothing)
 //   assistant:host     the app's own assistant tools (api.assistant.host): the
 //                      MCP catalog, gated again by the AI-control switches
 //   programs:run       download, unpack and run programs from the plugin's own
@@ -257,6 +260,14 @@ export const PERMISSION_TABLE: Record<string, PermissionCheck | null> = {
   "cues.delete": need("cues:write"),
   "cues.onChanged": need("cues:read"),
 
+  "saved.list": OWN,
+  "saved.put": OWN,
+  "saved.remove": OWN,
+  "saved.onChanged": OWN,
+  "saved.sync.listAll": need("saved:sync"),
+  "saved.sync.apply": need("saved:sync"),
+  "saved.sync.onLocalChange": need("saved:sync"),
+
   "lyrics.save": need("lyrics:write"),
   "lyrics.onChanged": need("library:read"),
 
@@ -399,6 +410,12 @@ export function describePermission(perm: string): PermissionDescription {
       return {
         label: "Download and run programs on this computer",
         detail: "They can keep running after Vibo quits. A program run this way can do anything you can.",
+        sensitive: true,
+      };
+    case "saved:sync":
+      return {
+        label: "Carry your saved items between your devices",
+        detail: "Read and change what every plugin saves for you (such as favorite stations), to keep your devices the same.",
         sensitive: true,
       };
     case "assistant:host":

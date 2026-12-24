@@ -332,6 +332,50 @@ pub async fn plugin_apply_likes(app: AppHandle, state: State<'_, AppState>, like
     Ok(applied)
 }
 
+/// One collection of the calling plugin's saved items (`api.saved.list`).
+#[tauri::command]
+pub async fn plugin_saved_list(state: State<'_, AppState>, plugin_id: String, collection: String) -> Result<Vec<crate::db::saved_items::SavedItem>, String> {
+    with_db(&state, move |db| db.saved_list(&plugin_id, &collection)).await
+}
+
+/// Save (`value` = JSON text) or remove (`value` = null) one of the calling
+/// plugin's items (`api.saved.put` / `remove`). Returns the change as a sync
+/// provider sends it, or null when nothing changed; the frontend hands it to
+/// the sync providers (`saved:local-change`).
+#[tauri::command]
+pub async fn plugin_saved_write(
+    state: State<'_, AppState>,
+    plugin_id: String,
+    collection: String,
+    key: String,
+    value: Option<String>,
+) -> Result<Option<crate::db::saved_items::SyncedSavedItem>, String> {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    with_db(&state, move |db| db.saved_write(&plugin_id, &collection, &key, value.as_deref(), now_ms)).await
+}
+
+/// Every plugin's saved items, removals included (`api.saved.sync.listAll`,
+/// permission `saved:sync`).
+#[tauri::command]
+pub async fn plugin_saved_list_all(state: State<'_, AppState>) -> Result<Vec<crate::db::saved_items::SyncedSavedItem>, String> {
+    with_db(&state, move |db| db.saved_list_all()).await
+}
+
+/// Changes another device made (`api.saved.sync.apply`), each applied only
+/// when newer. Returns those that changed something, which the frontend
+/// announces to the owning plugins (`saved:changed`) — never to the sync
+/// providers, so nothing echoes back.
+#[tauri::command]
+pub async fn plugin_saved_apply(
+    state: State<'_, AppState>,
+    items: Vec<crate::db::saved_items::SyncedSavedItem>,
+) -> Result<Vec<crate::db::saved_items::SyncedSavedItem>, String> {
+    with_db(&state, move |db| db.saved_apply(&items)).await
+}
+
 /// Persist a batch of track likes/dislikes from a plugin, funnelled through the
 /// same newer-wins merge as the Import-likes file path. Backs
 /// `api.library.setTrackLikesBatch`. Emits `entity-likes-changed { kind: "bulk" }`.

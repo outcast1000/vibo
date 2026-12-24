@@ -142,7 +142,13 @@ export type PluginEventName =
   | "ui:context-changed"
   // A tool the plugin's manifest lists finished installing (see
   // `PluginDependencyInstalled`).
-  | "dependency:installed";
+  | "dependency:installed"
+  // Saved items another device changed, applied here (see `SavedItemsChange`);
+  // sent only to the plugin that owns the collection.
+  | "saved:changed"
+  // One of this device's saved items changed (see `SyncedSavedItem`); sent
+  // only to plugins granted `saved:sync`.
+  | "saved:local-change";
 
 /** A tool finished installing — the user's click (Tools, the update notice,
  *  an install dialog) or an opted-in automatic update. Sent only to plugins
@@ -3154,6 +3160,62 @@ export interface PluginContinuityAPI {
   onFetch(handler: () => ContinuitySession | null | Promise<ContinuitySession | null>): () => void;
 }
 
+/** One of a plugin's saved items (`api.saved`). */
+export interface SavedItem<T = unknown> {
+  key: string;
+  value: T;
+  /** When it last changed, unix milliseconds. */
+  changedAt: number;
+}
+
+/** A saved item as a sync provider carries it: any plugin's, removals
+ *  included. `collection` is `"<pluginId>/<name>"`. */
+export interface SyncedSavedItem {
+  collection: string;
+  key: string;
+  /** The value, or `null` for a removal. */
+  value: unknown;
+  /** Unix milliseconds; between devices the newest change wins. */
+  changedAt: number;
+}
+
+/** The `saved:changed` event: changes another device made to one of the
+ *  plugin's own collections, already applied here. `value: null` = removed. */
+export interface SavedItemsChange {
+  collection: string;
+  changes: Array<{ key: string; value: unknown; changedAt: number }>;
+}
+
+/** Small records a plugin keeps for the user that should follow them to
+ *  their other devices (Live Radio's favorite stations). Held by the host,
+ *  not in the plugin's private storage, so a sync provider (the Community
+ *  plugin) can carry them. A plugin reaches only its own collections; a
+ *  collection name is lowercase letters, digits, `.`, `_`, `-` (≤ 64), a key
+ *  1–512 characters, a value JSON of at most 8 KB. One item per thing (a
+ *  station, not the whole list), so two devices that each add one keep
+ *  both. Absent on older hosts — feature-detect. */
+export interface PluginSavedAPI {
+  list<T = unknown>(collection: string): Promise<SavedItem<T>[]>;
+  /** Save or replace one item. */
+  put(collection: string, key: string, value: unknown): Promise<void>;
+  /** Remove one item; the removal reaches the other devices too. */
+  remove(collection: string, key: string): Promise<void>;
+  /** Changes another device made to this collection, after they're applied
+   *  here. Never fired for the plugin's own `put` / `remove`. */
+  onChanged(collection: string, handler: (change: SavedItemsChange) => void): () => void;
+  /** For a sync provider (permission `saved:sync`): every plugin's items. */
+  sync: {
+    /** Everything this device holds, removals included. */
+    listAll(): Promise<SyncedSavedItem[]>;
+    /** Apply changes another device made; each wins only when newer than this
+     *  device's own. Resolves with how many changed something. Fires the
+     *  owners' `onChanged`, never `onLocalChange`. */
+    apply(items: SyncedSavedItem[]): Promise<number>;
+    /** Every change a plugin makes on this device, to send on. */
+    onLocalChange(handler: (item: SyncedSavedItem) => void): () => void;
+  };
+}
+
 export interface PluginEnvAPI {
   get(key: string): Promise<string | null>;
 }
@@ -3196,6 +3258,8 @@ export interface ViboplrPluginAPI {
   plugins: PluginPluginsAPI;
   /** Hand the host a session another device left to continue (Vibo Mobile). */
   continuity?: PluginContinuityAPI;
+  /** Items that follow the user to their other devices. */
+  saved?: PluginSavedAPI;
 }
 
 // -- Gallery types --

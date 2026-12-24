@@ -91,7 +91,11 @@ import type {
   PluginAutoContinueRequest,
   PluginDependencyInstalled,
   SyncedLike,
+  SavedItem,
+  SavedItemsChange,
+  SyncedSavedItem,
 } from "../types/plugin";
+import { fromRawSavedItem, groupSavedChanges, toRawSavedItem, type RawSyncedSavedItem } from "../utils/savedItems";
 import { sanitizePluginRms, type WaveformPluginBridge } from "../waveform/pluginProvider";
 import { PLUGIN_AUTO_CONTINUE_TIMEOUT_MS, type AutoContinuePluginBridge } from "../utils/autoContinue";
 import type { UiContext } from "../utils/uiContext";
@@ -620,6 +624,8 @@ export function usePlugins(
     "cues:changed": [],
     "ui:context-changed": [],
     "dependency:installed": [],
+    "saved:changed": [],
+    "saved:local-change": [],
   });
   // Plugins currently subscribed to `track:scrobbled` — the plugin half of the
   // Settings → Playback → Scrobbling list. Re-derived on every (un)subscribe to that event.
@@ -630,6 +636,30 @@ export function usePlugins(
       prev.length === ids.length && prev.every((id, i) => id === ids[i]) ? prev : ids,
     );
   }, []);
+  // api.saved: a change made here goes to the sync providers (`saved:sync`
+  // subscribers), a change applied from another device to the plugin that
+  // owns the collection. Neither reaches the other side, so nothing echoes.
+  const deliverPluginEvent = (event: PluginEventName, accept: (pluginId: string) => boolean, payload: unknown) => {
+    for (const { pluginId, handler } of [...eventHandlersRef.current[event]]) {
+      if (!accept(pluginId)) continue;
+      try {
+        const result = (handler as (...a: unknown[]) => unknown)(payload);
+        if (result && typeof (result as Promise<unknown>).catch === "function") {
+          (result as Promise<unknown>).catch((e) => console.error(`[plugin:${pluginId}] ${event} handler failed:`, e));
+        }
+      } catch (e) {
+        console.error(`[plugin:${pluginId}] ${event} handler failed:`, e);
+      }
+    }
+  };
+  const announceLocalSavedChange = (raw: RawSyncedSavedItem) => {
+    deliverPluginEvent("saved:local-change", () => true, fromRawSavedItem(raw));
+  };
+  const announceAppliedSavedChanges = (items: SyncedSavedItem[]) => {
+    for (const { pluginId, change } of groupSavedChanges(items)) {
+      deliverPluginEvent("saved:changed", (id) => id === pluginId, change);
+    }
+  };
   const enabledPluginsRef = useRef<Set<string>>(new Set());
   const permissionGrantsRef = useRef<Record<string, string[]>>({});
   const programConsentRef = useRef<Record<string, ProgramConsent>>({});
@@ -1926,6 +1956,52 @@ export function usePlugins(
               source: r.source,
               imagePath: r.image_path,
             }));
+          },
+        },
+
+        // Items that follow the user to their other devices (db/saved_items.rs).
+        // A plugin reaches only its own collections; the sync half is for a
+        // provider granted `saved:sync` (the Community plugin). A local change
+        // goes to the sync providers, an applied one to its owner — never the
+        // other way round, so nothing echoes.
+        saved: {
+          async list<T = unknown>(collection: string): Promise<SavedItem<T>[]> {
+            const rows = await invoke<{ key: string; value: string; changedAt: number }[]>(
+              "plugin_saved_list", { pluginId, collection },
+            );
+            return rows.map((r) => ({ key: r.key, value: JSON.parse(r.value) as T, changedAt: r.changedAt }));
+          },
+          async put(collection: string, key: string, value: unknown): Promise<void> {
+            if (value === undefined) throw new Error("api.saved.put needs a value (use remove to delete an item)");
+            const change = await invoke<RawSyncedSavedItem | null>(
+              "plugin_saved_write", { pluginId, collection, key, value: JSON.stringify(value) },
+            );
+            if (change) announceLocalSavedChange(change);
+          },
+          async remove(collection: string, key: string): Promise<void> {
+            const change = await invoke<RawSyncedSavedItem | null>(
+              "plugin_saved_write", { pluginId, collection, key, value: null },
+            );
+            if (change) announceLocalSavedChange(change);
+          },
+          onChanged: (collection: string, handler: (change: SavedItemsChange) => void) =>
+            subscribeEvent("saved:changed", (...args: unknown[]) => {
+              const change = args[0] as SavedItemsChange;
+              if (change?.collection === collection) handler(change);
+            }),
+          sync: {
+            async listAll(): Promise<SyncedSavedItem[]> {
+              return (await invoke<RawSyncedSavedItem[]>("plugin_saved_list_all")).map(fromRawSavedItem);
+            },
+            async apply(items: SyncedSavedItem[]): Promise<number> {
+              const changed = await invoke<RawSyncedSavedItem[]>("plugin_saved_apply", {
+                items: (items ?? []).map(toRawSavedItem),
+              });
+              announceAppliedSavedChanges(changed.map(fromRawSavedItem));
+              return changed.length;
+            },
+            onLocalChange: (handler: (item: SyncedSavedItem) => void) =>
+              subscribeEvent("saved:local-change", handler as (...args: unknown[]) => void),
           },
         },
 
