@@ -99,6 +99,47 @@ describe("click and type", () => {
   });
 });
 
+describe("images", () => {
+  function setLoad(img: HTMLImageElement, complete: boolean, naturalWidth: number) {
+    Object.defineProperty(img, "complete", { configurable: true, get: () => complete });
+    Object.defineProperty(img, "naturalWidth", { configurable: true, get: () => naturalWidth });
+    Object.defineProperty(img, "naturalHeight", { configurable: true, get: () => naturalWidth });
+  }
+
+  it("lists pictures, hidden ones too, with their load state and surface", () => {
+    render(
+      <div>
+        <div className="queue-context-cover"><img alt="" src="https://x.test/logo.svg" hidden data-testid="banner" /></div>
+        <div className="row"><img alt="KEXP" src="https://x.test/logo.svg" data-testid="row" /></div>
+        <div className="other"><img alt="" src="https://y.test/a.png" /></div>
+        <button>Play</button>
+      </div>,
+    );
+    const banner = document.querySelector<HTMLImageElement>('[data-testid="banner"]')!;
+    const row = document.querySelector<HTMLImageElement>('[data-testid="row"]')!;
+    setLoad(banner, true, 0);
+    setLoad(row, true, 65);
+
+    const result = queryTargets(document, { role: "image", src: "X.TEST/logo" }, 20);
+    expect(result.total).toBe(2);
+    const [b, r] = result.matches;
+    expect(b).toMatchObject({ role: "image", hidden: true, image: { state: "failed", container: "queue-context-cover", src: "https://x.test/logo.svg" } });
+    expect(r).toMatchObject({ role: "image", name: "KEXP", hidden: false, image: { state: "loaded", naturalWidth: 65 } });
+  });
+
+  it("keeps pictures out of any, so a click never lands on one by role", () => {
+    render(<div><img alt="Play" src="a.png" /><button>Play</button></div>);
+    expect(findTargets(document, { role: "any", name: "Play" }).map((el) => el.tagName)).toEqual(["BUTTON"]);
+  });
+
+  it("shortens a long data: source", () => {
+    render(<img alt="" src={`data:image/png;base64,${"A".repeat(5000)}`} />);
+    const src = queryTargets(document, { role: "image" }, 5).matches[0].image!.src;
+    expect(src.length).toBeLessThan(340);
+    expect(src).toMatch(/chars\)$/);
+  });
+});
+
 describe("keys", () => {
   it("delivers a chord to the focused element", () => {
     render(<Editor onSave={() => {}} />);

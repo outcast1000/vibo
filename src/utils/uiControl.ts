@@ -201,8 +201,10 @@ export function parseUiAction(payload: Record<string, unknown>): UiAction {
 // Settings → AI control and the Extensions view). The DOM half — finding
 // elements, dispatching events, the cursor — is `utils/uiInput.ts`.
 
-/** What a target may be. `any` = every kind below. */
-export const UI_TARGET_ROLES = ["any", "button", "field", "checkbox", "link", "tab", "option"] as const;
+/** What a target may be. `any` = every kind below except `image`, which is
+ *  query-only: it reports pictures (hidden ones too) with their load state,
+ *  so a caller can tell a broken image from a missing one without pixels. */
+export const UI_TARGET_ROLES = ["any", "button", "field", "checkbox", "link", "tab", "option", "image"] as const;
 export type UiTargetRole = (typeof UI_TARGET_ROLES)[number];
 
 /** An element, named the way a person would: by role + accessible name
@@ -212,6 +214,8 @@ export interface UiTarget {
   testId?: string;
   role: UiTargetRole;
   name?: string;
+  /** `image` only: part of the picture's URL (case-insensitive). */
+  src?: string;
   index?: number;
 }
 
@@ -297,6 +301,12 @@ export function parseUiTarget(value: unknown, requireOne: boolean): UiTarget {
   const name = optStr(t.name, "target.name");
   if (testId) out.testId = testId;
   if (name) out.name = name;
+  const src = optStr(t.src, "target.src");
+  if (src) {
+    if (out.role !== "image") throw new Error("target.src needs role image");
+    out.src = src;
+  }
+  if (requireOne && out.role === "image") throw new Error("role image is for query only — pictures report what they show, they are not clicked");
   if (requireOne && !testId && !name) throw new Error("target needs a name or a testId");
   if (t.index !== undefined) out.index = intIn(t.index, "target.index", 0, 999, 0);
   return out;

@@ -228,6 +228,12 @@ describe("generic input parsing (ui.input / ui.query)", () => {
     expect(parseUiQuery({})).toEqual({ target: { role: "any" }, limit: 20 });
   });
 
+  it("keeps role image to queries, and src to role image", () => {
+    expect(parseUiQuery({ target: { role: "image", src: "kexp" } })).toEqual({ target: { role: "image", src: "kexp" }, limit: 20 });
+    expect(() => parseUiInput({ kind: "click", target: { role: "image", name: "Cover" } }, true)).toThrow(/query only/);
+    expect(() => parseUiQuery({ target: { role: "button", src: "x" } })).toThrow(/needs role image/);
+  });
+
   it("refuses unknown roles and kinds", () => {
     expect(() => parseUiTarget({ name: "x", role: "slider" }, true)).toThrow(/target.role/);
     expect(() => parseUiInput({ kind: "drag" }, true)).toThrow(/kind must be one of/);

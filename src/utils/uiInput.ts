@@ -38,9 +38,34 @@ const ROLE_SELECTORS: Record<Exclude<UiTargetRole, "any">, string> = {
   link: "a[href], [role=link]",
   tab: "[role=tab]",
   option: "[role=option], [role=menuitem], [role=menuitemcheckbox]",
+  image: "img",
 };
 
-const ANY_SELECTOR = Object.values(ROLE_SELECTORS).join(", ");
+/** `any` is what a person can act on; pictures are asked for by name. */
+const ANY_SELECTOR = Object.entries(ROLE_SELECTORS)
+  .filter(([role]) => role !== "image")
+  .map(([, selector]) => selector)
+  .join(", ");
+
+/** Longest image URL reported — a `data:` cover can run to megabytes. */
+const MAX_IMAGE_SRC = 300;
+
+/**
+ * What a picture is showing, for `role: "image"` queries: the URL the engine
+ * used, and whether it loaded. `failed` is a finished load with no picture
+ * (a 404, an undecodable file); the reason isn't exposed by the DOM. Load
+ * state, not pixels — the app never captures itself (backend.md →
+ * control_api.rs).
+ */
+export interface ImageInfo {
+  src: string;
+  state: "loaded" | "failed" | "loading" | "empty";
+  naturalWidth: number;
+  naturalHeight: number;
+  /** The parent element's classes — which surface the picture belongs to
+   *  (a queue banner, a row thumbnail), since most images have no name. */
+  container: string;
+}
 
 export interface ElementInfo {
   role: Exclude<UiTargetRole, "any"> | "element";
@@ -51,6 +76,10 @@ export interface ElementInfo {
   rect: { x: number; y: number; width: number; height: number };
   disabled: boolean;
   protected: boolean;
+  /** Images only: hidden ones are listed too (a failed picture is often
+   *  hidden by its own error handler), marked here. */
+  hidden?: boolean;
+  image?: ImageInfo;
 }
 
 const collapse = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
@@ -68,6 +97,10 @@ function textOf(el: Element): string {
 export function accessibleName(el: Element): string {
   const aria = collapse(el.getAttribute("aria-label"));
   if (aria) return aria;
+  if (el.tagName === "IMG") {
+    const alt = collapse(el.getAttribute("alt"));
+    if (alt) return alt;
+  }
   const labelledBy = el.getAttribute("aria-labelledby");
   if (labelledBy) {
     const doc = el.ownerDocument;
@@ -125,7 +158,22 @@ export function describeElement(el: Element): ElementInfo {
   };
   const testId = el.getAttribute("data-testid");
   if (testId) info.testId = testId;
+  if (el.tagName === "IMG") {
+    info.hidden = isHidden(el);
+    info.image = describeImage(el as HTMLImageElement);
+  }
   return info;
+}
+
+export function describeImage(img: HTMLImageElement): ImageInfo {
+  const raw = img.currentSrc || img.getAttribute("src") || "";
+  const src = raw.length > MAX_IMAGE_SRC ? `${raw.slice(0, MAX_IMAGE_SRC)}… (${raw.length} chars)` : raw;
+  const state: ImageInfo["state"] = !raw ? "empty"
+    : !img.complete ? "loading"
+    : img.naturalWidth > 0 ? "loaded"
+    : "failed";
+  const container = collapse(img.parentElement?.getAttribute("class")).slice(0, 120);
+  return { src, state, naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight, container };
 }
 
 /** Every visible element matching the target, in document order. Names match
@@ -141,7 +189,13 @@ export function findTargets(doc: Document, target: UiTarget): Element[] {
     const selector = target.role === "any" ? ANY_SELECTOR : ROLE_SELECTORS[target.role];
     candidates = Array.from(doc.querySelectorAll(selector));
   }
-  candidates = candidates.filter((el) => !isHidden(el));
+  // A picture's state is the point of asking for it, and a broken one is
+  // usually hidden — so images are listed whether or not they show.
+  if (target.role !== "image") candidates = candidates.filter((el) => !isHidden(el));
+  if (target.src) {
+    const want = target.src.toLowerCase();
+    candidates = candidates.filter((el) => ((el as HTMLImageElement).currentSrc || el.getAttribute("src") || "").toLowerCase().includes(want));
+  }
   if (target.name) {
     const want = collapse(target.name).toLowerCase();
     candidates = candidates.filter((el) => accessibleName(el).toLowerCase() === want);
