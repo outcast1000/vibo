@@ -13,7 +13,7 @@ var DEFAULT_SERVER = "de1.api.radio-browser.info";
 var SERVER_LIST_URL = "https://all.api.radio-browser.info/json/servers";
 // Radio Browser asks every client for "AppName/version". scripts/bump.sh keeps
 // VERSION in step with manifest.json, and a test checks it.
-var VERSION = "0.3.0";
+var VERSION = "0.4.0";
 var USER_AGENT = "Vibo-LiveRadio/" + VERSION;
 var TIMEOUT_MS = 12000;
 var PAGE = 60;
@@ -604,7 +604,7 @@ function suggested() {
 }
 
 function findStation(id) {
-  return favorites.concat(recents, results.stations, suggested(), shelfPicks, playing ? [playing] : []).filter(function (s) { return s.id === id; })[0] || null;
+  return favorites.concat(recents, results.stations, suggested(), shelfPicks, playing ? [playing] : [], offered).filter(function (s) { return s.id === id; })[0] || null;
 }
 
 /** The station the host's own list asks to play: `url`, and `name` / `image` in
@@ -632,9 +632,96 @@ function play(station) {
 }
 
 function setFavorite(station, on) {
+  var gone = favorites.filter(sameStation(station));
   favorites = favorites.filter(function (s) { return !sameStation(station)(s); });
-  if (on) favorites = favorites.concat([station]);
-  save("favorites", favorites.map(kept));
+  var added = null;
+  if (on) {
+    // Starring it again keeps its place in the list.
+    added = withFields(station, { addedAt: gone[0] && gone[0].addedAt ? gone[0].addedAt : Date.now() });
+    favorites = favorites.concat([added]);
+  }
+  storeFavorites(gone.filter(function (s) { return !added || s.id !== added.id; }), added ? [added] : []);
+  registerMenu();
+  render();
+}
+
+// ---------------------------------------------------------------------------
+// Favorites on every device
+//
+// Where Vibo has saved items (api.saved), each favorite is one item in the
+// "favorites" collection, keyed by its station id, and a sync plugin
+// (Community) carries them to the user's other devices: two devices that each
+// star a station keep both. Elsewhere they stay in this plugin's storage.
+// ---------------------------------------------------------------------------
+
+var SAVED_FAVORITES = "favorites";
+
+function savedOn() {
+  return !!(api && api.saved && typeof api.saved.put === "function" && typeof api.saved.list === "function");
+}
+
+/** A favorite as saved: what `kept` keeps, its keys in one order, so a station
+ *  that didn't change is never written (and sent to the other devices) again. */
+function savedValue(station) {
+  var k = kept(station);
+  var out = {};
+  Object.keys(k).sort().forEach(function (key) { out[key] = k[key]; });
+  return out;
+}
+
+function storeFavorites(removed, written) {
+  if (!savedOn()) {
+    save("favorites", favorites.map(kept));
+    return;
+  }
+  removed.forEach(function (s) {
+    api.saved.remove(SAVED_FAVORITES, s.id).catch(function (e) { console.error("Couldn't remove a favorite:", e); });
+  });
+  written.forEach(function (s) {
+    api.saved.put(SAVED_FAVORITES, s.id, savedValue(s)).catch(function (e) { console.error("Couldn't save a favorite:", e); });
+  });
+}
+
+/** The saved favorites, in the order they were starred. */
+function fromSaved(items) {
+  return (Array.isArray(items) ? items : [])
+    .filter(function (i) { return i && i.value && isHttp(trim(i.value.url)) && trim(i.value.name); })
+    .map(function (i) { return withFields(i.value, { id: i.key }); })
+    .sort(function (a, b) { return (a.addedAt || 0) - (b.addedAt || 0) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0); });
+}
+
+async function loadSavedFavorites() {
+  try {
+    return fromSaved(await api.saved.list(SAVED_FAVORITES));
+  } catch (e) {
+    console.error("Couldn't read your favorites:", e);
+    return null;
+  }
+}
+
+/** Favorites kept in this plugin's storage before saved items existed, copied
+ *  over once, in their order. Ones already saved (from another device) stay. */
+async function moveFavoritesToSaved(have) {
+  if (await load("favoritesSaved", false)) return have;
+  var old = await load("favorites", []);
+  var start = Date.now() - old.length;
+  var added = [];
+  old.forEach(function (s, i) {
+    if (!s || !s.id || have.some(sameStation(s))) return;
+    added.push(withFields(s, { addedAt: s.addedAt || start + i }));
+  });
+  for (var i = 0; i < added.length; i++) {
+    await api.saved.put(SAVED_FAVORITES, added[i].id, savedValue(added[i]));
+  }
+  save("favoritesSaved", true);
+  return fromSaved(have.concat(added).map(function (s) { return { key: s.id, value: s }; }));
+}
+
+/** Another device changed the favorites: read them again. */
+async function reloadFavorites() {
+  var next = await loadSavedFavorites();
+  if (!next || !api) return;
+  favorites = next;
   registerMenu();
   render();
 }
@@ -698,15 +785,23 @@ async function refreshSaved() {
       if (!f) return s;
       // A name the user typed when adding the station stays theirs.
       if (s.ownName) f = withFields(f, { name: s.name, ownName: true });
+      if (s.addedAt) f = withFields(f, { addedAt: s.addedAt });
       // A moved address is kept: a queue entry may still play the old one.
       var former = stationUrls(s).filter(function (u) { return u !== f.url; }).slice(0, MAX_FORMER_URLS);
       return former.length ? withFields(f, { formerUrls: former }) : f;
     });
   };
+  var before = favorites;
   favorites = update(favorites);
   registerMenu();
   recents = update(recents);
-  save("favorites", favorites.map(kept));
+  if (savedOn()) {
+    storeFavorites([], favorites.filter(function (s, i) {
+      return JSON.stringify(savedValue(s)) !== JSON.stringify(savedValue(before[i]));
+    }));
+  } else {
+    save("favorites", favorites.map(kept));
+  }
   save("recents", recents.map(kept));
   render();
 }
@@ -737,6 +832,31 @@ function showSimilar(station) {
   loadCountries();
 }
 
+/** The station a stream address (or a .pls / .m3u file) plays. Throws when a
+ *  playlist file names no stream. */
+async function stationAt(url, typedName) {
+  var stream = url;
+  if (isPlaylistUrl(url)) {
+    var res = await api.network.fetch(url, { headers: { "User-Agent": USER_AGENT }, timeoutMs: TIMEOUT_MS });
+    stream = res.status >= 200 && res.status < 300 ? firstStreamUrl(await res.text()) : null;
+    if (!stream) throw new Error("no stream address in the playlist file");
+  }
+  var name = trim(typedName);
+  var station = {
+    id: stream, uuid: null, name: name || hostName(stream), url: stream,
+    image: null, country: null, tags: [], codec: null, bitrate: null
+  };
+  // A station the directory lists gets its name, logo, country and tags —
+  // and is refreshed and counted like one found in Discover. It still plays
+  // the address the user gave.
+  var listed = await listedAt([stream, url]);
+  if (listed) {
+    station = withFields(listed, { url: stream });
+    if (name) station = withFields(station, { name: name, ownName: true });
+  }
+  return station;
+}
+
 async function addOwn() {
   var url = trim(form.url);
   if (form.busy) return;
@@ -749,25 +869,7 @@ async function addOwn() {
   form.error = null;
   render();
   try {
-    var stream = url;
-    if (isPlaylistUrl(url)) {
-      var res = await api.network.fetch(url, { headers: { "User-Agent": USER_AGENT }, timeoutMs: TIMEOUT_MS });
-      stream = res.status >= 200 && res.status < 300 ? firstStreamUrl(await res.text()) : null;
-      if (!stream) throw new Error("no stream address in the playlist file");
-    }
-    var name = trim(form.name);
-    var station = {
-      id: stream, uuid: null, name: name || hostName(stream), url: stream,
-      image: null, country: null, tags: [], codec: null, bitrate: null
-    };
-    // A station the directory lists gets its name, logo, country and tags —
-    // and is refreshed and counted like one found in Discover. It still plays
-    // the address the user gave.
-    var listed = await listedAt([stream, url]);
-    if (listed) {
-      station = withFields(listed, { url: stream });
-      if (name) station = withFields(station, { name: name, ownName: true });
-    }
+    var station = await stationAt(url, form.name);
     form = { open: false, name: "", url: "", busy: false, error: null };
     setFavorite(station, true);
   } catch (e) {
@@ -1087,6 +1189,178 @@ function registerActions() {
   });
 }
 
+// ---------------------------------------------------------------------------
+// Assistant tools: the same stations for an AI assistant driving Vibo (its
+// control API / MCP). Each tool is declared in manifest.json
+// (`contributes.assistant`); the ones that only read say `readOnly`.
+// ---------------------------------------------------------------------------
+
+var TOOL_LIMIT = 20;
+var TOOL_MAX = 50;
+
+/** A station as a model reads it: what it is, how to name it back, nothing empty. */
+function stationForAssistant(station) {
+  var out = { id: station.id, name: station.name, url: station.url, favorite: isFavorite(station) };
+  if (station.country) out.country = station.country;
+  if (station.tags && station.tags.length) out.tags = station.tags;
+  if (station.codec) out.codec = station.codec;
+  if (station.bitrate) out.bitrateKbps = station.bitrate;
+  if (station.listenersToday) out.listenersToday = station.listenersToday;
+  if (station.offline) out.offline = formatOffline(station.workedAt, Date.now());
+  return out;
+}
+
+/** Stations a tool answered with, so a later call can name them by id. */
+function remember(stations) {
+  offered = dedupe(stations.concat(offered)).slice(0, MAX_OFFERED);
+}
+
+function toolLimit(value) {
+  var n = typeof value === "number" && isFinite(value) ? Math.floor(value) : TOOL_LIMIT;
+  return Math.max(1, Math.min(TOOL_MAX, n));
+}
+
+/** A station known here by its exact address, or null. */
+function knownAt(url) {
+  return favorites.concat(recents, results.stations, suggested(), shelfPicks, offered, playing ? [playing] : [])
+    .filter(function (s) { return stationUrls(s).indexOf(url) >= 0; })[0] || null;
+}
+
+/** The station a tool call names, by `id` (from another tool) or `url`. */
+function toolStation(args) {
+  var id = trim(args && args.id);
+  if (id) {
+    var hit = findStation(id);
+    if (!hit) throw new Error("No station with id \"" + id + "\" is known here; find it with find_stations or list_stations first, or pass its url.");
+    return hit;
+  }
+  var url = trim(args && args.url);
+  if (!url) throw new Error("Name the station by id (from find_stations, list_stations or suggest_stations) or by url.");
+  if (!isHttp(url)) throw new Error("url must be an http:// or https:// stream address.");
+  return knownAt(url) || stationByUrl({ url: url, name: args.name });
+}
+
+async function findStationsTool(args) {
+  args = args || {};
+  var limit = toolLimit(args.limit);
+  var offset = typeof args.offset === "number" && args.offset > 0 ? Math.floor(args.offset) : 0;
+  var order = trim(args.order) || "clickcount";
+  if (!ORDERS.some(function (o) { return o.value === order; })) {
+    throw new Error("order must be one of: " + ORDERS.map(function (o) { return o.value; }).join(", "));
+  }
+  var country = trim(args.country).toUpperCase();
+  if (country && !/^[A-Z]{2}$/.test(country)) throw new Error("country is a two-letter ISO 3166-1 code, e.g. \"GR\" or \"US\".");
+  var q = { query: trim(args.query), genre: trim(args.genre).toLowerCase(), country: country, order: order, similar: null };
+  var like = null;
+  if (trim(args.similarTo)) {
+    like = toolStation({ id: args.similarTo });
+    if (!like.tags || !like.tags.length) throw new Error("\"" + like.name + "\" has no tags to find similar stations by.");
+    q.similar = { id: like.id, tags: like.tags.slice(0, 2) };
+  }
+  // One more than asked, so the station itself can be left out of "similar".
+  var rows = await directory(searchPath(q, offset, limit + 1));
+  if (like && q.similar.tags.length > 1 && (Array.isArray(rows) ? rows.length : 0) < SIMILAR_MIN) {
+    q.similar.tags = q.similar.tags.slice(0, 1);
+    rows = await directory(searchPath(q, offset, limit + 1));
+  }
+  var found = toStations(rows).filter(function (s) { return !like || !sameStation(like)(s); });
+  var more = Array.isArray(rows) && rows.length === limit + 1;
+  found = found.slice(0, limit);
+  remember(found);
+  var out = { stations: found.map(stationForAssistant), more: more };
+  if (like) out.similarBy = q.similar.tags;
+  if (more) out.nextOffset = offset + limit;
+  return out;
+}
+
+async function listStationsTool() {
+  try {
+    await refreshSaved();
+  } catch (e) {
+    console.error("Couldn't refresh your stations for the assistant:", e);
+  }
+  var now = currentStation();
+  return {
+    playing: now ? stationForAssistant(now) : null,
+    favorites: favorites.map(stationForAssistant),
+    recent: recents.filter(function (s) { return !isFavorite(s); }).map(stationForAssistant)
+  };
+}
+
+async function suggestStationsTool() {
+  await loadSuggestions(false);
+  if (suggest.error && !suggest.groups.length && !suggest.popular.length) throw new Error(suggest.error);
+  var own = favorites.concat(recents);
+  var fresh = function (list, max) {
+    return list.filter(function (s) { return !own.some(sameStation(s)); }).slice(0, max);
+  };
+  var groups = suggest.groups.map(function (g) {
+    return { genre: g.tag, why: g.why, stations: fresh(g.stations, SUGGEST_PER_TAG) };
+  }).filter(function (g) { return g.stations.length; });
+  var popular = fresh(suggest.popular, SUGGEST_POPULAR);
+  remember(groups.reduce(function (all, g) { return all.concat(g.stations); }, []).concat(popular));
+  return {
+    forYou: groups.map(function (g) { return { genre: g.genre, why: g.why, stations: g.stations.map(stationForAssistant) }; }),
+    popular: { label: suggest.popularLabel || "Popular today", stations: popular.map(stationForAssistant) }
+  };
+}
+
+function songsHeardTool(args) {
+  args = args || {};
+  var limit = toolLimit(args.limit);
+  var station = trim(args.station).toLowerCase();
+  var songs = station ? heard.filter(function (h) { return trim(h.station).toLowerCase() === station; }) : heard;
+  return {
+    total: songs.length,
+    songs: songs.slice(0, limit).map(function (h) {
+      return { title: h.title, artistName: h.artist, station: h.station, heardAt: new Date(h.at).toISOString() };
+    })
+  };
+}
+
+function playStationTool(args) {
+  var station = toolStation(args);
+  play(station);
+  return { playing: stationForAssistant(station) };
+}
+
+async function setFavoriteTool(args) {
+  args = args || {};
+  if (typeof args.favorite !== "boolean") throw new Error("favorite must be true (add) or false (remove).");
+  var url = trim(args.url);
+  var station;
+  if (!trim(args.id) && url && args.favorite && !knownAt(url)) {
+    if (!isHttp(url)) throw new Error("url must be an http:// or https:// stream address.");
+    try {
+      station = await stationAt(url, args.name);
+    } catch (e) {
+      console.error("Couldn't add the station for the assistant:", e);
+      throw new Error("Couldn't read a stream address from that playlist file; pass the station's direct stream address.");
+    }
+  } else {
+    station = toolStation(args);
+  }
+  var was = isFavorite(station);
+  if (was !== args.favorite) setFavorite(station, args.favorite);
+  return { station: stationForAssistant(station), changed: was !== args.favorite };
+}
+
+function registerTools() {
+  if (!api.assistant || typeof api.assistant.onTool !== "function") return;
+  var tools = {
+    find_stations: findStationsTool,
+    list_stations: listStationsTool,
+    suggest_stations: suggestStationsTool,
+    songs_heard: songsHeardTool,
+    play_station: playStationTool,
+    set_favorite: setFavoriteTool
+  };
+  Object.keys(tools).forEach(function (name) {
+    var off = api.assistant.onTool(name, async function (args) { return tools[name](args); });
+    if (typeof off === "function") unsubs.push(off);
+  });
+}
+
 async function load(key, fallback) {
   try {
     var value = await api.storage.get(key);
@@ -1100,7 +1374,22 @@ async function load(key, fallback) {
 async function activate(hostApi) {
   api = hostApi;
   registerActions();
-  favorites = await load("favorites", []);
+  var saved = savedOn() ? await loadSavedFavorites() : null;
+  if (saved) {
+    try {
+      favorites = await moveFavoritesToSaved(saved);
+    } catch (e) {
+      console.error("Couldn't move your favorites to saved items:", e);
+      favorites = saved;
+    }
+    if (typeof api.saved.onChanged === "function") {
+      unsubs.push(api.saved.onChanged(SAVED_FAVORITES, function () {
+        reloadFavorites().catch(function (e) { console.error("Couldn't reload your favorites:", e); });
+      }));
+    }
+  } else {
+    favorites = await load("favorites", []);
+  }
   recents = await load("recents", []);
   heard = await load("heard", []);
   filters.country = await load("country", "");
@@ -1126,6 +1415,7 @@ async function activate(hostApi) {
     });
   }
   registerMenu();
+  registerTools();
   playing = currentStation();
 
   unsubs.push(api.home.onFetchShelf("favorites", async function (limit) {
@@ -1149,9 +1439,20 @@ async function activate(hostApi) {
 
   unsubs.push(api.search.onQuery("stations", async function (query, limit) {
     try {
-      var found = toStations(await directory(searchPath({ query: trim(query), order: "clickcount" }, 0, Math.max(limit || 10, 10))));
+      // Your own stations first: a station you added by its address is in no
+      // directory, and this is how an assistant plays one without extra rights.
+      var needle = trim(query).toLowerCase();
+      var own = needle ? favorites.concat(recents).filter(function (s) { return s.name.toLowerCase().indexOf(needle) >= 0; }) : [];
+      var listed = [];
+      try {
+        listed = toStations(await directory(searchPath({ query: trim(query), order: "clickcount" }, 0, Math.max(limit || 10, 10))));
+      } catch (e) {
+        if (!own.length) throw e;
+        console.error("Station search failed; answering with your own stations:", e);
+      }
+      var found = dedupe(own.concat(listed));
       if (!found.length) return { status: "empty" };
-      offered = dedupe(found.concat(offered)).slice(0, MAX_OFFERED);
+      remember(found);
       return {
         status: "ok",
         tracks: found.slice(0, limit || 10).map(function (s) {

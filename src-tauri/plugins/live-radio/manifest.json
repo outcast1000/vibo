@@ -1,7 +1,7 @@
 {
   "id": "live-radio",
   "name": "Live Radio",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "author": "Vibo",
   "description": "Internet radio: tens of thousands of stations from the Radio Browser community directory, suggestions from your library's genres, your favorites, stations of your own, and a list of the songs you heard.",
   "minAppVersion": "1.0.128",
@@ -54,6 +54,156 @@
         "id": "stations",
         "name": "Live radio"
       }
-    ]
+    ],
+    "assistant": {
+      "instructions": "Internet radio stations (live streams from the Radio Browser directory, plus the user's own). A station is not a song: it has no length, plays until stopped, and what it is playing now comes from get_status (isLive, streamTitle, song). Find stations with find_stations (name, genre, country, or similarTo a station), the user's own with list_stations (favorites, recently played, the one playing), and picks from their library's genres with suggest_stations. Stations are named back by id. play_station and set_favorite change the app, so they need Settings → AI control → \"Plugin actions\"; without it, play a station through catalog_search (provider \"live-radio:stations\", by station name — the user's own stations come first) and catalog_play. songs_heard lists songs the stations played; to play one of those songs, use the queue tools by title and artist, not play_station.",
+      "tools": [
+        {
+          "name": "find_stations",
+          "readOnly": true,
+          "categories": [
+            "catalog"
+          ],
+          "description": "Search the Radio Browser station directory. Combine query (station name), genre (a tag such as \"jazz\"), country (ISO code) and order, or pass similarTo (a station id) for stations sharing its tags. Results are working streams only.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string",
+                "description": "Words in the station's name"
+              },
+              "genre": {
+                "type": "string",
+                "description": "A genre tag, e.g. \"jazz\", \"classic rock\", \"news\""
+              },
+              "country": {
+                "type": "string",
+                "description": "Two-letter ISO 3166-1 code, e.g. \"GR\""
+              },
+              "order": {
+                "type": "string",
+                "enum": [
+                  "clickcount",
+                  "clicktrend",
+                  "votes",
+                  "bitrate",
+                  "name"
+                ],
+                "description": "clickcount = most played (default), clicktrend = trending"
+              },
+              "similarTo": {
+                "type": "string",
+                "description": "A station id: find stations with the same tags (query and genre are then ignored)"
+              },
+              "limit": {
+                "type": "number",
+                "description": "At most 50; default 20"
+              },
+              "offset": {
+                "type": "number",
+                "description": "From a previous answer's nextOffset"
+              }
+            }
+          }
+        },
+        {
+          "name": "list_stations",
+          "readOnly": true,
+          "categories": [
+            "library",
+            "playback"
+          ],
+          "description": "The user's own stations: favorites, recently played ones that aren't favorites, and the station playing now (null when none).",
+          "inputSchema": {
+            "type": "object",
+            "properties": {}
+          }
+        },
+        {
+          "name": "suggest_stations",
+          "readOnly": true,
+          "categories": [
+            "catalog"
+          ],
+          "description": "Stations picked for the user: groups for the genres their library is tagged with most (and the genres of stations they play), plus popular ones. Leaves out stations they already have. Can take a few seconds.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {}
+          }
+        },
+        {
+          "name": "songs_heard",
+          "readOnly": true,
+          "categories": [
+            "playback"
+          ],
+          "description": "Songs the user's stations played, newest first, as the stations announced them (title, artist, station, when).",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "limit": {
+                "type": "number",
+                "description": "At most 50; default 20"
+              },
+              "station": {
+                "type": "string",
+                "description": "Only this station's songs (its exact name)"
+              }
+            }
+          }
+        },
+        {
+          "name": "play_station",
+          "categories": [
+            "playback"
+          ],
+          "description": "Play a station now (replaces the queue with it).",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "A station id from find_stations, list_stations or suggest_stations"
+              },
+              "url": {
+                "type": "string",
+                "description": "Or the station's stream address (http/https)"
+              }
+            }
+          }
+        },
+        {
+          "name": "set_favorite",
+          "categories": [
+            "library"
+          ],
+          "description": "Add a station to the user's favorites or remove it. Adding by url works for any stream address or .pls/.m3u playlist file; the directory fills in its name and logo when it lists it.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "A station id from find_stations, list_stations or suggest_stations"
+              },
+              "url": {
+                "type": "string",
+                "description": "Or the station's stream address (http/https)"
+              },
+              "name": {
+                "type": "string",
+                "description": "With url: the name to show, when it isn't in the directory"
+              },
+              "favorite": {
+                "type": "boolean",
+                "description": "true adds, false removes"
+              }
+            },
+            "required": [
+              "favorite"
+            ]
+          }
+        }
+      ]
+    }
   }
 }
