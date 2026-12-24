@@ -4,6 +4,7 @@ import { act, cleanup, render } from "@testing-library/react";
 import {
   accessibleName,
   clickTarget,
+  describeElement,
   findTargets,
   pressKeys,
   queryTargets,
@@ -133,23 +134,27 @@ describe("images", () => {
         <div className="home-card"><img alt="" src="https://x.test/home.png" hidden data-testid="home" /></div>
         <div className="queue-context-cover"><img alt="" src="https://x.test/cover.png" data-testid="cover" /></div>
         <div className="queue-item-art-wrapper"><img alt="" src="https://x.test/thumb.png" data-testid="thumb" /></div>
+        <div className="pvh-banner" aria-hidden="true"><img alt="" src="https://x.test/banner.png" data-testid="banner" /></div>
       </div>,
     );
     const img = (id: string) => document.querySelector<HTMLImageElement>(`[data-testid="${id}"]`)!;
     setLoad(img("home"), true, 10);
     setLoad(img("cover"), true, 0);
     setLoad(img("thumb"), true, 36);
+    setLoad(img("banner"), true, 0);
     const ids = (target: Parameters<typeof findTargets>[1]) => findTargets(document, target).map((el) => el.getAttribute("data-testid"));
 
     // Shown before hidden, document order within each.
-    expect(ids({ role: "image" })).toEqual(["cover", "thumb", "home"]);
-    expect(ids({ role: "image", visible: true })).toEqual(["cover", "thumb"]);
+    // A decorative picture (aria-hidden) still shows.
+    expect(ids({ role: "image" })).toEqual(["cover", "thumb", "banner", "home"]);
+    expect(ids({ role: "image", visible: true })).toEqual(["cover", "thumb", "banner"]);
     expect(ids({ role: "image", visible: false })).toEqual(["home"]);
     // The parent's classes name the surface, case ignored.
     expect(ids({ role: "image", container: "Queue-Context" })).toEqual(["cover"]);
     expect(ids({ role: "image", container: "queue" })).toEqual(["cover", "thumb"]);
     // Broken ones by state.
-    expect(ids({ role: "image", state: "failed" })).toEqual(["cover"]);
+    expect(ids({ role: "image", state: "failed" })).toEqual(["cover", "banner"]);
+    expect(findTargets(document, { role: "image", container: "pvh-banner" }).map(describeElement)[0].hidden).toBe(false);
     expect(ids({ role: "image", state: "loaded", container: "queue" })).toEqual(["thumb"]);
   });
 

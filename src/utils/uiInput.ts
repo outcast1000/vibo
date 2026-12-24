@@ -137,6 +137,17 @@ export function isHidden(el: Element): boolean {
   return false;
 }
 
+/** Whether a picture is on screen. Unlike `isHidden`, `aria-hidden` doesn't
+ *  count: it hides from screen readers, and decorative pictures that do show
+ *  carry it (a plugin view's banner, the Home hero background). */
+function isImageHidden(el: Element): boolean {
+  if (!el.isConnected) return true;
+  if (el.closest("[hidden], [inert]")) return true;
+  const check = (el as Element & { checkVisibility?: (o?: object) => boolean }).checkVisibility;
+  if (typeof check === "function") return !check.call(el, { visibilityProperty: true });
+  return false;
+}
+
 function isDisabled(el: Element): boolean {
   if ((el as HTMLButtonElement).disabled === true) return true;
   if (el.getAttribute("aria-disabled") === "true") return true;
@@ -159,7 +170,7 @@ export function describeElement(el: Element): ElementInfo {
   const testId = el.getAttribute("data-testid");
   if (testId) info.testId = testId;
   if (el.tagName === "IMG") {
-    info.hidden = isHidden(el);
+    info.hidden = isImageHidden(el);
     info.image = describeImage(el as HTMLImageElement);
   }
   return info;
@@ -199,7 +210,7 @@ function narrowImages(images: HTMLImageElement[], target: UiTarget): HTMLImageEl
     if (src && !imageSrc(img).toLowerCase().includes(src)) continue;
     if (container && !imageContainer(img).toLowerCase().includes(container)) continue;
     if (target.state && imageState(img) !== target.state) continue;
-    const isShown = !isHidden(img);
+    const isShown = !isImageHidden(img);
     if (target.visible !== undefined && isShown !== target.visible) continue;
     (isShown ? shown : hidden).push(img);
   }
