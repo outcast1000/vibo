@@ -122,9 +122,35 @@ describe("images", () => {
 
     const result = queryTargets(document, { role: "image", src: "X.TEST/logo" }, 20);
     expect(result.total).toBe(2);
-    const [b, r] = result.matches;
+    const [r, b] = result.matches; // the one that shows first
     expect(b).toMatchObject({ role: "image", hidden: true, image: { state: "failed", container: "queue-context-cover", src: "https://x.test/logo.svg" } });
     expect(r).toMatchObject({ role: "image", name: "KEXP", hidden: false, image: { state: "loaded", naturalWidth: 65 } });
+  });
+
+  it("lists the pictures that show first, and narrows by surface, state and visibility", () => {
+    render(
+      <div>
+        <div className="home-card"><img alt="" src="https://x.test/home.png" hidden data-testid="home" /></div>
+        <div className="queue-context-cover"><img alt="" src="https://x.test/cover.png" data-testid="cover" /></div>
+        <div className="queue-item-art-wrapper"><img alt="" src="https://x.test/thumb.png" data-testid="thumb" /></div>
+      </div>,
+    );
+    const img = (id: string) => document.querySelector<HTMLImageElement>(`[data-testid="${id}"]`)!;
+    setLoad(img("home"), true, 10);
+    setLoad(img("cover"), true, 0);
+    setLoad(img("thumb"), true, 36);
+    const ids = (target: Parameters<typeof findTargets>[1]) => findTargets(document, target).map((el) => el.getAttribute("data-testid"));
+
+    // Shown before hidden, document order within each.
+    expect(ids({ role: "image" })).toEqual(["cover", "thumb", "home"]);
+    expect(ids({ role: "image", visible: true })).toEqual(["cover", "thumb"]);
+    expect(ids({ role: "image", visible: false })).toEqual(["home"]);
+    // The parent's classes name the surface, case ignored.
+    expect(ids({ role: "image", container: "Queue-Context" })).toEqual(["cover"]);
+    expect(ids({ role: "image", container: "queue" })).toEqual(["cover", "thumb"]);
+    // Broken ones by state.
+    expect(ids({ role: "image", state: "failed" })).toEqual(["cover"]);
+    expect(ids({ role: "image", state: "loaded", container: "queue" })).toEqual(["thumb"]);
   });
 
   it("keeps pictures out of any, so a click never lands on one by role", () => {

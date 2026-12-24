@@ -207,6 +207,10 @@ export function parseUiAction(payload: Record<string, unknown>): UiAction {
 export const UI_TARGET_ROLES = ["any", "button", "field", "checkbox", "link", "tab", "option", "image"] as const;
 export type UiTargetRole = (typeof UI_TARGET_ROLES)[number];
 
+/** A picture's load state, as `ui.query` reports it (`utils/uiInput.ts`). */
+export const UI_IMAGE_STATES = ["loaded", "failed", "loading", "empty"] as const;
+export type UiImageState = (typeof UI_IMAGE_STATES)[number];
+
 /** An element, named the way a person would: by role + accessible name
  *  (aria-label, label, text), or by `data-testid` for things with no name.
  *  `index` picks one of several equal matches (0-based, in document order). */
@@ -216,6 +220,13 @@ export interface UiTarget {
   name?: string;
   /** `image` only: part of the picture's URL (case-insensitive). */
   src?: string;
+  /** `image` only: part of the parent element's classes — which surface a
+   *  picture belongs to (most have no alt text to name them by). */
+  container?: string;
+  /** `image` only: true = only pictures that show, false = only hidden ones. */
+  visible?: boolean;
+  /** `image` only: only pictures in this load state. */
+  state?: UiImageState;
   index?: number;
 }
 
@@ -302,9 +313,18 @@ export function parseUiTarget(value: unknown, requireOne: boolean): UiTarget {
   if (testId) out.testId = testId;
   if (name) out.name = name;
   const src = optStr(t.src, "target.src");
-  if (src) {
-    if (out.role !== "image") throw new Error("target.src needs role image");
-    out.src = src;
+  const container = optStr(t.container, "target.container");
+  const imageOnly = src || container || t.visible !== undefined || t.state !== undefined;
+  if (imageOnly && out.role !== "image") throw new Error("target.src, container, visible and state need role image");
+  if (src) out.src = src;
+  if (container) out.container = container;
+  if (t.visible !== undefined) {
+    if (typeof t.visible !== "boolean") throw new Error("target.visible must be true or false");
+    out.visible = t.visible;
+  }
+  if (t.state !== undefined) {
+    if (!(UI_IMAGE_STATES as readonly unknown[]).includes(t.state)) throw new Error(`target.state must be one of: ${UI_IMAGE_STATES.join(", ")}`);
+    out.state = t.state as UiImageState;
   }
   if (requireOne && out.role === "image") throw new Error("role image is for query only — pictures report what they show, they are not clicked");
   if (requireOne && !testId && !name) throw new Error("target needs a name or a testId");

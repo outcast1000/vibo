@@ -231,7 +231,17 @@ describe("generic input parsing (ui.input / ui.query)", () => {
   it("keeps role image to queries, and src to role image", () => {
     expect(parseUiQuery({ target: { role: "image", src: "kexp" } })).toEqual({ target: { role: "image", src: "kexp" }, limit: 20 });
     expect(() => parseUiInput({ kind: "click", target: { role: "image", name: "Cover" } }, true)).toThrow(/query only/);
-    expect(() => parseUiQuery({ target: { role: "button", src: "x" } })).toThrow(/needs role image/);
+    expect(() => parseUiQuery({ target: { role: "button", src: "x" } })).toThrow(/need role image/);
+  });
+
+  it("takes container, state and visible for pictures only, checked", () => {
+    expect(parseUiQuery({ target: { role: "image", container: "queue-context", state: "failed", visible: true } }).target)
+      .toEqual({ role: "image", container: "queue-context", state: "failed", visible: true });
+    expect(parseUiQuery({ target: { role: "image", visible: false } }).target).toEqual({ role: "image", visible: false });
+    expect(() => parseUiQuery({ target: { role: "image", state: "broken" } })).toThrow(/state must be one of/);
+    expect(() => parseUiQuery({ target: { role: "image", visible: "yes" } })).toThrow(/visible must be/);
+    expect(() => parseUiQuery({ target: { container: "x" } })).toThrow(/need role image/);
+    expect(() => parseUiQuery({ target: { role: "button", visible: true } })).toThrow(/need role image/);
   });
 
   it("refuses unknown roles and kinds", () => {

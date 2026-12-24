@@ -1,4 +1,4 @@
-import type { KeyCombo, UiTarget, UiTargetRole } from "./uiControl";
+import type { KeyCombo, UiImageState, UiTarget, UiTargetRole } from "./uiControl";
 import { glideCursorTo, pulseCursor } from "./uiCursor";
 
 /**
@@ -59,7 +59,7 @@ const MAX_IMAGE_SRC = 300;
  */
 export interface ImageInfo {
   src: string;
-  state: "loaded" | "failed" | "loading" | "empty";
+  state: UiImageState;
   naturalWidth: number;
   naturalHeight: number;
   /** The parent element's classes — which surface the picture belongs to
@@ -165,18 +165,49 @@ export function describeElement(el: Element): ElementInfo {
   return info;
 }
 
-export function describeImage(img: HTMLImageElement): ImageInfo {
-  const raw = img.currentSrc || img.getAttribute("src") || "";
-  const src = raw.length > MAX_IMAGE_SRC ? `${raw.slice(0, MAX_IMAGE_SRC)}… (${raw.length} chars)` : raw;
-  const state: ImageInfo["state"] = !raw ? "empty"
+function imageSrc(img: HTMLImageElement): string {
+  return img.currentSrc || img.getAttribute("src") || "";
+}
+
+function imageState(img: HTMLImageElement): UiImageState {
+  return !imageSrc(img) ? "empty"
     : !img.complete ? "loading"
     : img.naturalWidth > 0 ? "loaded"
     : "failed";
-  const container = collapse(img.parentElement?.getAttribute("class")).slice(0, 120);
-  return { src, state, naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight, container };
 }
 
-/** Every visible element matching the target, in document order. Names match
+function imageContainer(img: HTMLImageElement): string {
+  return collapse(img.parentElement?.getAttribute("class"));
+}
+
+export function describeImage(img: HTMLImageElement): ImageInfo {
+  const raw = imageSrc(img);
+  const src = raw.length > MAX_IMAGE_SRC ? `${raw.slice(0, MAX_IMAGE_SRC)}… (${raw.length} chars)` : raw;
+  return { src, state: imageState(img), naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight, container: imageContainer(img).slice(0, 120) };
+}
+
+/** `role: "image"`: the pictures matching the target's image filters, the
+ *  ones that show first (document order within each), since views kept
+ *  mounted behind the current one (Home's cards) would otherwise fill the
+ *  first page of a query with pictures nobody can see. */
+function narrowImages(images: HTMLImageElement[], target: UiTarget): HTMLImageElement[] {
+  const src = target.src?.toLowerCase();
+  const container = target.container?.toLowerCase();
+  const shown: HTMLImageElement[] = [];
+  const hidden: HTMLImageElement[] = [];
+  for (const img of images) {
+    if (src && !imageSrc(img).toLowerCase().includes(src)) continue;
+    if (container && !imageContainer(img).toLowerCase().includes(container)) continue;
+    if (target.state && imageState(img) !== target.state) continue;
+    const isShown = !isHidden(img);
+    if (target.visible !== undefined && isShown !== target.visible) continue;
+    (isShown ? shown : hidden).push(img);
+  }
+  return shown.concat(hidden);
+}
+
+/** Every visible element matching the target, in document order (pictures:
+ *  hidden ones too, the shown ones first — see `narrowImages`). Names match
  *  exactly, ignoring case and runs of whitespace. */
 export function findTargets(doc: Document, target: UiTarget): Element[] {
   let candidates: Element[];
@@ -191,11 +222,9 @@ export function findTargets(doc: Document, target: UiTarget): Element[] {
   }
   // A picture's state is the point of asking for it, and a broken one is
   // usually hidden — so images are listed whether or not they show.
-  if (target.role !== "image") candidates = candidates.filter((el) => !isHidden(el));
-  if (target.src) {
-    const want = target.src.toLowerCase();
-    candidates = candidates.filter((el) => ((el as HTMLImageElement).currentSrc || el.getAttribute("src") || "").toLowerCase().includes(want));
-  }
+  candidates = target.role === "image"
+    ? narrowImages(candidates as HTMLImageElement[], target)
+    : candidates.filter((el) => !isHidden(el));
   if (target.name) {
     const want = collapse(target.name).toLowerCase();
     candidates = candidates.filter((el) => accessibleName(el).toLowerCase() === want);
