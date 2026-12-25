@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { AccountsSettings } from "../components/AccountsSettings";
 import type { AccountRow } from "../utils/pluginAccounts";
 
@@ -12,6 +12,8 @@ function rowsOf(...rows: AccountRow[]) {
 }
 
 describe("Settings → Accounts", () => {
+  afterEach(cleanup);
+
   it("is hidden when no plugin declares an account", () => {
     const { container } = render(<AccountsSettings rows={[]} onAction={() => {}} />);
     expect(container.innerHTML).toBe("");
@@ -42,6 +44,9 @@ describe("Settings → Accounts", () => {
     expect(screen.getByText("Last.fm rejected the session")).toBeTruthy();
     fireEvent.click(screen.getByText("Sign in again"));
     expect(onAction).toHaveBeenCalledWith("lastfm", "signIn");
+    // …or let it go: Sign out clears an expired account for good.
+    fireEvent.click(screen.getByText("Sign out"));
+    expect(onAction).toHaveBeenCalledWith("lastfm", "signOut");
   });
 
   it("offers no buttons for a plugin that isn't running", () => {

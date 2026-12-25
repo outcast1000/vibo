@@ -32,6 +32,7 @@ function AccountRowView({ row, onAction }: { row: AccountRow; onAction: (pluginI
   const user = account && account.state !== "signedOut" ? account.user : undefined;
   const line = describeAccount(account);
   const signedIn = account?.state === "signedIn";
+  const expired = account?.state === "expired";
   const url = user?.url;
   return (
     <div className="settings-row" data-testid={`account-${row.pluginId}`}>
@@ -67,13 +68,15 @@ function AccountRowView({ row, onAction }: { row: AccountRow; onAction: (pluginI
       </div>
       {row.active && (
         <div className="account-actions">
-          {signedIn ? (
+          {!signedIn && (
+            <button type="button" className="ds-btn ds-btn--primary ds-btn--sm" onClick={() => onAction(row.pluginId, "signIn")}>
+              {expired ? "Sign in again" : "Sign in"}
+            </button>
+          )}
+          {/* An expired account can be let go of too, not only renewed. */}
+          {(signedIn || expired) && (
             <button type="button" className="ds-btn ds-btn--secondary ds-btn--sm" onClick={() => onAction(row.pluginId, "signOut")}>
               Sign out
-            </button>
-          ) : (
-            <button type="button" className="ds-btn ds-btn--primary ds-btn--sm" onClick={() => onAction(row.pluginId, "signIn")}>
-              {account?.state === "expired" ? "Sign in again" : "Sign in"}
             </button>
           )}
         </div>

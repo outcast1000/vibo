@@ -945,6 +945,17 @@ export function usePlugins(
     [accountsLoad, writeAccounts],
   );
 
+  /** The host is about to run one of a plugin's UI actions for the user: when
+   *  it is the plugin's declared signOutAction, note it, so the `signedOut`
+   *  that follows is the user's sign-out and not an expired session. Every
+   *  host path that runs a plugin action calls this (dispatchUIAction, a
+   *  notification's button). */
+  const noteUserAction = useCallback((pluginId: string, manifest: PluginManifest, actionId: string) => {
+    if (declaredAccount(manifest.contributes)?.signOutAction === actionId) {
+      signOutStartedRef.current.set(pluginId, Date.now());
+    }
+  }, []);
+
   // Active IPC-timing bucket for the plugin currently inside its activate()
   // window (set only in debug mode). tapInvoke attributes each invoke()'s
   // wall-time to it; when null it's a pure passthrough (negligible overhead).
@@ -1604,6 +1615,7 @@ export function usePlugins(
                         console.error(`[plugin:${pluginId}] notification action ${a.id} has no handler`);
                         return;
                       }
+                      noteUserAction(pluginId, loaded.manifest, a.id);
                       try {
                         handler(undefined);
                       } catch (e) {
@@ -2863,7 +2875,7 @@ export function usePlugins(
         },
       };
     },
-    [currentTrackRef, playingRef, positionRef, queueRef, tapInvoke, syncScrobblerPluginIds, confirmProgramInstall, confirmDependencyRun, optionalGranted, reportAccount],
+    [currentTrackRef, playingRef, positionRef, queueRef, tapInvoke, syncScrobblerPluginIds, confirmProgramInstall, confirmDependencyRun, optionalGranted, reportAccount, noteUserAction],
   );
 
   // Line-by-line output from a streaming `plugin_exec`, routed to the plugin
@@ -3874,9 +3886,7 @@ export function usePlugins(
       if (!handler) return false;
       // The user signing out — from the plugin's own panel or from Settings —
       // so the `signedOut` that follows isn't read as an expired session.
-      if (declaredAccount(loaded.manifest.contributes)?.signOutAction === actionId) {
-        signOutStartedRef.current.set(pluginId, Date.now());
-      }
+      noteUserAction(pluginId, loaded.manifest, actionId);
       try {
         handler(data);
       } catch (e) {
@@ -3887,7 +3897,7 @@ export function usePlugins(
       }
       return true;
     },
-    [],
+    [noteUserAction],
   );
 
   const togglePlugin = useCallback(
