@@ -263,6 +263,12 @@ export interface PluginManifestHomeShelf {
   displayKind: HomeShelfDisplayKind;
   limit?: number;
   icon?: string;
+  /** Whether the shelf starts on Home for a user who never chose: `false`
+   *  leaves it off until they switch it on in Customize Home. Omitted = on.
+   *  Only a default — the user's own choice always wins. */
+  defaultVisible?: boolean;
+  /** One line under the shelf in Customize Home (plain text). */
+  description?: string;
 }
 
 /**
@@ -2041,6 +2047,10 @@ export interface PluginHomeAPI {
     displayKind: HomeShelfDisplayKind;
     limit?: number;
     icon?: string;
+    /** See PluginManifestHomeShelf.defaultVisible. */
+    defaultVisible?: boolean;
+    /** See PluginManifestHomeShelf.description. */
+    description?: string;
   }): () => void;
   unregisterShelf(shelfId: string): void;
   // Take over body-clicks on this shelf's cards. When a handler is registered,

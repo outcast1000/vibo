@@ -188,7 +188,7 @@ export interface ControlApiDeps {
     invokeInfoFetch: InvokeInfoFetch;
     pluginNames?: Map<string, string>;
     /** Plugin home shelves (merged manifest + runtime, e.g. Spotify sections). */
-    homeShelves: Array<{ pluginId: string; shelfId: string; title: string; displayKind: HomeShelfDisplayKind; limit: number }>;
+    homeShelves: Array<{ pluginId: string; shelfId: string; title: string; displayKind: HomeShelfDisplayKind; limit: number; defaultVisible?: boolean; description?: string }>;
     invokeHomeShelf: (pluginId: string, shelfId: string, limit: number) => Promise<HomeShelfResult>;
     invokeHomeShelfResolvePlay: (pluginId: string, shelfId: string, item: HomeShelfItem) => Promise<PluginTrack[]> | null;
     /** The user-visibility-filtered plugin context-menu items. */

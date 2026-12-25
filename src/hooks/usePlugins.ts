@@ -207,6 +207,7 @@ import {
 } from "../pluginWorker/permissions";
 import { isFirstParty, mainRealmVerdict } from "../utils/pluginTrust";
 import { deletePluginKeys, registerKeyed } from "../utils/registryOps";
+import { shelfPresentation } from "../utils/homeShelfDefaults";
 import { abortError, armFetchAbort, isFetchAborted } from "../utils/pluginFetchAbort";
 import { handlerKey, matchesProviderRef, parseProviderKey, providerKey, providerNames } from "../utils/providerKey";
 import { MERGED_PLUGINS_DONE_KEY, migrateMergedPlugins, providerRowsFor } from "../utils/mergedPlugins";
@@ -562,6 +563,8 @@ export function usePlugins(
     displayKind: HomeShelfDisplayKind;
     limit: number;
     icon?: string;
+    defaultVisible?: boolean;
+    description?: string;
   }>>([]);
   const [searchProviders, setSearchProviders] = useState<PluginSearchProvider[]>([]);
   const [manifestWebSearchProviders, setManifestWebSearchProviders] = useState<PluginWebSearchProvider[]>([]);
@@ -2212,6 +2215,8 @@ export function usePlugins(
             displayKind: HomeShelfDisplayKind;
             limit?: number;
             icon?: string;
+            defaultVisible?: boolean;
+            description?: string;
           }): () => void {
             const key = `${pluginId}:${descriptor.id}`;
             const entry = {
@@ -2221,6 +2226,7 @@ export function usePlugins(
               displayKind: descriptor.displayKind,
               limit: descriptor.limit ?? 20,
               icon: descriptor.icon,
+              ...shelfPresentation(descriptor),
             };
             return trackUnsubscribe(registerKeyed(dynamicHomeShelvesRef.current, key, entry, () => setDynamicShelvesVersion((v) => v + 1)));
           },
@@ -3462,6 +3468,7 @@ export function usePlugins(
                 displayKind: hs.displayKind,
                 limit: hs.limit ?? 20,
                 icon: hs.icon,
+                ...shelfPresentation(hs),
               });
             }
           }

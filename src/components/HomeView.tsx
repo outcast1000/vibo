@@ -24,6 +24,7 @@ import type { Collection } from "../types";
 import type { HoverPreviewSource } from "../hooks/useHoverStoryboard";
 import type { Storyboard } from "../utils/storyboard";
 import { CustomizeHomeModal, type CustomizeShelfRow } from "./CustomizeHomeModal";
+import { pluginShelfDefaults } from "../utils/homeShelfDefaults";
 import { buildHomeShelfMenuSpecs } from "../contextMenu/buildHomeShelfMenuSpecs";
 import { showNativeMenu } from "../nativeMenu";
 import { store } from "../store";
@@ -42,6 +43,8 @@ export interface HomeViewProps {
     title: string;
     displayKind: HomeShelfDisplayKind;
     limit: number;
+    defaultVisible?: boolean;
+    description?: string;
   }>;
   invokePluginShelf: (pluginId: string, shelfId: string, limit: number) => Promise<HomeShelfResult>;
   /** Plugin id → display name, for labelling plugin shelves in Customize. */
@@ -174,10 +177,13 @@ export function HomeView(props: HomeViewProps) {
     recentPlays: props.recentPlays,
   });
 
+  // The plugins' own on/off defaults, for shelves the user never toggled.
+  const shelfDefaults = useMemo(() => pluginShelfDefaults(props.pluginShelves), [props.pluginShelves]);
+
   function toggleShelf(id: string) {
     // Store the explicit opposite of the current effective visibility, so toggling
     // works whether the shelf was on/off by default or by a prior explicit setting.
-    setVisibility((prev) => ({ ...prev, [id]: !isShelfVisible(id, prev) }));
+    setVisibility((prev) => ({ ...prev, [id]: !isShelfVisible(id, prev, shelfDefaults) }));
   }
 
   // "Have we finished looking?" — the empty state must not flash in the gap
@@ -215,7 +221,7 @@ export function HomeView(props: HomeViewProps) {
   // Without this, toggling a shelf off leaves it on screen until the next
   // refresh (up to 24h later, or a manual ⟳), which reads as "Customize doesn't
   // do anything."
-  const visibleShelves = shelves.filter((s) => isShelfVisible(s.id, visibility));
+  const visibleShelves = shelves.filter((s) => isShelfVisible(s.id, visibility, shelfDefaults));
   const radioShelf = radioVisible && radioStations.length ? buildRadioShelf(radioStations) : null;
   const ordered = orderResolvedShelves(radioShelf ? [radioShelf, ...visibleShelves] : visibleShelves, shelfOrder);
   const [heroShelf, ...rowShelves] = ordered;
@@ -229,7 +235,7 @@ export function HomeView(props: HomeViewProps) {
     for (const d of BUILTIN_SHELF_DESCRIPTORS) rows.set(d.id, { id: d.id, title: d.title, description: d.description });
     for (const p of props.pluginShelves) {
       const id = shelfKey(p.pluginId, p.shelfId);
-      rows.set(id, { id, title: p.title, source: props.pluginNames[p.pluginId] ?? p.pluginId });
+      rows.set(id, { id, title: p.title, source: props.pluginNames[p.pluginId] ?? p.pluginId, ...(p.description ? { description: p.description } : {}) });
     }
     return completeShelfOrder(shelfOrder, pluginShelfIds)
       .map((id) => rows.get(id))
@@ -294,6 +300,7 @@ export function HomeView(props: HomeViewProps) {
         <CustomizeHomeModal
           shelves={customizeRows}
           visibility={visibility}
+          shelfDefaults={shelfDefaults}
           onReorder={reorderFromCustomize}
           onToggle={toggleShelf}
           onReset={resetCustomization}

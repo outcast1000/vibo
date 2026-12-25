@@ -9,6 +9,7 @@ import type {
 } from "../types/plugin";
 import { type RecentPlaySession, sessionKey, sessionSubtitle } from "../utils/recentPlays";
 import { store } from "../store";
+import { pluginShelfDefaults, type ShelfDefaults } from "../utils/homeShelfDefaults";
 import { readHomeSnapshot, writeHomeSnapshot } from "../utils/homeSnapshotFile";
 import { isVideoTrack } from "../utils";
 import { isLocalTrack, type PlaylistTrackRow } from "../queueEntry";
@@ -178,12 +179,16 @@ export function shelfDescriptionFor(id: string): string | undefined {
 }
 
 // Effective visibility for a shelf: an explicit user setting (true/false) wins;
-// otherwise fall back to the built-in default (plugin shelves default to visible).
-export function isShelfVisible(id: string, visibility: Record<string, boolean>): boolean {
+// otherwise the built-in default, then the plugin's own `defaultVisible`
+// (`pluginDefaults`, from `pluginShelfDefaults`), else visible. A caller that
+// can meet a plugin shelf must pass `pluginDefaults`, or a default-off plugin
+// shelf reads as on.
+export function isShelfVisible(id: string, visibility: Record<string, boolean>, pluginDefaults?: ShelfDefaults): boolean {
   const explicit = visibility[id];
   if (explicit !== undefined) return explicit;
   const d = BUILTIN_SHELF_DESCRIPTORS.find((x) => x.id === id);
-  return d ? d.defaultVisible : true;
+  if (d) return d.defaultVisible;
+  return pluginDefaults?.[id] ?? true;
 }
 
 // Drop built-in shelves (no pluginId) whose id is no longer a descriptor — a
@@ -279,7 +284,7 @@ export interface HomeShelfRosterEntry {
  *  The same rules the page uses: `mergeShelfOrder` + `completeShelfOrder` for
  *  the order, `isShelfVisible` for what is on screen. */
 export function homeShelfRoster(
-  pluginShelves: Array<{ pluginId: string; shelfId: string; title: string; displayKind: HomeShelfDisplayKind }>,
+  pluginShelves: Array<{ pluginId: string; shelfId: string; title: string; displayKind: HomeShelfDisplayKind; defaultVisible?: boolean; description?: string }>,
   visibility: Record<string, boolean>,
   savedOrder: string[] | null | undefined,
   pluginNames?: Map<string, string>,
@@ -288,12 +293,14 @@ export function homeShelfRoster(
   for (const d of BUILTIN_SHELF_DESCRIPTORS) {
     rows.set(d.id, { key: d.id, title: d.title, source: "builtin", description: d.description, shown: isShelfVisible(d.id, visibility), fetchable: false });
   }
+  const defaults = pluginShelfDefaults(pluginShelves);
   for (const p of pluginShelves) {
     const key = shelfKey(p.pluginId, p.shelfId);
     const name = pluginNames?.get(p.pluginId);
     rows.set(key, {
       key, title: p.title, source: p.pluginId, ...(name ? { sourceName: name } : {}),
-      displayKind: p.displayKind, shown: isShelfVisible(key, visibility), fetchable: true,
+      ...(p.description ? { description: p.description } : {}),
+      displayKind: p.displayKind, shown: isShelfVisible(key, visibility, defaults), fetchable: true,
     });
   }
   const order = savedOrder?.length ? mergeShelfOrder(savedOrder) : DEFAULT_SHELF_ORDER;
@@ -702,13 +709,14 @@ interface HomeSnapshot {
 // snapshot is otherwise fresh — e.g. right after installing a plugin from the
 // gallery, or toggling a never-fetched shelf on.
 export function findUnattemptedShelfKeys(
-  pluginShelves: Array<{ pluginId: string; shelfId: string }>,
+  pluginShelves: Array<{ pluginId: string; shelfId: string; defaultVisible?: boolean }>,
   visibility: Record<string, boolean>,
   attempted: Set<string>,
 ): string[] {
+  const defaults = pluginShelfDefaults(pluginShelves);
   return pluginShelves
     .map((p) => shelfKey(p.pluginId, p.shelfId))
-    .filter((id) => visibility[id] !== false && !attempted.has(id));
+    .filter((id) => isShelfVisible(id, visibility, defaults) && !attempted.has(id));
 }
 
 // Built-in shelves (excluding Radio, which isn't a resolver — its data is the
@@ -733,13 +741,14 @@ export function findUnattemptedBuiltInKeys(
 // it), is detected and re-fetched. `renderedIds` is the id set of the current
 // resolved shelves.
 export function findMissingRenderedShelfKeys(
-  pluginShelves: Array<{ pluginId: string; shelfId: string }>,
+  pluginShelves: Array<{ pluginId: string; shelfId: string; defaultVisible?: boolean }>,
   visibility: Record<string, boolean>,
   renderedIds: Set<string>,
 ): string[] {
+  const defaults = pluginShelfDefaults(pluginShelves);
   return pluginShelves
     .map((p) => shelfKey(p.pluginId, p.shelfId))
-    .filter((id) => isShelfVisible(id, visibility) && !renderedIds.has(id));
+    .filter((id) => isShelfVisible(id, visibility, defaults) && !renderedIds.has(id));
 }
 
 export interface ResolvedShelf {
@@ -792,6 +801,7 @@ export interface UseHomeOptions {
     title: string;
     displayKind: HomeShelfDisplayKind;
     limit: number;
+    defaultVisible?: boolean;
   }>;
   invokePluginShelf: (
     pluginId: string,
@@ -1322,8 +1332,9 @@ export function useHome(opts: UseHomeOptions) {
         fetch: (limit) => invokePluginShelf(p.pluginId, p.shelfId, limit),
       }));
 
+      const defaults = pluginShelfDefaults(pluginShelves);
       const all = [...builtIns, ...pluginResolvers]
-        .filter(r => isShelfVisible(r.id, visibility))
+        .filter(r => isShelfVisible(r.id, visibility, defaults))
         // Apply the user's shelf order; unplaced plugin shelves follow it.
         .sort((a, b) => rankShelf(a, shelfOrder) - rankShelf(b, shelfOrder));
       // Remember which resolvers we attempted this cycle so a later mount can

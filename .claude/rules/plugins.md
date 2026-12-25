@@ -239,7 +239,9 @@ At install, `install_gallery_plugin_by_update_url` reads the entry's `updateUrl`
       "title": "Shelf Title",
       "displayKind": "album-cards|artist-cards|playlist-cards|track-rows",
       "limit": 20,
-      "icon": "icon-name"
+      "icon": "icon-name",
+      "defaultVisible": true,
+      "description": "One line for Customize Home"
     }],
     "searchProviders": [{
       "id": "provider-id",
@@ -421,7 +423,7 @@ Top-level logger. Writes to the app's frontend log stream. Prefer this over `con
 
 ### api.home
 - `onFetchShelf(shelfId, handler)` — register a fetch handler for a shelf the plugin contributes (either via `contributes.homeShelves` in the manifest, or via `registerShelf` at runtime). Handler receives `(limit: number)` and returns `Promise<HomeShelfResult>`. Each handler call has a 5-second timeout — slow handlers are treated as `{ status: "error" }` for that cycle. Returns an unsubscriber.
-- `registerShelf(descriptor)` — register a shelf at runtime. `descriptor` is `{ id, title, displayKind, limit?, icon? }`. Use this when the set of shelves depends on user-specific state (e.g., one shelf per Spotify section). Returns an unsubscriber. The static manifest path is for shelves whose set is known at build time; runtime registration is for everything else.
+- `registerShelf(descriptor)` — register a shelf at runtime. `descriptor` is `{ id, title, displayKind, limit?, icon?, defaultVisible?, description? }` (the last two as in the manifest — see "Home Shelves"). Use this when the set of shelves depends on user-specific state (e.g., one shelf per Spotify section). Returns an unsubscriber. The static manifest path is for shelves whose set is known at build time; runtime registration is for everything else.
 - `unregisterShelf(shelfId)` — drop a runtime-registered shelf.
 - `onItemClick(shelfId, handler)` — take over body-clicks on this shelf's cards. Handler receives the clicked `HomeShelfItem`. When registered, the host calls it **instead of** the default click action (navigate-to-detail for `album-cards`/`artist-cards`, play for `playlist-cards`/`track-rows`) — use it to navigate into the plugin's own view (e.g. Spotify opens its playlist detail). Returns an unsubscriber. The play button on the card is unaffected; it always plays.
 - `onResolvePlay(shelfId, handler)` — resolve play tracks lazily. For a `playlist-cards` item whose `tracks` you supplied empty, register a resolver; when the user presses the card's play button the host runs `handler(item) => Promise<PluginTrack[]>` while what is playing keeps playing (the card, the queue panel and the bar show it loading), and the returned tracks replace the queue when they land. Use for plugins that fetch tracks on demand. Returns an unsubscriber.
@@ -836,6 +838,8 @@ Plugins contribute horizontal shelves to the Home page via `api.home`. Two paths
 
 - **Static (manifest):** `contributes.homeShelves[]` declares a fixed set known at build time. Each entry must still register a fetch handler via `api.home.onFetchShelf(shelfId, handler)`.
 - **Runtime:** `api.home.registerShelf(descriptor)` adds a shelf programmatically. Use this when the set depends on user-specific state — e.g., the Spotify plugin contributes one shelf per active section, and re-syncs them whenever the user adds or removes a section.
+
+**Starting on or off:** a shelf may declare `defaultVisible: false` (manifest entry or `registerShelf`) to start **off** for a user who never toggled it — it is then listed in Customize Home, ready to switch on. Omitted = on, as before. It is only a default: the user's own choice in `homeShelfVisibility` always wins, and a plugin can't change a built-in shelf's default (`isShelfVisible`'s order is user → built-in descriptor → plugin default → on). Flipping an existing shelf to `false` in an update hides it for every user who never touched it, so do that deliberately. Give such a shelf a `description` — one plain-text line (≤ 160 chars) shown under it in Customize Home, the only place a user will find an off shelf. Both are cleaned by `utils/homeShelfDefaults.ts` → `shelfPresentation` (non-boolean / empty values dropped) and passed around as `pluginShelfDefaults(...)`; a caller of `isShelfVisible` that can meet a plugin shelf must pass those defaults. Older hosts ignore both fields, so sending them needs no `minAppVersion` bump. Pinned by `__tests__/homeShelfDefaults.test.ts`.
 
 The merged manifest + runtime list is exposed by `usePlugins` as `homeShelves` and consumed by `useHome` (see `ui.md` "Home View"). Built-in shelves are listed first; plugin shelves follow.
 

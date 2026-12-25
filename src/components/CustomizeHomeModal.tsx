@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { isShelfVisible } from "../hooks/useHome";
+import type { ShelfDefaults } from "../utils/homeShelfDefaults";
 import { ToggleSwitch } from "./ToggleSwitch";
 import "./CustomizeHomeModal.css";
 
@@ -18,6 +19,9 @@ export interface CustomizeHomeModalProps {
   // the Home hero carousel, whichever kind it is.
   shelves: CustomizeShelfRow[];
   visibility: Record<string, boolean>;
+  /** Plugin shelves' own defaults (`pluginShelfDefaults`), for the switches
+   *  of shelves the user never toggled. */
+  shelfDefaults?: ShelfDefaults;
   onReorder: (orderedIds: string[]) => void;
   onToggle: (id: string) => void;
   onReset: () => void;
@@ -30,7 +34,7 @@ export function CustomizeHomeModal(props: CustomizeHomeModalProps) {
 
   const [query, setQuery] = useState("");
 
-  const visibleCount = order.filter((id) => isShelfVisible(id, props.visibility)).length;
+  const visibleCount = order.filter((id) => isShelfVisible(id, props.visibility, props.shelfDefaults)).length;
 
   const filteredOrder = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -156,7 +160,7 @@ export function CustomizeHomeModal(props: CustomizeHomeModalProps) {
             <div className="customize-home-empty">No shelves match "{query}"</div>
           )}
           {filteredOrder.map((id) => {
-            const visible = isShelfVisible(id, props.visibility);
+            const visible = isShelfVisible(id, props.visibility, props.shelfDefaults);
             const row = rowById.get(id);
             return (
               <div
