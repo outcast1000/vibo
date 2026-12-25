@@ -43,9 +43,19 @@ fn cover_path(profile_dir: &Path, name: &str) -> PathBuf {
     folder(profile_dir).join(name)
 }
 
-/// The cover file on disk, if any.
+/// The cover file on disk, if any. Normally only one exists, but a delete can
+/// fail (Windows refuses one while the webview holds the file open), so when
+/// both are there the newer one is the current play's.
 fn existing_cover(profile_dir: &Path) -> Option<&'static str> {
-    COVER_FILES.iter().copied().find(|name| cover_path(profile_dir, name).exists())
+    COVER_FILES
+        .iter()
+        .copied()
+        .filter_map(|name| {
+            let modified = std::fs::metadata(cover_path(profile_dir, name)).ok()?.modified().ok();
+            Some((name, modified))
+        })
+        .max_by_key(|(_, modified)| *modified)
+        .map(|(name, _)| name)
 }
 
 fn cover_name_for(ext: &str) -> &'static str {
@@ -338,7 +348,12 @@ pub fn set_cover(profile_dir: &Path, src: Option<&ImageSource>) -> Result<Option
 fn remove_covers(profile_dir: &Path, keep: Option<&str>) {
     for name in COVER_FILES {
         if Some(name) != keep {
-            let _ = std::fs::remove_file(cover_path(profile_dir, name));
+            match std::fs::remove_file(cover_path(profile_dir, name)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    log::warn!("main_playlist: couldn't remove old {}: {}", name, e);
+                }
+                _ => {}
+            }
         }
     }
 }
@@ -1016,6 +1031,21 @@ mod tests {
         write(t.path(), Some(&sample_manifest()), None).unwrap();
         set_cover(t.path(), Some(&svg_source(t.path()))).unwrap();
         assert_eq!(read(t.path()).unwrap().manifest.unwrap().cover, None);
+    }
+
+    #[test]
+    fn read_reports_the_newer_cover_when_an_old_one_could_not_be_removed() {
+        let t = tmp();
+        ensure_dirs(t.path()).unwrap();
+        let mut m = sample_manifest();
+        m.cover = Some("cover.jpg".into());
+        write(t.path(), Some(&m), None).unwrap();
+        // A stale cover.jpg the last save couldn't delete, then the current SVG.
+        std::fs::write(cover_file(t.path()), b"old").unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        std::fs::File::options().write(true).open(cover_file(t.path())).unwrap().set_modified(old).unwrap();
+        std::fs::write(cover_path(t.path(), "cover.svg"), SVG_LOGO).unwrap();
+        assert_eq!(read(t.path()).unwrap().manifest.unwrap().cover.as_deref(), Some("cover.svg"));
     }
 
     #[test]
