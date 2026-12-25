@@ -7,8 +7,14 @@ use std::path::{Path, PathBuf};
 
 const MANIFEST_FILE: &str = "manifest.json";
 const STATE_FILE: &str = "state.json";
-const COVER_FILE: &str = "cover.jpg";
+/// The cover's file names, one per stored kind. Only one exists at a time:
+/// an SVG stays an SVG (the asset protocol types a file by its extension, and
+/// WebKit draws SVG only when it is served as `image/svg+xml`), everything else
+/// is stored as `cover.jpg`. Rust names it; `read` reports which one exists.
+const COVER_FILES: [&str; 2] = ["cover.jpg", "cover.svg"];
 const THUMBS_DIR: &str = "thumbs";
+/// Extensions a stored image can have, as `image_bytes_for_store` names them.
+const STORED_EXTS: [&str; 2] = ["jpg", "svg"];
 
 fn folder(profile_dir: &Path) -> PathBuf {
     profile_dir.join("main-playlist")
@@ -17,17 +23,33 @@ fn folder(profile_dir: &Path) -> PathBuf {
 /// The on-disk thumbnail filename for a track key (its file URI). Rust is the
 /// single source of this name: the frontend learns it from the
 /// `main-playlist-thumb-ready` event, never recomputes it. See set_thumb.
-fn thumb_filename(key: &str) -> String {
-    format!("{}.jpg", canonical_slug(key))
+fn thumb_filename(key: &str, ext: &str) -> String {
+    format!("{}.{}", canonical_slug(key), ext)
 }
 
-fn thumb_file(profile_dir: &Path, key: &str) -> PathBuf {
-    folder(profile_dir).join(THUMBS_DIR).join(thumb_filename(key))
+fn thumb_file(profile_dir: &Path, key: &str, ext: &str) -> PathBuf {
+    folder(profile_dir).join(THUMBS_DIR).join(thumb_filename(key, ext))
 }
 
+/// The thumb already on disk for `key`, whichever kind it was stored as.
+fn existing_thumb(profile_dir: &Path, key: &str) -> Option<String> {
+    STORED_EXTS
+        .iter()
+        .find(|ext| thumb_file(profile_dir, key, ext).exists())
+        .map(|ext| thumb_filename(key, ext))
+}
 
-fn cover_file(profile_dir: &Path) -> PathBuf {
-    folder(profile_dir).join(COVER_FILE)
+fn cover_path(profile_dir: &Path, name: &str) -> PathBuf {
+    folder(profile_dir).join(name)
+}
+
+/// The cover file on disk, if any.
+fn existing_cover(profile_dir: &Path) -> Option<&'static str> {
+    COVER_FILES.iter().copied().find(|name| cover_path(profile_dir, name).exists())
+}
+
+fn cover_name_for(ext: &str) -> &'static str {
+    if ext == "svg" { "cover.svg" } else { "cover.jpg" }
 }
 
 
@@ -68,7 +90,17 @@ pub fn write(
 
 pub fn read(profile_dir: &Path) -> Result<MainPlaylistReadResult, String> {
     let f = folder(profile_dir);
-    let manifest = read_json::<BundleManifest>(&f.join(MANIFEST_FILE));
+    let mut manifest = read_json::<BundleManifest>(&f.join(MANIFEST_FILE));
+    // Rust names the cover: the manifest only says that the queue has one
+    // (older builds always wrote `cover.jpg`), so report the file that
+    // actually exists — an SVG logo is stored as `cover.svg`.
+    if let Some(m) = manifest.as_mut() {
+        if m.cover.is_some() {
+            if let Some(name) = existing_cover(profile_dir) {
+                m.cover = Some(name.to_string());
+            }
+        }
+    }
     let state = read_json::<MainPlaylistState>(&f.join(STATE_FILE));
     // Existence-check cached thumbs inline so the frontend can seed `thumbInfo`
     // synchronously with the restored queue (replaces the old post-restore
@@ -174,7 +206,9 @@ pub fn gc(profile_dir: &Path) -> Result<(), String> {
     if let Some(m) = &manifest {
         for t in &m.tracks {
             if let Some(file) = &t.file {
-                referenced.insert(thumb_filename(file));
+                for ext in STORED_EXTS {
+                    referenced.insert(thumb_filename(file, ext));
+                }
             }
         }
     }
@@ -204,25 +238,33 @@ fn resize_path_to_jpeg(path: &Path, max_dim: u32) -> Result<Vec<u8>, String> {
     resize_bytes_to_jpeg(&bytes, max_dim)
 }
 
-/// Largest WebP/GIF stored unconverted (see `image_bytes_for_store`).
+/// Largest WebP/GIF/SVG stored unconverted (see `image_bytes_for_store`).
 const PASSTHROUGH_MAX_BYTES: usize = 512 * 1024;
 
-/// The bytes to store for a cover or thumb: resized to JPEG when the `image`
-/// crate can decode it, else a WebP/GIF of modest size as-is — the webview
-/// renders by content, so a `.jpg` name holding WebP still displays. Same rule
-/// as `mixtape::archive_image`; the crate carries no webp/gif decoders, by
-/// decision.
-fn image_bytes_for_store(bytes: Vec<u8>, max_dim: u32) -> Result<Vec<u8>, String> {
+/// The bytes to store for a cover or thumb, and the extension to name them
+/// by: resized to JPEG when the `image` crate can decode it, else a WebP/GIF of
+/// modest size as-is under `.jpg` — the webview identifies raster images by
+/// content, so a `.jpg` name holding WebP still displays. Same rule as
+/// `mixtape::archive_image`; the crate carries no webp/gif decoders, by
+/// decision. An SVG (a station logo) is kept as is under `.svg`: WebKit draws
+/// SVG only when it is served as `image/svg+xml`, which the asset protocol
+/// decides from the extension. Shown only through `<img>`, where an SVG runs
+/// no script and loads nothing external.
+fn image_bytes_for_store(bytes: Vec<u8>, max_dim: u32) -> Result<(Vec<u8>, &'static str), String> {
     match resize_bytes_to_jpeg(&bytes, max_dim) {
-        Ok(out) => Ok(out),
-        Err(decode_err) => match crate::commands::sniff_image_ext(&bytes) {
-            Some("webp" | "gif") if bytes.len() <= PASSTHROUGH_MAX_BYTES => Ok(bytes),
-            _ => Err(decode_err),
-        },
+        Ok(out) => Ok((out, "jpg")),
+        Err(decode_err) if bytes.len() <= PASSTHROUGH_MAX_BYTES => {
+            match crate::commands::sniff_image_ext(&bytes) {
+                Some("webp" | "gif") => Ok((bytes, "jpg")),
+                _ if crate::commands::sniff_svg(&bytes) => Ok((bytes, "svg")),
+                _ => Err(decode_err),
+            }
+        }
+        Err(decode_err) => Err(decode_err),
     }
 }
 
-fn source_image_bytes(src: &ImageSource, max_dim: u32) -> Result<Vec<u8>, String> {
+fn source_image_bytes(src: &ImageSource, max_dim: u32) -> Result<(Vec<u8>, &'static str), String> {
     let bytes = match &src.path {
         Some(p) => std::fs::read(p).map_err(|e| format!("open image: {}", e))?,
         None => fetch_source_bytes(src)?,
@@ -285,57 +327,76 @@ fn if_current_cover(profile_dir: &Path, generation: u64, change: impl FnOnce() -
     change()
 }
 
-pub fn set_cover(profile_dir: &Path, src: Option<&ImageSource>) -> Result<(), String> {
+/// Store the queue's cover as `cover.jpg` or, for an SVG, `cover.svg`, and
+/// remove the other one. Answers the file name written (`None` when cleared,
+/// superseded, or the source is the cover itself).
+pub fn set_cover(profile_dir: &Path, src: Option<&ImageSource>) -> Result<Option<String>, String> {
     let generation = next_cover_generation(profile_dir);
     set_cover_as(profile_dir, src, generation)
 }
 
-fn set_cover_as(profile_dir: &Path, src: Option<&ImageSource>, generation: u64) -> Result<(), String> {
+fn remove_covers(profile_dir: &Path, keep: Option<&str>) {
+    for name in COVER_FILES {
+        if Some(name) != keep {
+            let _ = std::fs::remove_file(cover_path(profile_dir, name));
+        }
+    }
+}
+
+fn set_cover_as(profile_dir: &Path, src: Option<&ImageSource>, generation: u64) -> Result<Option<String>, String> {
     ensure_dirs(profile_dir)?;
-    let cover_path = cover_file(profile_dir);
-    let remove = || {
-        let _ = std::fs::remove_file(&cover_path);
+    let remove_all = || {
+        remove_covers(profile_dir, None);
         Ok(())
     };
 
     let Some(src) = src else {
-        return if_current_cover(profile_dir, generation, remove);
+        if_current_cover(profile_dir, generation, remove_all)?;
+        return Ok(None);
     };
 
-    // Skip if source path is the cover file itself (restored context)
+    // Skip if source path is a cover file itself (restored context)
     if let Some(p) = &src.path {
-        if Path::new(p) == cover_path {
-            return Ok(());
+        if COVER_FILES.iter().any(|name| Path::new(p) == cover_path(profile_dir, name)) {
+            return Ok(None);
         }
     }
 
     // A cover that can't be fetched or decoded (a dead station logo) must not
-    // leave the previous play's cover behind: the manifest still names
-    // `cover.jpg`, so a restored queue would show another play's picture.
+    // leave the previous play's cover behind: the manifest still says the
+    // queue has one, so a restored queue would show another play's picture.
     match source_image_bytes(src, COVER_MAX_DIM) {
-        Ok(bytes) => if_current_cover(profile_dir, generation, || atomic_write(&cover_path, &bytes)),
+        Ok((bytes, ext)) => {
+            let name = cover_name_for(ext);
+            let mut written = false;
+            if_current_cover(profile_dir, generation, || {
+                atomic_write(&cover_path(profile_dir, name), &bytes)?;
+                remove_covers(profile_dir, Some(name));
+                written = true;
+                Ok(())
+            })?;
+            Ok(written.then(|| name.to_string()))
+        }
         Err(e) => {
-            if_current_cover(profile_dir, generation, remove)?;
+            if_current_cover(profile_dir, generation, remove_all)?;
             Err(e)
         }
     }
 }
 
 /// Ensure a thumbnail exists for `key` and return its on-disk filename
-/// (`canonical_slug(key).jpg`). Returns the name in BOTH the freshly-written
+/// (`canonical_slug(key).jpg`, or `.svg` for an SVG source). Returns the name in BOTH the freshly-written
 /// and already-exists branches so the caller can always relay it to the
 /// frontend via `main-playlist-thumb-ready` — the frontend never computes this
 /// name itself.
 pub fn set_thumb(profile_dir: &Path, key: &str, src: &ImageSource) -> Result<String, String> {
     ensure_dirs(profile_dir)?;
-    let filename = thumb_filename(key);
-    let dest = thumb_file(profile_dir, key);
-    if dest.exists() {
+    if let Some(filename) = existing_thumb(profile_dir, key) {
         return Ok(filename);
     }
-    let bytes = source_image_bytes(src, THUMB_MAX_DIM)?;
-    atomic_write(&dest, &bytes)?;
-    Ok(filename)
+    let (bytes, ext) = source_image_bytes(src, THUMB_MAX_DIM)?;
+    atomic_write(&thumb_file(profile_dir, key, ext), &bytes)?;
+    Ok(thumb_filename(key, ext))
 }
 
 /// The video-file counterpart of `set_thumb`: extract ONE frame from a local
@@ -347,11 +408,11 @@ pub fn set_thumb(profile_dir: &Path, key: &str, src: &ImageSource) -> Result<Str
 /// stays quiet, exactly like the storyboard path.
 pub fn set_thumb_from_video(profile_dir: &Path, key: &str, video_path: &Path) -> Result<Option<String>, String> {
     ensure_dirs(profile_dir)?;
-    let filename = thumb_filename(key);
-    let dest = thumb_file(profile_dir, key);
-    if dest.exists() {
+    if let Some(filename) = existing_thumb(profile_dir, key) {
         return Ok(Some(filename));
     }
+    let filename = thumb_filename(key, "jpg");
+    let dest = thumb_file(profile_dir, key, "jpg");
     if !crate::video_frames::is_ffmpeg_available() {
         return Ok(None);
     }
@@ -388,7 +449,9 @@ pub fn set_thumb_from_video(profile_dir: &Path, key: &str, video_path: &Path) ->
 }
 
 pub fn remove_thumb(profile_dir: &Path, key: &str) -> Result<(), String> {
-    let _ = std::fs::remove_file(thumb_file(profile_dir, key));
+    for ext in STORED_EXTS {
+        let _ = std::fs::remove_file(thumb_file(profile_dir, key, ext));
+    }
     Ok(())
 }
 
@@ -399,14 +462,7 @@ pub fn remove_thumb(profile_dir: &Path, key: &str) -> Result<(), String> {
 /// no thumb on disk are omitted (they fall back to the live entity-image chain).
 pub fn existing_thumbs(profile_dir: &Path, keys: &[String]) -> Vec<(String, String)> {
     keys.iter()
-        .filter_map(|key| {
-            let filename = thumb_filename(key);
-            if thumb_file(profile_dir, key).exists() {
-                Some((key.clone(), filename))
-            } else {
-                None
-            }
-        })
+        .filter_map(|key| existing_thumb(profile_dir, key).map(|filename| (key.clone(), filename)))
         .collect()
 }
 
@@ -417,6 +473,24 @@ mod tests {
 
     fn tmp() -> tempfile::TempDir {
         tempfile::tempdir().expect("tempdir")
+    }
+
+    fn cover_file(profile_dir: &Path) -> PathBuf {
+        cover_path(profile_dir, "cover.jpg")
+    }
+
+    const SVG_LOGO: &[u8] = b"\xEF\xBB\xBF\n  <?xml version=\"1.0\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><rect width=\"10\" height=\"10\"/></svg>";
+
+    fn svg_source(dir: &Path) -> ImageSource {
+        let src = dir.join("logo-header.svg");
+        std::fs::write(&src, SVG_LOGO).unwrap();
+        ImageSource { path: Some(src.to_string_lossy().into()), url: None }
+    }
+
+    fn jpg_source(dir: &Path) -> ImageSource {
+        let src = dir.join("src.jpg");
+        image::ImageBuffer::from_pixel(1u32, 1u32, image::Rgb([255u8, 255u8, 255u8])).save(&src).unwrap();
+        ImageSource { path: Some(src.to_string_lossy().into()), url: None }
     }
 
     #[test]
@@ -653,7 +727,7 @@ mod tests {
         use crate::models::BundleTrack;
         let t = tmp();
         ensure_dirs(t.path()).unwrap();
-        let keep = thumb_filename("spotify://keep");
+        let keep = thumb_filename("spotify://keep", "jpg");
         std::fs::write(folder(t.path()).join(THUMBS_DIR).join(&keep), b"x").unwrap();
         std::fs::write(folder(t.path()).join(THUMBS_DIR).join("orphan.jpg"), b"x").unwrap();
         let mut m = sample_manifest();
@@ -682,7 +756,7 @@ mod tests {
         ensure_dirs(t.path()).unwrap();
         // Write a thumb for one URI; leave the other absent.
         let present = "spotify://Björk-track";
-        let fname = thumb_filename(present);
+        let fname = thumb_filename(present, "jpg");
         std::fs::write(folder(t.path()).join(THUMBS_DIR).join(&fname), b"x").unwrap();
         let keys = vec![present.to_string(), "tidal://missing".to_string()];
         let got = existing_thumbs(t.path(), &keys);
@@ -805,7 +879,7 @@ mod tests {
         image::ImageBuffer::from_pixel(1u32, 1u32, image::Rgb([0u8, 0u8, 0u8])).save(&src).unwrap();
         ensure_dirs(t.path()).unwrap();
         set_thumb(t.path(), "lib:42", &ImageSource { path: Some(src.to_string_lossy().into()), url: None }).unwrap();
-        assert!(thumb_file(t.path(), "lib:42").exists());
+        assert!(thumb_file(t.path(), "lib:42", "jpg").exists());
     }
 
     #[test]
@@ -817,7 +891,7 @@ mod tests {
         let misnamed = t.path().join("track-1.jpg");
         std::fs::rename(&png, &misnamed).unwrap();
         set_thumb(t.path(), "spotify://a", &ImageSource { path: Some(misnamed.to_string_lossy().into()), url: None }).unwrap();
-        let out = std::fs::read(thumb_file(t.path(), "spotify://a")).unwrap();
+        let out = std::fs::read(thumb_file(t.path(), "spotify://a", "jpg")).unwrap();
         assert!(out.starts_with(&[0xFF, 0xD8, 0xFF]), "re-encoded as JPEG");
     }
 
@@ -830,7 +904,7 @@ mod tests {
         let src = t.path().join("track-2.jpg");
         std::fs::write(&src, &webp).unwrap();
         set_thumb(t.path(), "spotify://b", &ImageSource { path: Some(src.to_string_lossy().into()), url: None }).unwrap();
-        assert_eq!(std::fs::read(thumb_file(t.path(), "spotify://b")).unwrap(), webp);
+        assert_eq!(std::fs::read(thumb_file(t.path(), "spotify://b", "jpg")).unwrap(), webp);
     }
 
     #[test]
@@ -839,7 +913,7 @@ mod tests {
         let src = t.path().join("junk.jpg");
         std::fs::write(&src, b"not an image").unwrap();
         assert!(set_thumb(t.path(), "spotify://c", &ImageSource { path: Some(src.to_string_lossy().into()), url: None }).is_err());
-        assert!(!thumb_file(t.path(), "spotify://c").exists());
+        assert!(!thumb_file(t.path(), "spotify://c", "jpg").exists());
     }
 
     #[test]
@@ -850,10 +924,10 @@ mod tests {
         ensure_dirs(t.path()).unwrap();
         let s = ImageSource { path: Some(src.to_string_lossy().into()), url: None };
         set_thumb(t.path(), "lib:42", &s).unwrap();
-        let m1 = std::fs::metadata(thumb_file(t.path(), "lib:42")).unwrap().modified().unwrap();
+        let m1 = std::fs::metadata(thumb_file(t.path(), "lib:42", "jpg")).unwrap().modified().unwrap();
         std::thread::sleep(std::time::Duration::from_millis(20));
         set_thumb(t.path(), "lib:42", &s).unwrap();
-        let m2 = std::fs::metadata(thumb_file(t.path(), "lib:42")).unwrap().modified().unwrap();
+        let m2 = std::fs::metadata(thumb_file(t.path(), "lib:42", "jpg")).unwrap().modified().unwrap();
         assert_eq!(m1, m2, "thumb should not be rewritten when file already exists");
     }
 
@@ -862,8 +936,113 @@ mod tests {
         let t = tmp();
         ensure_dirs(t.path()).unwrap();
         remove_thumb(t.path(), "missing").unwrap(); // no error
-        std::fs::write(thumb_file(t.path(), "lib:1"), b"x").unwrap();
+        std::fs::write(thumb_file(t.path(), "lib:1", "jpg"), b"x").unwrap();
         remove_thumb(t.path(), "lib:1").unwrap();
-        assert!(!thumb_file(t.path(), "lib:1").exists());
+        assert!(!thumb_file(t.path(), "lib:1", "jpg").exists());
+    }
+
+    #[test]
+    fn an_svg_cover_is_stored_as_cover_svg_and_replaces_the_jpg() {
+        let t = tmp();
+        ensure_dirs(t.path()).unwrap();
+        assert_eq!(set_cover(t.path(), Some(&jpg_source(t.path()))).unwrap().as_deref(), Some("cover.jpg"));
+        assert_eq!(set_cover(t.path(), Some(&svg_source(t.path()))).unwrap().as_deref(), Some("cover.svg"));
+        assert_eq!(std::fs::read(cover_path(t.path(), "cover.svg")).unwrap(), SVG_LOGO);
+        assert!(!cover_file(t.path()).exists());
+        // And back: a raster cover removes the SVG.
+        assert_eq!(set_cover(t.path(), Some(&jpg_source(t.path()))).unwrap().as_deref(), Some("cover.jpg"));
+        assert!(cover_file(t.path()).exists());
+        assert!(!cover_path(t.path(), "cover.svg").exists());
+    }
+
+    #[test]
+    fn a_failed_or_cleared_cover_removes_an_svg_cover_too() {
+        let t = tmp();
+        ensure_dirs(t.path()).unwrap();
+        set_cover(t.path(), Some(&svg_source(t.path()))).unwrap();
+        let dead = ImageSource { path: Some(t.path().join("gone.svg").to_string_lossy().into()), url: None };
+        assert!(set_cover(t.path(), Some(&dead)).is_err());
+        assert!(existing_cover(t.path()).is_none());
+
+        set_cover(t.path(), Some(&svg_source(t.path()))).unwrap();
+        set_cover(t.path(), None).unwrap();
+        assert!(existing_cover(t.path()).is_none());
+    }
+
+    #[test]
+    fn set_cover_skips_when_source_is_the_svg_cover_itself() {
+        let t = tmp();
+        ensure_dirs(t.path()).unwrap();
+        set_cover(t.path(), Some(&svg_source(t.path()))).unwrap();
+        let own = ImageSource { path: Some(cover_path(t.path(), "cover.svg").to_string_lossy().into()), url: None };
+        assert_eq!(set_cover(t.path(), Some(&own)).unwrap(), None);
+        assert!(cover_path(t.path(), "cover.svg").exists());
+    }
+
+    #[test]
+    fn an_svg_over_the_cap_is_refused() {
+        let t = tmp();
+        let mut big = b"<svg xmlns=\"http://www.w3.org/2000/svg\">".to_vec();
+        big.resize(PASSTHROUGH_MAX_BYTES + 1, b' ');
+        big.extend_from_slice(b"</svg>");
+        let src = t.path().join("big.svg");
+        std::fs::write(&src, &big).unwrap();
+        let s = ImageSource { path: Some(src.to_string_lossy().into()), url: None };
+        assert!(set_cover(t.path(), Some(&s)).is_err());
+        assert!(set_thumb(t.path(), "radio://big", &s).is_err());
+        assert!(existing_cover(t.path()).is_none());
+        assert!(existing_thumb(t.path(), "radio://big").is_none());
+    }
+
+    #[test]
+    fn read_reports_the_cover_file_that_exists() {
+        let t = tmp();
+        ensure_dirs(t.path()).unwrap();
+        let mut m = sample_manifest();
+        // Older builds always wrote `cover.jpg` here.
+        m.cover = Some("cover.jpg".into());
+        write(t.path(), Some(&m), None).unwrap();
+        set_cover(t.path(), Some(&svg_source(t.path()))).unwrap();
+        assert_eq!(read(t.path()).unwrap().manifest.unwrap().cover.as_deref(), Some("cover.svg"));
+
+        set_cover(t.path(), Some(&jpg_source(t.path()))).unwrap();
+        assert_eq!(read(t.path()).unwrap().manifest.unwrap().cover.as_deref(), Some("cover.jpg"));
+
+        // No cover on disk: the manifest's name stands (the placeholder shows).
+        set_cover(t.path(), None).unwrap();
+        assert_eq!(read(t.path()).unwrap().manifest.unwrap().cover.as_deref(), Some("cover.jpg"));
+
+        // A manifest without a cover gets none, whatever is on disk.
+        write(t.path(), Some(&sample_manifest()), None).unwrap();
+        set_cover(t.path(), Some(&svg_source(t.path()))).unwrap();
+        assert_eq!(read(t.path()).unwrap().manifest.unwrap().cover, None);
+    }
+
+    #[test]
+    fn an_svg_thumb_is_stored_found_kept_and_removed() {
+        let t = tmp();
+        ensure_dirs(t.path()).unwrap();
+        let key = "radio://kexp";
+        let name = set_thumb(t.path(), key, &svg_source(t.path())).unwrap();
+        assert_eq!(name, thumb_filename(key, "svg"));
+        assert_eq!(std::fs::read(thumb_file(t.path(), key, "svg")).unwrap(), SVG_LOGO);
+        assert!(!thumb_file(t.path(), key, "jpg").exists());
+
+        // Already there: named, not rewritten as a .jpg.
+        assert_eq!(set_thumb(t.path(), key, &jpg_source(t.path())).unwrap(), name);
+        assert!(!thumb_file(t.path(), key, "jpg").exists());
+
+        assert_eq!(existing_thumbs(t.path(), &[key.to_string()]), vec![(key.to_string(), name.clone())]);
+
+        let mut m = sample_manifest();
+        m.tracks = vec![referenced_track(key)];
+        write(t.path(), Some(&m), None).unwrap();
+        std::fs::write(folder(t.path()).join(THUMBS_DIR).join("orphan.svg"), b"x").unwrap();
+        gc(t.path()).unwrap();
+        assert!(thumb_file(t.path(), key, "svg").exists(), "gc keeps a live .svg thumb");
+        assert!(!folder(t.path()).join(THUMBS_DIR).join("orphan.svg").exists());
+
+        remove_thumb(t.path(), key).unwrap();
+        assert!(existing_thumb(t.path(), key).is_none());
     }
 }

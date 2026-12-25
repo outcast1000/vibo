@@ -144,6 +144,9 @@ export function buildManifest(queue: QueueTrack[], context: PlaylistContext | nu
     metadata,
     created_at: new Date().toISOString(),
     created_by: null,
+    // A marker that the queue has a cover, not its file name: Rust stores it
+    // as `cover.jpg` or `cover.svg` (an SVG station logo) and
+    // `main_playlist_read` reports the one that exists.
     cover: context?.imagePath ? "cover.jpg" : null,
     tracks: queue.map(t => ({
       title: t.title,
