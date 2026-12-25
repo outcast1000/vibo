@@ -1,7 +1,7 @@
 {
   "id": "lastfm",
   "name": "Last.fm",
-  "version": "1.11.7",
+  "version": "1.12.0",
   "author": "Vibo",
   "description": "Scrobbling, now playing, history import, and metadata from Last.fm",
   "icon": "M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9z",
@@ -39,13 +39,17 @@
           "name": "account_status",
           "readOnly": true,
           "description": "Whether Last.fm is connected, and as which username",
-          "categories": ["info"]
+          "categories": [
+            "info"
+          ]
         },
         {
           "name": "recent_scrobbles",
           "readOnly": true,
           "description": "The user's latest scrobbles from their Last.fm account — includes plays from OTHER devices/apps, unlike the local history",
-          "categories": ["info"],
+          "categories": [
+            "info"
+          ],
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -60,7 +64,9 @@
           "name": "top_charts",
           "readOnly": true,
           "description": "The user's personal Last.fm charts (account-wide, cross-device)",
-          "categories": ["info"],
+          "categories": [
+            "info"
+          ],
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -213,6 +219,11 @@
       "id": "lastfm-settings",
       "label": "Last.fm",
       "order": 40
+    },
+    "account": {
+      "label": "Last.fm",
+      "signInAction": "lastfm-connect",
+      "signOutAction": "lastfm-disconnect"
     }
   }
 }

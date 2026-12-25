@@ -16,6 +16,8 @@ import type { InstallProgress } from "../hooks/useDependencies";
 import { bitPerfectBlockers, isBitPerfect } from "../utils/bitPerfect";
 import { trashLabel } from "../utils";
 import { SECTION_TABS, type SettingsTab } from "../utils/settingsSections";
+import { AccountsSettings } from "./AccountsSettings";
+import type { AccountRow } from "../utils/pluginAccounts";
 import { LINKS } from "../constants/links";
 import { scrollLineToCenter } from "../utils/lyrics";
 import { ZOOM_PRESET_OPTIONS } from "../utils/zoom";
@@ -1610,6 +1612,9 @@ interface SettingsPanelProps {
   scrobblerStatuses: ScrobblerStatuses;
   /** Scrobblers that start off until turned on (manifest `scrobbler.defaultEnabled`). */
   scrobbleDefaults: ScrobbleDefaults;
+  /** Settings → General → Accounts: plugins that declare `contributes.account`. */
+  accountRows: AccountRow[];
+  onAccountAction: (pluginId: string, which: "signIn" | "signOut") => void;
   videoStoryboards: boolean;
   onVideoStoryboardsChange: (enabled: boolean) => void;
   radioOptions: RadioOptions;
@@ -1744,6 +1749,8 @@ export function SettingsPanel({
   scrobblers,
   scrobblerStatuses,
   scrobbleDefaults,
+  accountRows,
+  onAccountAction,
   videoStoryboards,
   onVideoStoryboardsChange,
   radioOptions,
@@ -2030,6 +2037,8 @@ export function SettingsPanel({
                     </div>
                   </div>
                 </div>
+
+                <AccountsSettings rows={accountRows} onAction={onAccountAction} />
 
                 <div className="settings-group">
                   <div className="settings-group-title">Window</div>

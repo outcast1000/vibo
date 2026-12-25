@@ -16,6 +16,8 @@ export const SECTION_TABS: Record<string, SettingsTab> = {
   "player-bar": "playback",
   // The update notice banner's "Details" lands here.
   "app-update": "general",
+  // Plugin accounts (contributes.account).
+  "accounts": "general",
   "control-api": "ai",
   // The assistant activity pill's "Open full log" lands here.
   "assistant-activity": "ai",

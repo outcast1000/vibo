@@ -99,6 +99,14 @@ Complete reference of all functions and events available to Vibo plugins via the
 | `getLocalCollections()` | Get all local collections (id, name, path) | **auto-tagger** — lists collections for analysis scope selection |
 | `requestAdd(source)` | Open the app's prefilled Add Server / Add Music Source dialog (user confirms; no permission) | **community** — Servers tab |
 
+## `api.account` — The Plugin's Account on Its Service
+
+Declare it first — `"contributes": { "account": { "label": "Last.fm", "signInAction": "lastfm-connect", "signOutAction": "lastfm-disconnect" } }` (the two actions are the plugin's own `api.ui.onAction` handlers, run by Settings → General → Accounts' Sign in / Sign out). Vibo Mobile hosts the same contract.
+
+| API | Description | Used By |
+|-----|-------------|---------|
+| `set(state)` | Report the account: `{ state: "signedIn", user: { name, avatarUrl?, url? } }`, `{ state: "signedOut" }` or `{ state: "expired", user?, message? }`. Call it at activation after reading the stored session, and on every change. The host keeps the last state across runs; a `signedOut` that doesn't follow the plugin's `signOutAction` is kept as `expired`. Throws without `contributes.account`. No permission; feature-detect `api.account && api.account.set` | **lastfm**, **community** |
+
 ## `api.playlists` — Playlist Management
 
 | API | Description | Used By |
@@ -169,7 +177,7 @@ Keyed by title + artist (accent/case-insensitive), so a sheet follows the song o
 
 ## Summary
 
-- **15 namespaces**, ~73 methods/events
+- **16 namespaces**, ~74 methods/events
 - Heaviest consumers: **lastfm** (scrobbling + 9 info types + OAuth + history import), **spotify-browse** (web scraping + playback + playlists + scheduling + caching)
 - Image-only plugins (audiodb, deezer, itunes, musicbrainz) are minimal: just `network.fetch` + `imageProviders.onFetch`
 - Lyrics plugins (lrclib, lyrics-ovh, lyrics-search) use `informationTypes.onFetch("lyrics")` + `network.fetch`

@@ -15,6 +15,9 @@ function activate(api) {
     apiSecret: null,
     sessionKey: null,
     username: null,
+    // The profile picture (user.getInfo), kept with the session for the host's
+    // Accounts list.
+    avatarUrl: null,
     importing: false,
     importCancelled: false,
     autoImportEnabled: false,
@@ -239,7 +242,7 @@ function activate(api) {
       if (data.error) {
         if (data.error === 9 || data.error === 14) {
           console.warn("[lastfm] Auth error, disconnecting");
-          disconnect();
+          disconnect("Last.fm ended the session (error " + data.error + ") — connect again");
           renderSettings();
         }
         throw new Error("Last.fm error " + data.error + ": " + (data.message || "Unknown"));
@@ -302,12 +305,15 @@ function activate(api) {
       }
       state.sessionKey = data.session.key;
       state.username = data.session.name;
+      state.avatarUrl = null;
       return api.storage.set("lastfm_session", {
         sessionKey: state.sessionKey,
         username: state.username,
       });
     }).then(function () {
       console.log("[lastfm] Authenticated as", state.username);
+      reportSignedIn();
+      fetchAvatar();
       renderSettings();
     }).catch(function (err) {
       console.error("[lastfm] Auth failed:", err);
@@ -315,12 +321,80 @@ function activate(api) {
     });
   }
 
-  function disconnect() {
+  // expiredMessage: Last.fm rejected the session (error 9/14) — the user
+  // didn't sign out, so the host shows it as expired, not signed out.
+  function disconnect(expiredMessage) {
+    var user = state.username ? accountUser() : null;
     state.sessionKey = null;
     state.username = null;
+    state.avatarUrl = null;
     stopAutoImport();
     api.storage.delete("lastfm_session");
     api.storage.delete("lastfm_auto_import");
+    if (expiredMessage) {
+      var expired = { state: "expired", message: expiredMessage };
+      if (user) expired.user = user;
+      reportAccount(expired);
+    } else {
+      reportAccount({ state: "signedOut" });
+    }
+  }
+
+  // ===== Account (api.account: the host's Accounts list) =====
+  // Hosts without api.account (older desktop builds) skip all of this.
+
+  function reportAccount(account) {
+    if (!api.account || !api.account.set) return;
+    try {
+      var r = api.account.set(account);
+      if (r && typeof r.catch === "function") {
+        r.catch(function (e) { console.error("[lastfm] account.set failed:", e); });
+      }
+    } catch (e) {
+      console.error("[lastfm] account.set failed:", e);
+    }
+  }
+
+  function accountUser() {
+    var user = { name: state.username, url: "https://www.last.fm/user/" + encodeURIComponent(state.username) };
+    if (state.avatarUrl) user.avatarUrl = state.avatarUrl;
+    return user;
+  }
+
+  function reportSignedIn() {
+    if (state.sessionKey && state.username) reportAccount({ state: "signedIn", user: accountUser() });
+  }
+
+  // Last.fm's image list runs small → extralarge; take the largest it has.
+  function largestImage(images) {
+    if (!Array.isArray(images)) return null;
+    var best = null;
+    for (var i = 0; i < images.length; i++) {
+      var url = images[i] && images[i]["#text"];
+      if (typeof url === "string" && /^https?:\/\//.test(url)) best = url;
+    }
+    return best;
+  }
+
+  // One user.getInfo for the profile picture, kept with the session so the
+  // next start doesn't ask again.
+  function fetchAvatar() {
+    if (!state.username || !api.account || !api.account.set) return Promise.resolve();
+    var name = state.username;
+    return lastfmGet("user.getInfo", [["user", name]]).then(function (data) {
+      if (state.username !== name) return;
+      var url = largestImage(data && data.user && data.user.image);
+      if (!url || url === state.avatarUrl) return;
+      state.avatarUrl = url;
+      reportSignedIn();
+      return api.storage.set("lastfm_session", {
+        sessionKey: state.sessionKey,
+        username: state.username,
+        avatarUrl: url,
+      });
+    }).catch(function (e) {
+      console.error("[lastfm] Couldn't read the profile picture:", e);
+    });
   }
 
   // Deep link handler
@@ -2374,6 +2448,11 @@ function activate(api) {
     if (session && session.sessionKey && session.username) {
       state.sessionKey = session.sessionKey;
       state.username = session.username;
+      state.avatarUrl = typeof session.avatarUrl === "string" ? session.avatarUrl : null;
+      reportSignedIn();
+      if (!state.avatarUrl) fetchAvatar();
+    } else {
+      reportAccount({ state: "signedOut" });
     }
 
     // Restore auto-import settings

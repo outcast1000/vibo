@@ -6,6 +6,16 @@ import { subscribe, safeUnlisten } from "../utils/tauriEvents";
 import { isExperimental, pluginIncompatibility } from "../utils/pluginStability";
 import { enableNewBuiltins, SEEN_BUILTIN_PLUGINS_KEY } from "../utils/newBuiltinPlugins";
 import { recordPluginLog } from "../utils/pluginLog";
+import {
+  PLUGIN_ACCOUNTS_KEY,
+  checkAccountReport,
+  coercePluginAccounts,
+  declaredAccount,
+  nextAccount,
+  parseAccountState,
+  sameAccount,
+  type PluginAccounts,
+} from "../utils/pluginAccounts";
 import { pluginItemIconPath } from "../utils/pluginIconPath";
 import { foldHeaderPairs, setCookieValues, type PluginHeaderPairs } from "../utils/pluginFetchHeaders";
 import {
@@ -884,6 +894,71 @@ export function usePlugins(
     [],
   );
 
+  // Plugin accounts (`api.account.set`, utils/pluginAccounts.ts): the last
+  // state each plugin reported, persisted so Settings → Accounts draws the
+  // last known user before the plugin starts. Reads wait for the saved map,
+  // so a plugin reporting during activation can't be overwritten by it.
+  const [accounts, setAccounts] = useState<PluginAccounts>({});
+  const accountsRef = useRef<PluginAccounts>({});
+  // When the host last ran each plugin's declared signOutAction (unix ms):
+  // a `signedOut` within USER_SIGN_OUT_WINDOW_MS of it is the user's own.
+  const signOutStartedRef = useRef<Map<string, number>>(new Map());
+  // Read on mount, ahead of the plugin load (which waits on startupReady);
+  // reports await `accountsLoad.promise`.
+  const [accountsLoad] = useState(() => {
+    let resolve: () => void = () => {};
+    const promise = new Promise<void>((r) => { resolve = r; });
+    return { promise, resolve };
+  });
+  useEffect(() => {
+    store
+      .get<unknown>(PLUGIN_ACCOUNTS_KEY)
+      .then((saved) => {
+        // A report that landed first wins over the saved copy of the same plugin.
+        const merged = { ...coercePluginAccounts(saved), ...accountsRef.current };
+        accountsRef.current = merged;
+        setAccounts(merged);
+      })
+      .catch((e) => console.error("Failed to read plugin accounts:", e))
+      .finally(accountsLoad.resolve);
+  }, [accountsLoad]);
+
+  const writeAccounts = useCallback((next: PluginAccounts) => {
+    accountsRef.current = next;
+    setAccounts(next);
+    store.set(PLUGIN_ACCOUNTS_KEY, next).catch((e) => console.error("Failed to persist plugin accounts:", e));
+  }, []);
+
+  const reportAccount = useCallback(
+    async (pluginId: string, raw: unknown) => {
+      const incoming = parseAccountState(raw);
+      await accountsLoad.promise;
+      const now = Date.now();
+      const signOutStartedAt = signOutStartedRef.current.get(pluginId) ?? null;
+      const prev = accountsRef.current[pluginId];
+      const next = nextAccount(prev, incoming, { now, signOutStartedAt });
+      // Only the signedOut that answers it ends a user sign-out: a signedIn
+      // still in flight (Last.fm's late avatar update) must not cancel it.
+      if (incoming.state === "signedOut") signOutStartedRef.current.delete(pluginId);
+      if (sameAccount(prev, next)) return;
+      recordPluginLog("debug", `account: ${next.state}${next.user ? ` (${next.user.name})` : ""}`, pluginId);
+      writeAccounts({ ...accountsRef.current, [pluginId]: next });
+    },
+    [accountsLoad, writeAccounts],
+  );
+
+  /** The host is about to run one of a plugin's UI actions for the user: when
+   *  it is the plugin's declared signOutAction, note it, so the `signedOut`
+   *  that follows is the user's sign-out and not an expired session. Every
+   *  host path that runs a plugin action calls this (dispatchUIAction, a
+   *  notification's button). */
+  const noteUserAction = useCallback((pluginId: string, manifest: PluginManifest, actionId: string) => {
+    const declared = declaredAccount(manifest.contributes);
+    if (declared?.signOutAction === actionId) signOutStartedRef.current.set(pluginId, Date.now());
+    // A new sign-in supersedes a sign-out still waiting for its answer.
+    else if (declared?.signInAction === actionId) signOutStartedRef.current.delete(pluginId);
+  }, []);
+
   // Active IPC-timing bucket for the plugin currently inside its activate()
   // window (set only in debug mode). tapInvoke attributes each invoke()'s
   // wall-time to it; when null it's a pure passthrough (negligible overhead).
@@ -1543,6 +1618,7 @@ export function usePlugins(
                         console.error(`[plugin:${pluginId}] notification action ${a.id} has no handler`);
                         return;
                       }
+                      noteUserAction(pluginId, loaded.manifest, a.id);
                       try {
                         handler(undefined);
                       } catch (e) {
@@ -2412,6 +2488,16 @@ export function usePlugins(
           },
         },
 
+        // The plugin's account on its service, for Settings → Accounts
+        // (utils/pluginAccounts.ts). Only a plugin declaring
+        // contributes.account may report one.
+        account: {
+          set(state: unknown): void {
+            checkAccountReport(loaded.manifest.contributes, state); // throws in the caller
+            reportAccount(pluginId, state).catch((e) => console.error(`[plugin:${pluginId}] account.set failed:`, e));
+          },
+        },
+
         // Hands Home a session another of the user's devices left, for its
         // "Continue from …" card (utils/continuity.ts). One per plugin.
         continuity: {
@@ -2792,7 +2878,7 @@ export function usePlugins(
         },
       };
     },
-    [currentTrackRef, playingRef, positionRef, queueRef, tapInvoke, syncScrobblerPluginIds, confirmProgramInstall, confirmDependencyRun, optionalGranted],
+    [currentTrackRef, playingRef, positionRef, queueRef, tapInvoke, syncScrobblerPluginIds, confirmProgramInstall, confirmDependencyRun, optionalGranted, reportAccount, noteUserAction],
   );
 
   // Line-by-line output from a streaming `plugin_exec`, routed to the plugin
@@ -3801,6 +3887,9 @@ export function usePlugins(
       if (!loaded) return false;
       const handler = loaded.uiActionHandlers.get(actionId);
       if (!handler) return false;
+      // The user signing out — from the plugin's own panel or from Settings —
+      // so the `signedOut` that follows isn't read as an expired session.
+      noteUserAction(pluginId, loaded.manifest, actionId);
       try {
         handler(data);
       } catch (e) {
@@ -3811,7 +3900,7 @@ export function usePlugins(
       }
       return true;
     },
-    [],
+    [noteUserAction],
   );
 
   const togglePlugin = useCallback(
@@ -4037,6 +4126,11 @@ export function usePlugins(
           await store.set(PERMISSION_GRANTS_KEY, rest);
         }
         await dropProgramConsent(pluginId);
+        // The account belongs to the plugin; a revert keeps the built-in's.
+        if (!revertsToBuiltin && pluginId in accountsRef.current) {
+          const { [pluginId]: _gone, ...rest } = accountsRef.current;
+          writeAccounts(rest);
+        }
         if (revertsToBuiltin) {
           deactivatePlugin(pluginId);
         } else if (enabledPluginsRef.current.has(pluginId)) {
@@ -4054,7 +4148,19 @@ export function usePlugins(
         return { ok: false, error: String(e) };
       }
     },
-    [deactivatePlugin, dropProgramConsent, loadPlugins],
+    [deactivatePlugin, dropProgramConsent, loadPlugins, writeAccounts],
+  );
+
+  /** Settings → Accounts' Sign in / Sign out: runs the plugin's declared
+   *  action. False when the plugin isn't running or has no handler for it. */
+  const runAccountAction = useCallback(
+    (pluginId: string, which: "signIn" | "signOut"): boolean => {
+      const loaded = loadedPluginsRef.current.get(pluginId);
+      const declared = declaredAccount(loaded?.manifest.contributes);
+      if (!declared) return false;
+      return dispatchUIAction(pluginId, which === "signIn" ? declared.signInAction : declared.signOutAction);
+    },
+    [dispatchUIAction],
   );
 
   const forwardDeepLink = useCallback((url: string) => {
@@ -4976,6 +5082,8 @@ export function usePlugins(
     scrobblerPluginIds,
     dispatchContextMenuAction,
     dispatchUIAction,
+    accounts,
+    runAccountAction,
     invokeHomeShelfItemClick,
     invokeHomeShelfResolvePlay,
     searchProviders: visibleSearchProviders,
