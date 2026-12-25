@@ -43,7 +43,7 @@ pub async fn main_playlist_gc(state: State<'_, AppState>) -> Result<(), String> 
 pub async fn main_playlist_set_cover(
     state: State<'_, AppState>,
     source: Option<crate::models::ImageSource>,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let dir = state.app_dir.clone();
     run_blocking(move || crate::main_playlist::set_cover(&dir, source.as_ref()))
         .await

@@ -222,6 +222,27 @@ pub(crate) fn sniff_image_ext(data: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// Whether `data` is an SVG document: after an optional UTF-8 BOM and
+/// whitespace it opens with `<svg`, or with an XML prolog (`<?xml`, possibly
+/// followed by comments or a doctype) and an `<svg` tag within the first 4 KB.
+/// Deliberately not part of `sniff_image_ext`: its callers store images under
+/// names an SVG can't use. Only the live queue's cover and thumbs take SVG
+/// (`main_playlist::image_bytes_for_store`).
+pub(crate) fn sniff_svg(data: &[u8]) -> bool {
+    let data = data.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(data);
+    let start = data.iter().position(|b| !b.is_ascii_whitespace()).unwrap_or(data.len());
+    let head = &data[start..data.len().min(start + 4096)];
+    let opens = |tag: &[u8]| head.len() >= tag.len() && head[..tag.len()].eq_ignore_ascii_case(tag);
+    let svg_tag = |at: &[u8]| at.len() > 4 && at[..4].eq_ignore_ascii_case(b"<svg") && (at[4].is_ascii_whitespace() || at[4] == b'>' || at[4] == b'/');
+    if opens(b"<svg") {
+        return svg_tag(head);
+    }
+    if !opens(b"<?xml") {
+        return false;
+    }
+    (0..head.len()).any(|i| svg_tag(&head[i..]))
+}
+
 /// Extension for bytes that are about to be written as an entity image. Callers
 /// here hand over clipboard/plugin data that was PNG-encoded on the way in, so
 /// an unrecognized blob is far likelier to be PNG than anything else.
@@ -1379,6 +1400,23 @@ mod tests").next().unwrap();
 
     fn test_state() -> AppState {
         test_app_state()
+    }
+
+    #[test]
+    fn test_sniff_svg_recognizes_svg_documents_only() {
+        assert!(sniff_svg(b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"));
+        assert!(sniff_svg(b"\xEF\xBB\xBF \n\t<SVG viewBox=\"0 0 1 1\"/>"));
+        assert!(sniff_svg(b"<?xml version=\"1.0\"?>\n<!-- logo -->\n<!DOCTYPE svg>\n<svg>"));
+        assert!(!sniff_svg(b"<!DOCTYPE html><html><body><svg></svg></body></html>"));
+        assert!(!sniff_svg(b"<?xml version=\"1.0\"?><rss><channel/></rss>"));
+        assert!(!sniff_svg(b"<svgfoo>"));
+        assert!(!sniff_svg(b"not an image"));
+        assert!(!sniff_svg(b""));
+        // The tag must come early: a prolog then 4 KB of anything isn't sniffed as SVG.
+        let mut late = b"<?xml version=\"1.0\"?>".to_vec();
+        late.extend(std::iter::repeat(b' ').take(5000));
+        late.extend_from_slice(b"<svg>");
+        assert!(!sniff_svg(&late));
     }
 
     #[test]
