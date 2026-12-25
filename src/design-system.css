@@ -85,6 +85,28 @@
   flex-shrink: 0;
 }
 
+/* A view's tab bar: tabs left, its controls right. When both don't fit, the
+   controls drop to a second line rather than run off the edge. */
+.ds-tabs--view {
+  flex-wrap: wrap;
+  gap: 0 4px;
+  padding: 0 16px;
+}
+
+.ds-tabs-list {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.ds-tabs-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-left: auto;
+}
+
 .ds-tabs--compact .ds-tab {
   padding: 4px 10px;
   font-size: var(--fs-xs);

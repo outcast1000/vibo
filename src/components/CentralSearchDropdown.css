@@ -16,6 +16,7 @@
 
 .search-bar input {
   flex: 1;
+  min-width: 0; /* an input's own ~20-character width would push it out of a narrow box */
   background: var(--bg-secondary);
   border: 1px solid var(--border);
   color: var(--text-primary);
@@ -56,6 +57,23 @@
   transform: translate(-50%, -50%);
   width: clamp(220px, 38vw, 500px);
   min-width: 0;
+}
+
+/* Centred, the box is out of the caption bar's flow, and in a narrower window
+   it lies over the bell and the Mini Player button (the Windows/Linux right
+   group is ~306px). Below that width it takes the room between the logo and
+   the buttons instead. */
+@media (max-width: 1000px) {
+  .central-search-container {
+    position: relative;
+    left: auto;
+    top: auto;
+    transform: none;
+    flex: 100 1 0;
+    width: auto;
+    max-width: 500px;
+    margin: -2px 0; /* in the row, the taller box would grow the bar by 4px */
+  }
 }
 
 .central-search-dropdown {

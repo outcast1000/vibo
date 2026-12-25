@@ -15,6 +15,10 @@
   font-variant-numeric: tabular-nums;
 }
 
+.history-table .track-header > .col-plays {
+  justify-content: flex-end;
+}
+
 .history-table .col-played {
   width: 96px;
   flex-shrink: 0;

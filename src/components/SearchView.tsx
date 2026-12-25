@@ -971,8 +971,8 @@ export function SearchView({
       </div>
 
       {searched && (
-        <div className="ds-tabs" style={{ padding: "0 16px", gap: 4 }}>
-          <div style={{ display: "flex", flex: 1 }}>
+        <div className="ds-tabs ds-tabs--view">
+          <div className="ds-tabs-list">
             {tabs.map(tab => (
               <button
                 key={tab.id}
@@ -989,11 +989,13 @@ export function SearchView({
               </button>
             ))}
           </div>
-          {activeTab === "tracks" && (
-            <PlayAllButton count={results.tracks.length} selectedCount={selectedTrackIds.size} total={counts.tracks} onClick={handlePlayAll} />
-          )}
-          <button className="sort-btn sort-bar-toggle" onClick={() => setSortBarCollapsed(v => !v)} title={sortBarCollapsed ? "Show sort bar" : "Hide sort bar"}>{sortBarCollapsed ? "\u25BC" : "\u25B2"}</button>
-          <ViewModeToggle mode={viewModes[activeTab]} onChange={handleViewModeChange} />
+          <div className="ds-tabs-controls">
+            {activeTab === "tracks" && (
+              <PlayAllButton count={results.tracks.length} selectedCount={selectedTrackIds.size} total={counts.tracks} onClick={handlePlayAll} />
+            )}
+            <button className="sort-btn sort-bar-toggle" onClick={() => setSortBarCollapsed(v => !v)} title={sortBarCollapsed ? "Show sort bar" : "Hide sort bar"}>{sortBarCollapsed ? "\u25BC" : "\u25B2"}</button>
+            <ViewModeToggle mode={viewModes[activeTab]} onChange={handleViewModeChange} />
+          </div>
         </div>
       )}
 

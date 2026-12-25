@@ -163,6 +163,21 @@
   min-width: 0;
 }
 
+/* Header cells are flex, so `text-align` doesn't reach their label: line it up
+   with the right-aligned values below. The padding keeps both off the next
+   column, which starts at its left edge. */
+.track-header > .col-duration,
+.track-header > .col-size {
+  justify-content: flex-end;
+}
+
+.track-header > .col-duration,
+.track-row > .col-duration,
+.track-header > .col-size,
+.track-row > .col-size {
+  padding-right: 12px;
+}
+
 .col-header-label {
   overflow: hidden;
   text-overflow: ellipsis;

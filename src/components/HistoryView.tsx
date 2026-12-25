@@ -955,8 +955,8 @@ export function HistoryView({
         )}
       </div>
 
-      <div className="ds-tabs" style={{ padding: "0 16px", gap: 4 }}>
-        <div style={{ display: "flex", flex: 1 }}>
+      <div className="ds-tabs ds-tabs--view">
+        <div className="ds-tabs-list">
           {(["recent", "tracks", "artists"] as HistoryTab[]).map(tab => (
             <button
               key={tab}
@@ -971,23 +971,25 @@ export function HistoryView({
             </button>
           ))}
         </div>
-        {/* In the tab bar, not the collapsible sort bar: it decides what every
-            tab counts, so it must be on screen whenever the numbers are. */}
-        <div className="history-range" role="group" aria-label="Range">
-          {HISTORY_RANGES.map(r => (
-            <button
-              key={r.key}
-              className={`sort-btn${range === r.key ? " active" : ""}`}
-              aria-pressed={range === r.key}
-              onClick={() => setRange(r.key)}
-            >{r.label}</button>
-          ))}
+        <div className="ds-tabs-controls">
+          {/* In the tab bar, not the collapsible sort bar: it decides what every
+              tab counts, so it must be on screen whenever the numbers are. */}
+          <div className="history-range" role="group" aria-label="Range">
+            {HISTORY_RANGES.map(r => (
+              <button
+                key={r.key}
+                className={`sort-btn${range === r.key ? " active" : ""}`}
+                aria-pressed={range === r.key}
+                onClick={() => setRange(r.key)}
+              >{r.label}</button>
+            ))}
+          </div>
+          {activeTab !== "artists" && (
+            <PlayAllButton count={playAllRows.all.length} selectedCount={playAllRows.chosen.length} onClick={handlePlayAll} />
+          )}
+          <button className="sort-btn sort-bar-toggle" onClick={() => update(s => ({ ...s, sortBarCollapsed: !s.sortBarCollapsed }))} title={sortBarCollapsed ? "Show sort bar" : "Hide sort bar"}>{sortBarCollapsed ? "▼" : "▲"}</button>
+          <ViewModeToggle mode={viewMode} onChange={setViewMode} />
         </div>
-        {activeTab !== "artists" && (
-          <PlayAllButton count={playAllRows.all.length} selectedCount={playAllRows.chosen.length} onClick={handlePlayAll} />
-        )}
-        <button className="sort-btn sort-bar-toggle" onClick={() => update(s => ({ ...s, sortBarCollapsed: !s.sortBarCollapsed }))} title={sortBarCollapsed ? "Show sort bar" : "Hide sort bar"}>{sortBarCollapsed ? "▼" : "▲"}</button>
-        <ViewModeToggle mode={viewMode} onChange={setViewMode} />
       </div>
 
       <div className={`sort-bar-wrapper${sortBarCollapsed ? " collapsed" : ""}`}>
