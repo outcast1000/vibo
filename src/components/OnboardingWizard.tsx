@@ -21,8 +21,6 @@ import {
   PROFILE_PRESETS,
   visibleSteps,
   newToolNeeds,
-  spotifyConnection,
-  type SpotifyConnection,
   stepsForDisplay,
   nextStepId,
   prevStepId,
@@ -64,24 +62,15 @@ interface OnboardingWizardProps {
   /** Profile preselected on open (stored choice on re-runs, else "normal"). */
   initialProfile: OnboardingProfile;
   /** Marks onboarding complete, persists the chosen profile, and closes the
-   *  wizard onto Home — where the shelves the new plugins registered (one per
-   *  section of the user's Spotify home) are the first thing to play. */
+   *  wizard onto Home — where the shelves the new plugins registered are the
+   *  first thing to play. */
   onClose: (profile: OnboardingProfile) => void;
-  /** Whether the Spotify plugin is installed and running. */
-  spotifyActive: boolean;
-  /** Start the Spotify plugin's sync, which opens Spotify's sign-in window
-   *  when the user isn't signed in. */
-  onSpotifySignIn: () => void;
-  /** The Spotify plugin's `status` tool answer (shape read by
-   *  `spotifyConnection`); rejects when the plugin can't answer. */
-  getSpotifyStatus: () => Promise<unknown>;
 }
 
 const STEP_TITLES: Record<OnboardingStepId, string> = {
   profile: "Welcome to Vibo",
   music: "Add your music",
   plugins: "Recommended plugins",
-  spotify: "Connect Spotify",
   lastfm: "Connect Last.fm",
 };
 
@@ -100,11 +89,11 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   // Set once an overriding Continue has finished its work. The next step is
   // picked on a *later* render, once the props reflect what was just
   // installed: the click handler saw the old step list and would walk straight
-  // past a Spotify step that only exists once its plugin is running.
+  // past a Last.fm step that only exists once its plugin is installed.
   const [advanceAfterWork, setAdvanceAfterWork] = useState(false);
   // The last step's button finishes setup — and on the no-collection path the
   // plugins step can be the last *visible* step until its install lands (the
-  // Spotify and Last.fm steps only exist once their plugin does). So finishing
+  // Last.fm step only exists once its plugin does). So finishing
   // can follow the work too, and is decided on the same later render.
   const [finishAfterWork, setFinishAfterWork] = useState(false);
   const { onClose } = props;
@@ -114,10 +103,9 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     () =>
       visibleSteps({
         lastfmInstalled: props.lastfmInstalled,
-        spotifyActive: props.spotifyActive,
         profile,
       }),
-    [props.lastfmInstalled, props.spotifyActive, profile],
+    [props.lastfmInstalled, profile],
   );
   const displaySteps = stepsForDisplay(steps, stepId);
   const next = nextStepId(stepId, steps);
@@ -230,9 +218,6 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
                   : undefined
               }
             />
-          )}
-          {stepId === "spotify" && (
-            <SpotifyStep onSignIn={props.onSpotifySignIn} getStatus={props.getSpotifyStatus} />
           )}
           {stepId === "lastfm" && (
             <LastfmStep
@@ -873,133 +858,6 @@ function LastfmStep({
           <span className="ds-spinner" />
         </div>
       )}
-    </>
-  );
-}
-
-function spotifyReadyText(account: string | null, playlists: number): string {
-  const who = account ? `Connected as ${account}` : "Connected";
-  if (playlists === 0) return `${who}. Your playlists will appear on Home once they've synced.`;
-  return `${who} — ${playlists} playlist${playlists === 1 ? "" : "s"} ready. You'll find them on Home.`;
-}
-
-/** How often the Spotify step re-reads the plugin's status while it is open. */
-const SPOTIFY_POLL_MS = 1500;
-
-export function SpotifyStep({
-  onSignIn,
-  getStatus,
-}: {
-  onSignIn: () => void;
-  getStatus: () => Promise<unknown>;
-}) {
-  const [conn, setConn] = useState<SpotifyConnection>({ state: "unknown" });
-  // The last read threw, or answered with a status `spotifyConnection` doesn't
-  // know (a plugin build without the `status` tool, or a newer one). `conn`
-  // keeps the last state a read did establish; this only says we can't see
-  // past it. Kept apart from `unknown`, which means "no read has finished".
-  const [unreadable, setUnreadable] = useState(false);
-
-  // Poll, not subscribe: the plugin publishes no event for its sync state, and
-  // the step is only ever up for a minute or two. Each read is scheduled after
-  // the previous one settles, so a slow status tool can't stack reads up or
-  // have an older answer land over a newer one.
-  useEffect(() => {
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    // Logged once per distinct problem, not once every poll.
-    let lastProblem: string | null = null;
-    function problem(key: string, ...details: unknown[]) {
-      if (key === lastProblem) return;
-      lastProblem = key;
-      console.error(...details);
-    }
-    async function read() {
-      try {
-        const status = await getStatus();
-        if (cancelled) return;
-        const next = spotifyConnection(status);
-        if (next.state === "unknown") {
-          problem(`unrecognised:${JSON.stringify(status)}`, "Unrecognised Spotify status:", status);
-          setUnreadable(true);
-        } else {
-          lastProblem = null;
-          setUnreadable(false);
-          setConn(next);
-        }
-      } catch (e) {
-        if (cancelled) return;
-        problem(`error:${e instanceof Error ? e.message : String(e)}`, "Failed to read Spotify status:", e);
-        setUnreadable(true);
-      }
-      if (!cancelled) timer = setTimeout(read, SPOTIFY_POLL_MS);
-    }
-    read();
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [getStatus]);
-
-  function signIn() {
-    onSignIn();
-    // Show the wait at once; the next poll confirms it.
-    setConn({ state: "signing-in" });
-  }
-
-  // Unreadable matters while the screen promises a further update — no answer
-  // yet, or a wait (checking / signing in / loading) only a read can end. An
-  // answer that stands on its own (ready, not connected, failed) stays up.
-  const lost =
-    unreadable &&
-    (conn.state === "unknown" || conn.state === "checking" || conn.state === "signing-in" || conn.state === "loading");
-  const busy = !lost && (conn.state === "checking" || conn.state === "signing-in" || conn.state === "loading");
-  return (
-    <>
-      <p className="onboarding-step-desc">
-        Sign in to Spotify and the playlists and mixes on your Spotify home show
-        up in Vibo. Sign-in happens on Spotify's own page in a separate window —
-        your password goes to Spotify, never to Vibo.
-      </p>
-      <div className={`onboarding-connect onboarding-connect--${lost ? "unreadable" : conn.state}`}>
-        <div className="onboarding-connect-status">
-          {busy && <span className="ds-spinner ds-spinner--sm" />}
-          <span>
-            {lost
-              ? conn.state === "signing-in"
-                ? "Sign in in the Spotify window. Vibo can't check whether it worked — continue when you're done."
-                : "Couldn't check whether you're signed in — you can still sign in."
-              : conn.state === "ready"
-              ? spotifyReadyText(conn.account, conn.playlists)
-              : conn.state === "checking"
-                ? "Checking whether you're already signed in…"
-                : conn.state === "signing-in"
-                ? "A Spotify window is open. Sign in there, then come back — this updates by itself."
-                : conn.state === "loading"
-                  ? "Signed in. Loading your playlists…"
-                  : conn.state === "failed"
-                    ? "Sign-in wasn't finished. Try again, or do it later from the Spotify view."
-                    : conn.state === "not-connected"
-                      ? conn.signedOut
-                        ? "You're not signed in to Spotify yet."
-                        : "Not connected yet."
-                      : "Checking…"}
-          </span>
-        </div>
-        {conn.state !== "ready" && (
-          <button
-            className="ds-btn ds-btn--primary"
-            onClick={signIn}
-            disabled={!lost && (busy || conn.state === "unknown")}
-          >
-            {conn.state === "failed" ? "Try again" : "Sign in to Spotify"}
-          </button>
-        )}
-      </div>
-      <p className="onboarding-hint">
-        Don't use Spotify? Skip this step — YouTube and the other sites work
-        without an account.
-      </p>
     </>
   );
 }

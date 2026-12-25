@@ -15,7 +15,6 @@ export const ONBOARDING_STEP_ORDER = [
   "profile",
   "music",
   "plugins",
-  "spotify",
   "lastfm",
 ] as const;
 
@@ -177,9 +176,6 @@ export function joinNames(names: string[]): string {
 export interface OnboardingStepContext {
   /** Whether the Last.fm plugin is installed (any status). */
   lastfmInstalled: boolean;
-  /** Whether the Spotify plugin is installed and running — the only state in
-   *  which it can open its sign-in window. Absent = false. */
-  spotifyActive?: boolean;
   /** The usage profile chosen on the first step. */
   profile: OnboardingProfile;
 }
@@ -187,61 +183,9 @@ export interface OnboardingStepContext {
 export function visibleSteps(ctx: OnboardingStepContext): OnboardingStepId[] {
   return ONBOARDING_STEP_ORDER.filter((id) => {
     if (id === "music") return PROFILE_PRESETS[ctx.profile].hasLocalMusic;
-    if (id === "spotify") return !!ctx.spotifyActive;
     if (id === "lastfm") return ctx.lastfmInstalled;
     return true;
   });
-}
-
-/** The Spotify plugin's gallery / manifest id. */
-export const SPOTIFY_PLUGIN_ID = "spotify-browse";
-
-/**
- * Where the Spotify sign-in stands, as the wizard's Spotify step shows it.
- * Read off the plugin's own `status` assistant tool — `{ syncStatus,
- * playlistCount, auth?, account? }` — because that is the one read surface
- * the plugin publishes. `syncStatus` is `idle` / `checking` / `waiting-login`
- * / `running` / `done` / `error`; `checking` (a quiet sync's hidden sign-in
- * check, which its first activation runs) and `auth` / `account` are newer
- * than the rest, so an older plugin build simply never sends them. The
- * plugin signs in by syncing: a visible sync opens open.spotify.com in a
- * window and waits there until the user has signed in.
- */
-export type SpotifyConnection =
-  | { state: "unknown" }
-  | { state: "checking" }
-  | { state: "not-connected"; signedOut: boolean }
-  | { state: "signing-in" }
-  | { state: "loading" }
-  | { state: "ready"; playlists: number; account: string | null }
-  | { state: "failed" };
-
-export function spotifyConnection(status: unknown): SpotifyConnection {
-  if (!status || typeof status !== "object") return { state: "unknown" };
-  const s = status as { syncStatus?: unknown; playlistCount?: unknown; auth?: unknown; account?: unknown };
-  const playlists = typeof s.playlistCount === "number" && s.playlistCount > 0 ? s.playlistCount : 0;
-  const signedIn = s.auth === "signed-in";
-  const account = signedIn && typeof s.account === "string" && s.account.trim() ? s.account.trim() : null;
-  // Synced playlists, or a confirmed session, both mean there is nothing left
-  // for this step to ask for.
-  const ready = (): SpotifyConnection => ({ state: "ready", playlists, account });
-  switch (s.syncStatus) {
-    case "checking":
-      return { state: "checking" };
-    case "waiting-login":
-      return { state: "signing-in" };
-    case "running":
-      return { state: "loading" };
-    case "error":
-      // A sync that failed after an earlier one landed still has playlists to
-      // show; only a run with nothing to show reads as "didn't work".
-      return playlists > 0 ? ready() : { state: "failed" };
-    case "idle":
-    case "done":
-      return playlists > 0 || signedIn ? ready() : { state: "not-connected", signedOut: s.auth === "signed-out" };
-    default:
-      return { state: "unknown" };
-  }
 }
 
 /**

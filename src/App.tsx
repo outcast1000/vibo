@@ -235,7 +235,7 @@ import type { PluginVisualizerPlacement } from "./types/pluginVisualizer";
 import { TrackDetailView } from "./components/TrackDetailView";
 import { DownloadModal } from "./components/DownloadModal";
 import { OnboardingWizard } from "./components/OnboardingWizard";
-import { onboardingDecision, normalizeProfile, SPOTIFY_PLUGIN_ID, type OnboardingProfile } from "./components/onboardingSteps";
+import { onboardingDecision, normalizeProfile, type OnboardingProfile } from "./components/onboardingSteps";
 import BulkEditModal, { type BulkEditResult } from "./components/BulkEditModal";
 import PlaybackErrorModal from "./components/PlaybackErrorModal";
 import PlaybackFailureModal from "./components/PlaybackFailureModal";
@@ -3248,15 +3248,6 @@ function App() {
   const pluginViewList = useMemo(
     () => plugins.sidebarItemsUnfiltered.map((i) => ({ pluginId: i.pluginId, viewId: i.id, label: i.label })),
     [plugins.sidebarItemsUnfiltered],
-  );
-
-  // The setup wizard's Spotify step polls this; stable so the poll isn't
-  // restarted on every App render. Reads the plugin's own `status` tool — the
-  // read surface it publishes for assistants — rather than its view data.
-  const { invokeAssistantTool } = plugins;
-  const getSpotifyStatus = useCallback(
-    () => invokeAssistantTool(SPOTIFY_PLUGIN_ID, "status", {}),
-    [invokeAssistantTool],
   );
 
   // Open a plugin's sidebar view. Shared by the sidebar itself and the empty
@@ -7187,9 +7178,6 @@ function App() {
             resyncProgress={resyncProgress}
             initialProfile={onboardingProfile}
             onClose={handleOnboardingClose}
-            spotifyActive={plugins.pluginStates.some((p) => p.id === SPOTIFY_PLUGIN_ID && p.status === "active")}
-            onSpotifySignIn={() => plugins.dispatchUIAction(SPOTIFY_PLUGIN_ID, "sync")}
-            getSpotifyStatus={getSpotifyStatus}
           />
         );
       })()}

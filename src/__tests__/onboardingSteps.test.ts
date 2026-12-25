@@ -5,7 +5,6 @@ import {
   visibleSteps,
   newToolNeeds,
   autoInstallableDeps,
-  spotifyConnection,
   stepsForDisplay,
   nextStepId,
   prevStepId,
@@ -40,18 +39,15 @@ function dep(overrides: Partial<DependencyInfo> = {}): DependencyInfo {
 const consumer = { name: "YouTube", reason: "stream", required: true };
 
 describe("visibleSteps", () => {
-  it("shows all steps when Spotify + Last.fm are there", () => {
+  it("shows all steps when Last.fm is there", () => {
     expect(
-      visibleSteps({ lastfmInstalled: true, spotifyActive: true, profile: "normal" }),
+      visibleSteps({ lastfmInstalled: true, profile: "normal" }),
     ).toEqual([...ONBOARDING_STEP_ORDER]);
   });
 
-  it("shows the Spotify step only while the plugin is running", () => {
-    // Its sign-in is the plugin's own sync; an inactive plugin can't open it.
-    expect(visibleSteps({ lastfmInstalled: false, profile: "streaming" })).not.toContain("spotify");
-    expect(
-      visibleSteps({ lastfmInstalled: false, spotifyActive: true, profile: "streaming" }),
-    ).toContain("spotify");
+  it("has no Spotify step", () => {
+    // Removed by owner decision (2026-12-26): the wizard doesn't suggest Spotify.
+    expect(ONBOARDING_STEP_ORDER).not.toContain("spotify");
   });
 
   it("hides the lastfm step when the plugin is not installed", () => {
@@ -101,9 +97,9 @@ describe("stepsForDisplay", () => {
   });
 
   it("keeps a now-invisible current step at its canonical position", () => {
-    // e.g. the Spotify plugin stopped while the user was on its step
-    const steps = visibleSteps({ lastfmInstalled: true, profile: "normal" });
-    expect(stepsForDisplay(steps, "spotify")).toEqual(["profile", "music", "plugins", "spotify", "lastfm"]);
+    // e.g. the streaming profile was picked while the user was on the music step
+    const steps = visibleSteps({ lastfmInstalled: true, profile: "streaming" });
+    expect(stepsForDisplay(steps, "music")).toEqual(["profile", "music", "plugins", "lastfm"]);
   });
 });
 
@@ -133,10 +129,10 @@ describe("nextStepId / prevStepId", () => {
   });
 
   it("is robust when the current step is no longer visible", () => {
-    // e.g. the Spotify plugin stopped while the user was on its step
-    const steps = visibleSteps({ lastfmInstalled: true, profile: "normal" });
-    expect(nextStepId("spotify", steps)).toBe("lastfm");
-    expect(prevStepId("spotify", steps)).toBe("plugins");
+    // e.g. the streaming profile was picked while the user was on the music step
+    const steps = visibleSteps({ lastfmInstalled: true, profile: "streaming" });
+    expect(nextStepId("music", steps)).toBe("plugins");
+    expect(prevStepId("music", steps)).toBe("profile");
   });
 });
 
@@ -169,8 +165,8 @@ describe("onboardingDecision", () => {
 describe("profile step visibility", () => {
   it("goes straight from the question to the plugins for the no-collection profile", () => {
     // No folder picker before the first song.
-    const steps = visibleSteps({ lastfmInstalled: true, spotifyActive: true, profile: "streaming" });
-    expect(steps).toEqual(["profile", "plugins", "spotify", "lastfm"]);
+    const steps = visibleSteps({ lastfmInstalled: true, profile: "streaming" });
+    expect(steps).toEqual(["profile", "plugins", "lastfm"]);
   });
 
   it("keeps the music step for the own-music profile", () => {
@@ -242,42 +238,6 @@ describe("autoInstallableDeps", () => {
 
   it("counts an errored probe as missing", () => {
     expect(autoInstallableDeps([dep({ status: "error", pluginConsumers: [consumer] })])).toEqual(["yt-dlp"]);
-  });
-});
-
-describe("spotifyConnection", () => {
-  it("reads the plugin's sync state", () => {
-    expect(spotifyConnection({ syncStatus: "checking", playlistCount: 0 })).toEqual({ state: "checking" });
-    expect(spotifyConnection({ syncStatus: "waiting-login", playlistCount: 0 })).toEqual({ state: "signing-in" });
-    expect(spotifyConnection({ syncStatus: "running", playlistCount: 0 })).toEqual({ state: "loading" });
-    expect(spotifyConnection({ syncStatus: "done", playlistCount: 24 })).toEqual({ state: "ready", playlists: 24, account: null });
-    expect(spotifyConnection({ syncStatus: "idle", playlistCount: 0 })).toEqual({ state: "not-connected", signedOut: false });
-    expect(spotifyConnection({ syncStatus: "error", playlistCount: 0 })).toEqual({ state: "failed" });
-  });
-
-  it("uses the sign-in state when the plugin reports it", () => {
-    // After the plugin's quiet first-run check: signed out, nothing synced.
-    expect(spotifyConnection({ syncStatus: "idle", playlistCount: 0, auth: "signed-out", account: null }))
-      .toEqual({ state: "not-connected", signedOut: true });
-    // A confirmed session is connected even before any playlist landed.
-    expect(spotifyConnection({ syncStatus: "done", playlistCount: 24, auth: "signed-in", account: " Alex " }))
-      .toEqual({ state: "ready", playlists: 24, account: "Alex" });
-    expect(spotifyConnection({ syncStatus: "idle", playlistCount: 0, auth: "signed-in", account: "Alex" }))
-      .toEqual({ state: "ready", playlists: 0, account: "Alex" });
-    // An account is only believed alongside signed-in.
-    expect(spotifyConnection({ syncStatus: "done", playlistCount: 2, auth: "signed-out", account: "Alex" }))
-      .toEqual({ state: "ready", playlists: 2, account: null });
-  });
-
-  it("treats playlists already synced as connected, even after a failed refresh", () => {
-    expect(spotifyConnection({ syncStatus: "idle", playlistCount: 3 })).toEqual({ state: "ready", playlists: 3, account: null });
-    expect(spotifyConnection({ syncStatus: "error", playlistCount: 3 })).toEqual({ state: "ready", playlists: 3, account: null });
-  });
-
-  it("says unknown for an answer it can't read", () => {
-    expect(spotifyConnection(null)).toEqual({ state: "unknown" });
-    expect(spotifyConnection("busy")).toEqual({ state: "unknown" });
-    expect(spotifyConnection({ syncStatus: "something-new" })).toEqual({ state: "unknown" });
   });
 });
 

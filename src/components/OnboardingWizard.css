@@ -283,31 +283,3 @@
   border-radius: var(--ds-radius);
   padding: 12px;
 }
-
-/* Spotify step: one status line and the sign-in button. */
-.onboarding-connect {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 16px;
-  border: 1px solid var(--border);
-  border-radius: var(--ds-radius-card);
-  background: var(--bg-secondary);
-}
-.onboarding-connect-status {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  flex: 1;
-  font-size: var(--fs-sm);
-  color: var(--text-secondary);
-}
-.onboarding-connect--ready .onboarding-connect-status {
-  color: var(--success);
-}
-.onboarding-connect--failed .onboarding-connect-status {
-  color: var(--warning);
-}
