@@ -370,6 +370,11 @@ window.__TAURI_INTERNALS__.invoke = async function (cmd, args) {
       return TEST_TRACKS.length;
     case 'get_album_count':
       return TEST_ALBUMS.length;
+    // Home → Your lists' "Never played" card. The mock records no plays, so
+    // every fixture track is one; this is the default shelf the mock can fill
+    // (the fixture tracks are too old for Latest additions).
+    case 'pick_never_played_tracks':
+      return TEST_TRACKS.slice(0, (args && args.limit) || TEST_TRACKS.length);
     case 'get_tracks': {
       const opts = args && args.opts;
       if (opts && opts.albumId) return TEST_TRACKS.filter(t => t.album_id === opts.albumId);

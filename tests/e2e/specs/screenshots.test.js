@@ -63,18 +63,12 @@ async function applySkin(page, skinId) {
   await page.waitForTimeout(100);
 }
 
-/** Expand sidebar, click a nav button, then collapse sidebar */
+/** Click a sidebar nav button. The mock starts the sidebar collapsed (icon
+ *  only), and a collapsed nav button still carries its label as aria-label —
+ *  there is no expand button any more (the splitter collapses the sidebar). */
 async function sidebarNavigate(page, navText) {
-  await page.locator('button[title="Expand sidebar"]').click();
-  await page.waitForTimeout(400);
-  await page.locator('.nav-btn', { hasText: navText }).click();
+  await page.locator(`.sidebar .nav-btn[aria-label="${navText}"]`).first().click();
   await page.waitForTimeout(500);
-  // Collapse — the button may already be gone if sidebar auto-collapsed
-  const collapseBtn = page.locator('button[title="Collapse sidebar"]');
-  if (await collapseBtn.isVisible().catch(() => false)) {
-    await collapseBtn.click();
-    await page.waitForTimeout(300);
-  }
 }
 
 /** Open the Library, switch to a tab, and run a broad query so results render.
