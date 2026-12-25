@@ -13,7 +13,7 @@ var DEFAULT_SERVER = "de1.api.radio-browser.info";
 var SERVER_LIST_URL = "https://all.api.radio-browser.info/json/servers";
 // Radio Browser asks every client for "AppName/version". scripts/bump.sh keeps
 // VERSION in step with manifest.json, and a test checks it.
-var VERSION = "0.8.0";
+var VERSION = "0.9.0";
 var USER_AGENT = "Vibo-LiveRadio/" + VERSION;
 var TIMEOUT_MS = 12000;
 var PAGE = 60;
@@ -659,8 +659,8 @@ var form = { open: false, name: "", url: "", busy: false, error: null };
 // one moves it up into Favorites without asking the directory again.
 var suggest = { at: 0, loading: false, error: null, groups: [], popular: [], popularLabel: "", seq: 0 };
 var tagIndex = null;
-// What Vibo's Home shelf shows while there are no favorites: the last
-// suggestions, saved, so the shelf has an answer at once after a restart.
+// What Vibo's "Suggested Radios" shelf shows: the last suggestions, saved,
+// so the shelf has an answer at once after a restart.
 var shelfPicks = [];
 // The shelf's fetch should answer within the host's 5s budget.
 var SHELF_WAIT_MS = 4000;
@@ -1544,6 +1544,17 @@ function column(children) {
 
 var MAX_SHELF = 20;
 
+/** A Home shelf's answer: one card per station, saying what it has on air. */
+async function shelfAnswer(list, limit) {
+  await onAirWithin(SHELF_ON_AIR_WAIT_MS);
+  return {
+    status: "ok",
+    items: list.slice(0, limit || MAX_SHELF).map(function (s) {
+      return { id: s.id, name: s.name, coverUrl: s.image || undefined, subtitle: subtitle(s), tracks: [toTrack(s)] };
+    })
+  };
+}
+
 /** Suggestions in Home's order (For you, then Popular), without your own
  *  stations or repeats. */
 function pickSuggestions(max) {
@@ -2341,23 +2352,20 @@ async function activate(hostApi) {
 
   unsubs.push(api.home.onFetchShelf("favorites", async function (limit) {
     used();
-    var list = favorites;
-    if (!list.length) {
-      // No favorites yet: suggestions, so the shelf is a way in.
-      if (!shelfPicks.length) {
-        var waited = loadSuggestions(false);
-        await Promise.race([waited, new Promise(function (r) { setTimeout(r, SHELF_WAIT_MS); })]);
-      }
-      list = shelfPicks;
+    if (!favorites.length) return { status: "empty" };
+    return shelfAnswer(favorites, limit);
+  }));
+
+  unsubs.push(api.home.onFetchShelf("suggested", async function (limit) {
+    used();
+    if (!shelfPicks.length) {
+      var waited = loadSuggestions(false);
+      await Promise.race([waited, new Promise(function (r) { setTimeout(r, SHELF_WAIT_MS); })]);
     }
+    // A station starred since the picks were drawn is in Favorites now.
+    var list = shelfPicks.filter(function (s) { return !isFavorite(s); });
     if (!list.length) return { status: "empty" };
-    await onAirWithin(SHELF_ON_AIR_WAIT_MS);
-    return {
-      status: "ok",
-      items: list.slice(0, limit || 20).map(function (s) {
-        return { id: s.id, name: s.name, coverUrl: s.image || undefined, subtitle: subtitle(s), tracks: [toTrack(s)] };
-      })
-    };
+    return shelfAnswer(list, limit);
   }));
 
   unsubs.push(api.search.onQuery("stations", async function (query, limit) {

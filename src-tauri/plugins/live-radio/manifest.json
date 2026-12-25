@@ -1,7 +1,7 @@
 {
   "id": "live-radio",
   "name": "Live Radio",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "author": "Vibo",
   "description": "Internet radio: tens of thousands of stations from the Radio Browser community directory, what each one is playing now, stations found by the song or artist they play, suggestions from your library's genres, your favorites, stations of your own, and a list of the songs you heard.",
   "minAppVersion": "1.0.128",
@@ -47,9 +47,19 @@
     "homeShelves": [
       {
         "id": "favorites",
-        "title": "Live radio",
+        "title": "Favorite Radios",
         "displayKind": "playlist-cards",
-        "limit": 20
+        "limit": 20,
+        "defaultVisible": true,
+        "description": "The stations you starred."
+      },
+      {
+        "id": "suggested",
+        "title": "Suggested Radios",
+        "displayKind": "playlist-cards",
+        "limit": 20,
+        "defaultVisible": true,
+        "description": "Stations picked from your library's genres, your favorites and what's popular near you."
       }
     ],
     "searchProviders": [
