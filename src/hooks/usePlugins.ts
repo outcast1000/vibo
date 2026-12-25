@@ -937,7 +937,9 @@ export function usePlugins(
       const signOutStartedAt = signOutStartedRef.current.get(pluginId) ?? null;
       const prev = accountsRef.current[pluginId];
       const next = nextAccount(prev, incoming, { now, signOutStartedAt });
-      if (next.state === "signedOut" || next.state === "signedIn") signOutStartedRef.current.delete(pluginId);
+      // Only the signedOut that answers it ends a user sign-out: a signedIn
+      // still in flight (Last.fm's late avatar update) must not cancel it.
+      if (incoming.state === "signedOut") signOutStartedRef.current.delete(pluginId);
       if (sameAccount(prev, next)) return;
       recordPluginLog("debug", `account: ${next.state}${next.user ? ` (${next.user.name})` : ""}`, pluginId);
       writeAccounts({ ...accountsRef.current, [pluginId]: next });
@@ -951,9 +953,10 @@ export function usePlugins(
    *  host path that runs a plugin action calls this (dispatchUIAction, a
    *  notification's button). */
   const noteUserAction = useCallback((pluginId: string, manifest: PluginManifest, actionId: string) => {
-    if (declaredAccount(manifest.contributes)?.signOutAction === actionId) {
-      signOutStartedRef.current.set(pluginId, Date.now());
-    }
+    const declared = declaredAccount(manifest.contributes);
+    if (declared?.signOutAction === actionId) signOutStartedRef.current.set(pluginId, Date.now());
+    // A new sign-in supersedes a sign-out still waiting for its answer.
+    else if (declared?.signInAction === actionId) signOutStartedRef.current.delete(pluginId);
   }, []);
 
   // Active IPC-timing bucket for the plugin currently inside its activate()

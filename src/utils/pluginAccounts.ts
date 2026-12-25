@@ -126,9 +126,11 @@ export function nextAccount(
   }
   const started = opts.signOutStartedAt;
   const userStarted = started != null && now - started >= 0 && now - started <= USER_SIGN_OUT_WINDOW_MS;
-  if (!userStarted && prev?.user && prev.state !== "signedOut") {
-    if (prev.state === "expired") return prev; // already said; keep its time and message
-    return { state: "expired", user: prev.user, updatedAt: now };
+  if (!userStarted) {
+    // Already expired (with or without a user): keep it, time and message, until
+    // the user signs in or signs out.
+    if (prev?.state === "expired") return prev;
+    if (prev?.state === "signedIn" && prev.user) return { state: "expired", user: prev.user, updatedAt: now };
   }
   return { state: "signedOut", updatedAt: now };
 }

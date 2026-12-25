@@ -91,6 +91,12 @@ describe("nextAccount: the expiry rule", () => {
     });
   });
 
+  it("an expired account without a user survives a later unprompted signedOut", () => {
+    const expired: StoredAccount = { state: "expired", message: "Session revoked", updatedAt: 5 };
+    expect(nextAccount(expired, { state: "signedOut" }, { now })).toBe(expired);
+    expect(nextAccount(expired, { state: "signedOut" }, { now, signOutStartedAt: now }).state).toBe("signedOut");
+  });
+
   it("an explicit expired keeps the last user when it names none", () => {
     expect(nextAccount(signedIn(), { state: "expired", message: "Error 9" }, { now })).toEqual({
       state: "expired",
