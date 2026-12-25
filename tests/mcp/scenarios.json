@@ -89,6 +89,9 @@
     { "tool": "rename_history", "args": { "fromArtist": "Bjork", "toArtist": "Björk", "dryRun": true },
       "requests": [{ "method": "POST", "path": "/v1/history/rename", "body": { "fromArtist": "Bjork", "toArtist": "Björk", "dryRun": true } }] },
 
+    { "tool": "delete_history", "args": { "playIds": [7] },
+      "requests": [{ "method": "POST", "path": "/v1/history/delete", "body": { "playIds": [7] } }] },
+
     { "tool": "get_lyrics", "args": { "title": "Hunter", "artistName": "Bjork" },
       "requests": [{ "method": "GET", "path": "/v1/lyrics?title=Hunter&artistName=Bjork" }], "verb": "lyrics.get" },
 

@@ -803,7 +803,7 @@ const ASSISTANT_SCOPE_ROWS: Array<{ key: keyof AssistantScopes; label: string; d
   {
     key: "deleteTracks",
     label: "Delete tracks",
-    description: "Move local tracks to the trash, after showing you the exact list.",
+    description: "Move local tracks to the trash or remove plays from your history, after showing you the exact list.",
   },
   {
     key: "uiInput",

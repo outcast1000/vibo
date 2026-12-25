@@ -679,6 +679,22 @@ export const TOOLS = [
     run: (args, ctx) => ctx.request("POST", "/v1/history/rename", args),
   },
   {
+    name: "delete_history",
+    readOnly: false,
+    categories: ["library"],
+    description:
+      "Remove single plays from the listening history; play counts, ranks and first/last dates follow, and a song or artist with no plays left drops out. The library and files are not touched. There is NO undo. Needs the \"Delete tracks\" permission (403 otherwise). TWO-STEP: the first call only returns a plan (each play's title, artist and playedAt + planHash, nothing touched) — show it to the user and get their go-ahead — then re-send the same playIds with planHash to apply. An unknown id refuses the whole plan. Max 500 plays. " +
+      "playIds are PLAY ids, not track ids: the `id` of browse kind=recent rows, or history_plays.id through query_library (e.g. every play of one song). To correct a misspelled name use rename_history instead.",
+    inputSchema: obj(
+      {
+        playIds: numArr("Play ids (browse kind=recent `id`, or history_plays.id)"),
+        planHash: str("From the planning call — sending it applies the plan"),
+      },
+      ["playIds"],
+    ),
+    run: ({ playIds, planHash }, ctx) => ctx.request("POST", "/v1/history/delete", { playIds, planHash }),
+  },
+  {
     name: "get_lyrics",
     readOnly: true,
     categories: ["info"],

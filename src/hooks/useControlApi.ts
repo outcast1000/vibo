@@ -163,6 +163,10 @@ export interface ControlApiDeps {
    *  /v1/tracks/delete, whose Rust handler has already enforced the "Delete
    *  tracks" scope and the confirmed plan. */
   deleteTracks: (trackIds: number[]) => Promise<DeleteTracksResult>;
+  /** Remove plays from the listening history and refresh what shows it;
+   *  resolves with how many went. Reached only through POST
+   *  /v1/history/delete, under the same scope and confirmed-plan rule. */
+  deleteHistoryPlays: (playIds: number[]) => Promise<number>;
   plugins: {
     pluginStates: PluginState[];
     /** usePlugins.togglePlugin — set semantics, persists + reloads. */
@@ -1775,6 +1779,12 @@ export function useControlApi(deps: ControlApiDeps) {
         if (!ids) bad("trackIds must be a non-empty array of numbers");
         const result = await d.deleteTracks(ids);
         return { requested: ids.length, deletedIds: result.deletedIds, failures: result.failures };
+      }
+
+      case "history.deletePlays": {
+        const ids = asNumberArray(payload.playIds);
+        if (!ids) bad("playIds must be a non-empty array of numbers");
+        return { deleted: await d.deleteHistoryPlays(ids) };
       }
 
       // File-writing bulk edit — the canonical `bulk_update_tracks` path (the

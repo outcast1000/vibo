@@ -289,3 +289,15 @@ test('the delete dialog shows above fullscreen, and a control that used the key 
   const remove = page.getByRole('dialog', { name: 'Remove this play?' }).getByRole('button', { name: 'Remove' });
   await remove.click({ trial: true }); // fails if anything covers it
 });
+
+test('plays an assistant removes leave the open view', async ({ page }) => {
+  await setup(page);
+  const rows = view(page).locator('.entity-list-item');
+  await expect(rows).toHaveCount(3);
+  await page.evaluate(() => window.__TEST_ENGINE__.emit('control-api-request', {
+    id: 1, verb: 'history.deletePlays', payload: { playIds: [2] },
+  }));
+  await expect(rows).toHaveCount(2);
+  await expect(rows.filter({ hasText: 'Teardrop' })).toHaveCount(0);
+  await expect(tab(page, 'Plays').locator('.ds-tab-badge')).toHaveText('2');
+});

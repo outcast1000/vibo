@@ -1980,6 +1980,14 @@ function App() {
     setLibraryRevision(k => k + 1);
     store.set("homeLibraryChangedAt", Date.now()).catch((e) => console.error("Failed to record library change for Home:", e));
   };
+  // Bumped when plays were deleted from outside the History view (the control
+  // API); the view patches its own deletions in place.
+  const [historyReloadKey, setHistoryReloadKey] = useState(0);
+  // Home's shelves read history too, and refresh by the library revision.
+  const handlePlaysDeleted = () => {
+    setHistoryRevision(k => k + 1);
+    bumpLibraryRevision();
+  };
   const [searchDeletedBatch, setSearchDeletedBatch] = useState<{ ids: number[]; key: number }>({ ids: [], key: 0 });
   const [searchDeletedTagBatch, setSearchDeletedTagBatch] = useState<{ ids: number[]; key: number }>({ ids: [], key: 0 });
   const [searchBulkEditKey, setSearchBulkEditKey] = useState(0);
@@ -4771,6 +4779,12 @@ function App() {
       if (!result) throw new Error("delete_tracks returned nothing");
       return result;
     },
+    deleteHistoryPlays: async (playIds) => {
+      const deleted = await invoke<number>("history_delete_plays", { playIds });
+      setHistoryReloadKey(k => k + 1);
+      handlePlaysDeleted();
+      return deleted;
+    },
     downloads: {
       providers: downloadProviders,
       streamUriResolverOwner: plugins.streamUriResolverOwner,
@@ -6521,8 +6535,8 @@ function App() {
                 onToggleLike={(t) => { likeActions.handleToggleLike(t); }}
                 onToggleDislike={(t) => { likeActions.handleToggleDislike(t); }}
                 onTrackDragStart={contextMenuActions.handleTrackDragStart}
-                // Home's shelves read history too, and refresh by this revision.
-                onPlaysDeleted={() => { setHistoryRevision(k => k + 1); bumpLibraryRevision(); }}
+                reloadKey={historyReloadKey}
+                onPlaysDeleted={handlePlaysDeleted}
                 onNotify={notify}
               />
             </>

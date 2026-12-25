@@ -16,7 +16,8 @@
 //!   server's old `--tier=full` flag, which only hid tools from the model.
 //! - `delete_tracks`  — move local library tracks to the trash (planned
 //!   first, applied only with the plan's hash; network-share files, which
-//!   have no trash, are refused)
+//!   have no trash, are refused), or remove plays from the listening history
+//!   (planned the same way; there is no undo)
 //! - `ui_input`       — click, type and press keys in the app's own window
 //!   (`POST /v1/ui/input`). In practice a superset of the others: anything a
 //!   person can do by clicking — Save in Bulk Edit, a delete confirmation —
@@ -748,6 +749,52 @@ pub fn delete_plan_hash(plan: &[PlannedDelete]) -> String {
     let encoded = serde_json::to_string(&pairs).unwrap_or_default();
     let digest = Sha256::digest(encoded.as_bytes());
     digest.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+// --- History play deletion ---
+
+pub const MAX_PLAY_DELETES: usize = 500;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlannedPlayDelete {
+    pub play_id: i64,
+    pub title: String,
+    pub artist: Option<String>,
+    /// Unix seconds.
+    pub played_at: i64,
+}
+
+/// The exact plays a deletion would remove, plus their hash. Nothing is
+/// touched. All-or-nothing like `plan_deletes`: an unknown id fails the plan.
+/// The hash covers the names and time as well as the ids, so an id that names
+/// a different play by the time it is applied doesn't match.
+pub fn plan_play_deletes(db: &Database, play_ids: &[i64]) -> Result<(Vec<PlannedPlayDelete>, String), String> {
+    if play_ids.is_empty() {
+        return Err("playIds must not be empty".to_string());
+    }
+    if play_ids.len() > MAX_PLAY_DELETES {
+        return Err(format!("at most {} plays per call", MAX_PLAY_DELETES));
+    }
+    let mut seen = std::collections::HashSet::new();
+    if let Some(id) = play_ids.iter().find(|id| !seen.insert(**id)) {
+        return Err(format!("play {} is listed twice", id));
+    }
+    let plays = db.get_history_plays_by_ids(play_ids).map_err(|e| e.to_string())?;
+    if plays.len() != play_ids.len() {
+        let missing = play_ids.iter().find(|id| !plays.iter().any(|p| p.id == **id));
+        return Err(format!(
+            "play {} is not in the history — playIds are history_plays ids (GET /v1/history?kind=recent), not track ids",
+            missing.copied().unwrap_or_default()
+        ));
+    }
+    let plan: Vec<PlannedPlayDelete> = plays
+        .into_iter()
+        .map(|p| PlannedPlayDelete { play_id: p.id, title: p.display_title, artist: p.display_artist, played_at: p.played_at })
+        .collect();
+    let encoded = serde_json::to_string(&plan).map_err(|e| e.to_string())?;
+    let hash = Sha256::digest(encoded.as_bytes()).iter().map(|b| format!("{:02x}", b)).collect();
+    Ok((plan, hash))
 }
 
 // --- Source-faithful download ---

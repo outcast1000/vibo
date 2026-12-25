@@ -464,6 +464,7 @@ pub(crate) fn build_router(state: ServerState) -> Router {
         // cadence), so there is nothing for a bridge to keep in sync — and
         // no file is touched, so no write scope. Journaled like every write.
         .route("/v1/history/rename", post(handle_history_rename))
+        .route("/v1/history/delete", post(handle_history_delete))
         .route("/v1/tags", get(handle_tags))
         .route("/v1/info/search", get(handle_info_search))
         .route("/v1/logs", get(handle_logs).post(|s, b| handle_bridge_body(s, "logs.set", json!({}), b)))
@@ -1321,6 +1322,64 @@ async fn handle_history_rename(state: AxumState<ServerState>, body: Bytes) -> Re
         ),
         Ok(Err(e)) => error_response(StatusCode::BAD_REQUEST, e),
         Err(e) => error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HistoryDeleteBody {
+    play_ids: Vec<i64>,
+    #[serde(default)]
+    plan_hash: Option<String>,
+}
+
+/// Remove single plays from the listening history. Two-phase like
+/// `/v1/tracks/delete` and behind the same scope, since a deleted play can't
+/// be brought back. The apply is bridged (`history.deletePlays`) so an open
+/// History view, Home and the playing song's ranks are read again.
+async fn handle_history_delete(state: AxumState<ServerState>, body: Bytes) -> Response {
+    if let Err(resp) = check_scope(&state.0, Scope::DeleteTracks) {
+        return resp;
+    }
+    let parsed: HistoryDeleteBody = match parse_typed(&body) {
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
+    let db = state.0.db.clone();
+    let planned =
+        tokio::task::spawn_blocking(move || assistant_write::plan_play_deletes(&db, &parsed.play_ids)).await;
+    let (plan, hash) = match planned {
+        Ok(Ok(v)) => v,
+        Ok(Err(e)) => return error_response(StatusCode::BAD_REQUEST, e),
+        Err(e) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    };
+    match parsed.plan_hash {
+        None => axum::Json(json!({
+            "applied": false,
+            "plan": plan,
+            "planHash": hash,
+            "note": "nothing was deleted — show the user this list and re-send the same playIds with planHash to remove them for good",
+        }))
+        .into_response(),
+        Some(supplied) if supplied != hash => error_response(
+            StatusCode::BAD_REQUEST,
+            "the plan changed since it was made (plays were renamed or removed) — re-plan and review again",
+        ),
+        Some(_) => {
+            let ids: Vec<i64> = plan.iter().map(|p| p.play_id).collect();
+            let timeout = state.0.bridge_timeout;
+            let result = match bridge_value(&state.0, "history.deletePlays", json!({ "playIds": ids }), timeout).await {
+                Ok(v) => v,
+                Err(resp) => return resp,
+            };
+            let deleted = result["deleted"].as_i64().unwrap_or(0);
+            assistant_write::log_change(
+                "history.delete",
+                &format!("removed {} play(s) from the history", deleted),
+                &[], // database only — no file is touched
+            );
+            axum::Json(json!({ "applied": true, "deleted": deleted })).into_response()
+        }
     }
 }
 
@@ -3155,6 +3214,7 @@ mod tests {
             ("POST", "/v1/tracks/1/replace-file", r#"{"uri":"slsk://abc"}"#),
             ("POST", "/v1/tracks/1/replace-file", r#"{"stageId":"abcdef.flac","confirm":true}"#),
             ("POST", "/v1/tracks/delete", r#"{"trackIds":[1]}"#),
+            ("POST", "/v1/history/delete", r#"{"playIds":[1]}"#),
         ] {
             let res = router
                 .clone()
@@ -3789,6 +3849,67 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+
+    /// Removing plays plans first, refuses unknown ids and a stale hash, and
+    /// bridges exactly the planned ids.
+    #[tokio::test]
+    async fn test_history_delete_is_two_phase_and_bridges_the_plan() {
+        let dir = tempfile::tempdir().unwrap();
+        grant_scopes(dir.path(), WriteScopes { delete_tracks: true, ..Default::default() });
+        let api_slot: Arc<Mutex<Option<Arc<ControlApi>>>> = Arc::new(Mutex::new(None));
+        let responder_slot = Arc::clone(&api_slot);
+        let seen: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
+        let seen_in = Arc::clone(&seen);
+        let state = test_state_in(
+            Arc::new(move |req: &ControlRequest| {
+                seen_in.lock().unwrap().push((req.verb.clone(), req.payload.clone()));
+                if let Some(api) = responder_slot.lock().unwrap().clone() {
+                    api.respond(req.id, true, json!({ "deleted": 1 }));
+                }
+            }),
+            dir.path().to_path_buf(),
+        );
+        *api_slot.lock().unwrap() = Some(Arc::clone(&state.api));
+        state
+            .db
+            .record_history_plays_batch(&[
+                ("Ann".to_string(), "One".to_string(), 100),
+                ("Ann".to_string(), "One".to_string(), 200),
+            ])
+            .unwrap();
+        let db = state.db.clone();
+        let id = db.get_history_plays_page(None, None, 1).unwrap()[0].id;
+        let router = build_router(state);
+        let post = |body: Value| {
+            router.clone().oneshot(request_json("POST", "/v1/history/delete", TEST_TOKEN, &body.to_string()))
+        };
+
+        let res = post(json!({ "playIds": [id] })).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let planned = body_json(res).await;
+        assert_eq!(planned["applied"], json!(false));
+        assert_eq!(planned["plan"], json!([{ "playId": id, "title": "One", "artist": "Ann", "playedAt": 200 }]));
+
+        for bad in [
+            json!({ "playIds": [] }),
+            json!({ "playIds": [id, id] }),
+            json!({ "playIds": [id, 999999] }),
+            json!({ "playIds": [id], "planHash": "deadbeef" }),
+        ] {
+            assert_eq!(post(bad.clone()).await.unwrap().status(), StatusCode::BAD_REQUEST, "{bad}");
+        }
+        // A rename in between changes what the user approved.
+        db.rename_history("Ann", None, Some("Anne"), None, false).unwrap();
+        let stale = post(json!({ "playIds": [id], "planHash": planned["planHash"] })).await.unwrap();
+        assert_eq!(stale.status(), StatusCode::BAD_REQUEST);
+        assert!(seen.lock().unwrap().is_empty(), "nothing may reach the frontend before a confirmed plan");
+
+        let replanned = body_json(post(json!({ "playIds": [id] })).await.unwrap()).await;
+        let res = post(json!({ "playIds": [id], "planHash": replanned["planHash"] })).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(body_json(res).await, json!({ "applied": true, "deleted": 1 }));
+        assert_eq!(*seen.lock().unwrap(), vec![("history.deletePlays".to_string(), json!({ "playIds": [id] }))]);
     }
 
     /// File-tag writes bridge to the frontend (the canonical bulk edit) once

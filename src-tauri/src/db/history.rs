@@ -2001,6 +2001,33 @@ impl Database {
         Ok(rows)
     }
 
+    /// The named plays, in the order asked for; an unknown id is left out.
+    pub fn get_history_plays_by_ids(&self, play_ids: &[i64]) -> SqlResult<Vec<HistoryPlayLite>> {
+        let conn = self.reader();
+        let mut stmt = conn.prepare(
+            "SELECT hp.id, hp.played_at, ht.display_title, ha.display_name
+             FROM history_plays hp
+             JOIN history_tracks ht ON ht.id = hp.history_track_id
+             JOIN history_artists ha ON ha.id = ht.history_artist_id
+             WHERE hp.id = ?1",
+        )?;
+        let mut plays = Vec::with_capacity(play_ids.len());
+        for id in play_ids {
+            let play = stmt
+                .query_row(params![id], |row| {
+                    Ok(HistoryPlayLite {
+                        id: row.get(0)?,
+                        played_at: row.get(1)?,
+                        display_title: row.get(2)?,
+                        display_artist: row.get(3)?,
+                    })
+                })
+                .optional()?;
+            plays.extend(play);
+        }
+        Ok(plays)
+    }
+
     /// Delete single plays (History view → "Remove from history") and answer
     /// how many went. The stored counters and first / last dates of their songs
     /// and artists are re-derived from the plays left, since ranks and the Home

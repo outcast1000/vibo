@@ -129,7 +129,7 @@ describe("MCP contract: the webview handles every verb a tool reaches", () => {
     // Bridged only by a second call carrying the hash the first one returned,
     // so no fixed scenario can reach it; control_api.rs
     // test_tracks_delete_is_two_phase_and_bridges_the_plan pins that bridge.
-    const reachedElsewhere = new Set(["tracks.delete"]);
+    const reachedElsewhere = new Set(["tracks.delete", "history.deletePlays"]);
     const unreached = [...handled].filter((v) => !declared.has(v) && !reachedElsewhere.has(v));
     expect(unreached, "a dispatch case no scenario reaches — add the scenario, or a dead case to delete").toEqual([]);
   });

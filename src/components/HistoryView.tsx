@@ -75,6 +75,8 @@ interface HistoryViewProps {
   onToggleLike: (track: QueueTrack) => void;
   onToggleDislike: (track: QueueTrack) => void;
   onTrackDragStart: (tracks: QueueTrack[]) => void;
+  /** Changes when plays were deleted elsewhere: every tab is read again. */
+  reloadKey: number;
   /** Plays were deleted: whatever else counts them has to be read again. */
   onPlaysDeleted: () => void;
   onNotify: Notify;
@@ -135,7 +137,7 @@ export function HistoryView({
   query, onQueryChange, currentTrack, playing,
   onPlayTracks, onPlayAll, onEnqueueTracks, onLocateTrackId, onLocateTrackByName,
   onArtistClick, onAlbumClick, onPlayArtist, onEnqueueArtist, onStartRadio,
-  onShowContextMenu, onToggleLike, onToggleDislike, onTrackDragStart, onPlaysDeleted, onNotify,
+  onShowContextMenu, onToggleLike, onToggleDislike, onTrackDragStart, reloadKey, onPlaysDeleted, onNotify,
 }: HistoryViewProps) {
   const [settings, setSettings] = useState<HistorySettings>(DEFAULT_HISTORY_SETTINGS);
   const [restored, setRestored] = useState(false);
@@ -183,9 +185,9 @@ export function HistoryView({
   // What decides a tab's list. A change reloads that tab; the query is in all
   // three, so typing reloads every badge.
   const listKeys = useMemo<Record<HistoryTab, string>>(() => {
-    const k = (tab: HistoryTab) => `${debouncedQuery}|${range}|${JSON.stringify(sortChains[tab])}`;
+    const k = (tab: HistoryTab) => `${reloadKey}|${debouncedQuery}|${range}|${JSON.stringify(sortChains[tab])}`;
     return { recent: k("recent"), tracks: k("tracks"), artists: k("artists") };
-  }, [debouncedQuery, range, sortChains]);
+  }, [reloadKey, debouncedQuery, range, sortChains]);
 
   /** Load a tab's first page, or — for a tab not on screen — only its total
    *  (`limit: 0`), for the badge; its rows come when it is opened. The window

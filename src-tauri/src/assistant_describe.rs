@@ -334,6 +334,11 @@ pub fn describe(route: &str, path: &str, req: &Value, names: &Names) -> Option<S
             path_id(path, "collections").unwrap_or(0),
             if req["full"].as_bool() == Some(true) { " (full rescan)" } else { "" }
         ),
+        "/v1/history/delete" => format!(
+            "{}{}",
+            plural(as_i64_list(&req["playIds"]).len(), "play", "plays"),
+            if req["planHash"].is_string() { "" } else { " (preview only)" }
+        ),
         "/v1/history/rename" => {
             let from = match str_of(req, "fromTitle") {
                 Some(t) => format!("{} – {}", quote(t), str_of(req, "fromArtist").unwrap_or("?")),
@@ -471,6 +476,7 @@ pub fn describe_result(route: &str, res: &Value) -> Option<String> {
             let (packed, requested) = (res["packed"].as_i64()?, res["requested"].as_i64().unwrap_or(0));
             if packed == requested { format!("{} packed", packed) } else { format!("{} of {} packed", packed, requested) }
         }
+        "/v1/history/delete" => format!("{} removed", plural(res["deleted"].as_u64()? as usize, "play", "plays")),
         "/v1/history/rename" => {
             let moved = res["playsMoved"].as_i64().or_else(|| res["plays"].as_i64())?;
             format!("{} plays re-filed", moved)

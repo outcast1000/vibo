@@ -113,6 +113,7 @@ pub fn classify(method: &str, route: &str) -> Classified {
         ("PATCH", "/v1/playlists/{id}") => c("Rename a playlist", Write),
         ("POST", "/v1/collections/{id}/rescan") => c("Rescan a collection", Write),
         ("POST", "/v1/history/rename") => c("Rename history", Write),
+        ("POST", "/v1/history/delete") => c("Remove plays from history", Write),
         ("POST", "/v1/logs") => c("Change logging", Write),
         ("PUT", "/v1/lyrics") => c("Save lyrics", Write),
         ("PUT", "/v1/cues") => c("Save a cue sheet", Write),

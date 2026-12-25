@@ -303,6 +303,14 @@ landing on a name that already has history **merges** into it, which cannot be
 undone, so the tool takes `dryRun: true` and reports the counts first. Applied
 renames land in the same change log as the file writes.
 
+## Removing plays from history
+
+`delete_history` removes single plays, by play id (`browse` kind `recent`, or
+`history_plays.id` through `query_library`). It sits behind **Delete tracks**
+and is two-step like `delete_tracks`: the first call lists the plays and
+returns a `planHash`, and re-sending the same ids with it applies. Counts and
+ranks follow. There is no undo.
+
 ## Multiple profiles
 
 The server picks the `default` profile (or the only running one). Running a
