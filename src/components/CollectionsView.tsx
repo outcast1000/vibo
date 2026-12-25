@@ -136,15 +136,20 @@ export function CollectionsView({
                   )}
                   {c.path && <span className="collections-view-detail" title={c.path}>{c.path}</span>}
                   {c.url && <span className="collections-view-detail">{c.url}</span>}
-                  {c.last_synced_at && (
+                  {/* A failed sync stamps `last_synced_at` with the attempt but keeps the
+                      last *successful* run's duration, so the two never share a line. */}
+                  {c.last_synced_at && !c.last_sync_error && (
                     <span className="collections-view-detail">
                       Synced {formatRelativeTime(c.last_synced_at)}
                       {c.last_sync_duration_secs != null && <> in {formatDurationCoarse(c.last_sync_duration_secs)}</>}
                     </span>
                   )}
-                  {c.last_sync_error && (
+                  {/* While the resync row below shows this sync's error, it is the same
+                      failure — show it once, there. */}
+                  {c.last_sync_error && !(resyncComplete?.collectionId === c.id && resyncComplete.error) && (
                     <span className="collections-view-detail collections-view-detail-error" title={c.last_sync_error}>
-                      Error: {c.last_sync_error}
+                      {c.last_synced_at ? <>Sync failed {formatRelativeTime(c.last_synced_at)}: </> : "Error: "}
+                      {c.last_sync_error}
                     </span>
                   )}
                   {c.auto_update && (
