@@ -279,3 +279,14 @@ Detailed rules are in `.claude/rules/`. Each file carries `paths:` frontmatter a
 - `ui.md` — layout, entities, detail pages, information sections, context menus, skins → components, CSS, skins
 - `testing.md` — test frameworks, patterns for Rust/TS/E2E → test sources
 - `site.md` — the public `docs/` marketing site, `features.json`→`features.html` generation, core-vs-plugin presentation → `docs/**`
+
+## Issue workflow (/issue)
+
+The `/issue` skill (`outcast1000/agent-skill-issue`) reads this section. Starting `/issue` is the ask to branch, push and open a PR for that issue, an exception to working on `main`.
+
+- **Read first:** the `.claude/rules/*.md` files whose `paths:` match what the issue touches (`conventions.md` always: its Canonical Actions are the flows to reuse), "Do Not Reintroduce" above, and the code the issue touches.
+- **Setup:** `npm ci`. Share the main checkout's Rust build: `CARGO_TARGET_DIR=<main checkout>/src-tauri/target` on every cargo or tauri command. Engine tests self-skip without libmpv; if the change touches `src-tauri/src/mpv_engine/` or playback, run `node scripts/fetch-libmpv.mjs` in the worktree so they actually run.
+- **Rules easy to miss:** plugin-first (external data or a new information section is a plugin, not core); the canonical action for anything that repeats one (delete, like, play, radio, download, tags…); native menus only; skin CSS variables, never hardcoded colors; every `catch` logs with context (`no-restricted-syntax` enforces it); the lint warning cap (`--max-warnings` in `package.json`) — a change adds no warnings, and lowers the cap if it clears some; a change to something `CLAUDE.md` or a rule file describes updates that doc in the same change; a user-visible feature change may need `docs/features.json` (see `site.md`).
+- **Gate:** `npx tsc --noEmit` and `npm run test:all` (lint, Rust, TS, Playwright E2E). CI runs on PRs (`.github/workflows/ci.yml`: typecheck + lint, Rust check and tests on Linux, `cargo check` on Windows, TS tests; no E2E) — watch it.
+- **Manual checks (in the real app, `/run`):** anything through libmpv (playback, gapless, crossfade, video, fullscreen); native menus; drag and drop (WKWebView, see the `drag-and-drop` skill); window state, mini mode, the transparent window; Windows-only paths (CI only compiles them); plugin behaviour against a real plugin; a migration against a real profile.
+- **Risks:** the playback engine and queue progression; database migrations and the `entity_likes` store; the plugin API, permissions and bridge; the control API / MCP surface; the update and install paths.
