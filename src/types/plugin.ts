@@ -357,6 +357,19 @@ export interface PluginManifestContributes {
    *  is what Settings → Playback → Auto-continue calls it. The host acts on
    *  the registration, not this. */
   autoContinue?: { name: string };
+  /** The plugin signs in to a service — see `PluginAccountAPI`. Settings →
+   *  General → Accounts lists it and runs these actions from its own Sign in /
+   *  Sign out buttons. */
+  account?: PluginManifestAccount;
+}
+
+/** `contributes.account`. */
+export interface PluginManifestAccount {
+  /** The service's name, as the Accounts list shows it ("Last.fm"). */
+  label: string;
+  /** Ids of the plugin's own `api.ui.onAction` handlers. */
+  signInAction: string;
+  signOutAction: string;
 }
 
 /** What the host tells an auto-continue plugin when the queue is about to
@@ -3160,6 +3173,31 @@ export interface ContinuitySession {
   }[];
 }
 
+/** Who is signed in to a plugin's service (`api.account.set`). */
+export interface PluginAccountUser {
+  name: string;
+  /** http(s) only; anything else is dropped. */
+  avatarUrl?: string;
+  /** The user's page on the service (http(s)). */
+  url?: string;
+}
+
+export type PluginAccountState =
+  | { state: "signedIn"; user: PluginAccountUser }
+  | { state: "signedOut" }
+  | { state: "expired"; user?: PluginAccountUser; message?: string };
+
+export interface PluginAccountAPI {
+  /** Tell the host the account's state: once at activation, after reading the
+   *  stored session, and again on every change (signed in, signed out, a
+   *  session the service rejected → `expired`). The host keeps the last state
+   *  across runs. A `signedOut` that doesn't follow the plugin's own
+   *  `signOutAction` is kept as `expired` (the user didn't sign out). Needs
+   *  `contributes.account`, else it throws naming it. No permission.
+   *  Feature-detect: `if (api.account && api.account.set)`. */
+  set(state: PluginAccountState): void;
+}
+
 export interface PluginContinuityAPI {
   /** Offer the session another of the user's devices left, for the host's
    *  "Continue from …" card (Home, on the desktop and Vibo Mobile). The host asks when it shows
@@ -3268,6 +3306,8 @@ export interface ViboplrPluginAPI {
   plugins: PluginPluginsAPI;
   /** Hand the host a session another device left to continue (Home's card). */
   continuity?: PluginContinuityAPI;
+  /** The plugin's account on its service, for the host's Accounts list. */
+  account?: PluginAccountAPI;
   /** Items that follow the user to their other devices. */
   saved?: PluginSavedAPI;
 }

@@ -238,6 +238,8 @@ export const PERMISSION_TABLE: Record<string, PermissionCheck | null> = {
 
   // Hands the host data (a session another device left); reads nothing.
   "continuity.onFetch": OWN,
+  // Reports the plugin's own account state (needs contributes.account); grants nothing.
+  "account.set": OWN,
 
   "imageProviders.onFetch": OWN,
 

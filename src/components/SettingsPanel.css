@@ -793,3 +793,41 @@
   cursor: pointer;
   text-decoration: underline;
 }
+
+/* Settings → General → Accounts (AccountsSettings.tsx) */
+.account-row-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.account-avatar {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--bg-tertiary);
+}
+.account-avatar--letter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.account-user-link {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: var(--accent);
+  cursor: pointer;
+}
+.account-user-link:hover { text-decoration: underline; }
+.account-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}

@@ -118,6 +118,7 @@ import {
 } from "./hooks/useMiniMode";
 import { useStableCallbacks } from "./hooks/useStableCallbacks";
 import { usePersistedSetting, usePersistMirror, sameShape } from "./hooks/usePersistedSetting";
+import { accountRows } from "./utils/pluginAccounts";
 import { buildScrobblerList, coerceScrobbleSettings, coerceScrobblerStatuses, DEFAULT_SCROBBLE_SETTINGS, LOCAL_HISTORY_SCROBBLER, scrobbleDefaultsFromPlugins, scrobblerAccepts, settleScrobbleResult, withScrobblerStatus, type ScrobbleReport, type ScrobblerStatuses, type ScrobbleSettings } from "./utils/scrobblers";
 import { coerceRadioOptions, DEFAULT_RADIO_OPTIONS, type RadioOptions } from "./utils/radioOptions";
 import { DEFAULT_PLAYER_BAR_PINS, normalizePlayerBarPins, type PlayerBarPins } from "./utils/playerBarPins";
@@ -1203,6 +1204,11 @@ function App() {
     [plugins.pluginStates],
   );
   const scrobbleDefaultsRef = useLatestRef(scrobbleDefaults);
+  // Settings → General → Accounts (contributes.account + api.account.set).
+  const accountRowsForSettings = useMemo(
+    () => accountRows(plugins.pluginStates, plugins.accounts),
+    [plugins.pluginStates, plugins.accounts],
+  );
 
   // "Report a problem" — null when closed. The entry point supplies the issue
   // title plus an optional context block describing what the user was doing,
@@ -6764,6 +6770,13 @@ function App() {
               scrobblers={scrobblerList}
               scrobblerStatuses={scrobblerStatuses}
               scrobbleDefaults={scrobbleDefaults}
+              accountRows={accountRowsForSettings}
+              onAccountAction={(pluginId, which) => {
+                if (!plugins.runAccountAction(pluginId, which)) {
+                  const label = accountRowsForSettings.find((r) => r.pluginId === pluginId)?.label ?? pluginId;
+                  notify(`Couldn't reach ${label} to sign ${which === "signIn" ? "in" : "out"} — is it switched on in Extensions?`, { kind: "error" });
+                }
+              }}
               videoStoryboards={videoStoryboards}
               onVideoStoryboardsChange={handleVideoStoryboardsChange}
               radioOptions={radioOptions}
