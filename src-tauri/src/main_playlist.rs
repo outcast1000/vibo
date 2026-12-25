@@ -385,7 +385,12 @@ fn set_cover_as(profile_dir: &Path, src: Option<&ImageSource>, generation: u64) 
             let name = cover_name_for(ext);
             let mut written = false;
             if_current_cover(profile_dir, generation, || {
-                atomic_write(&cover_path(profile_dir, name), &bytes)?;
+                // A write that fails is a failed save like any other: leave no
+                // cover behind, or the previous play's would be restored.
+                if let Err(e) = atomic_write(&cover_path(profile_dir, name), &bytes) {
+                    remove_covers(profile_dir, None);
+                    return Err(e);
+                }
                 remove_covers(profile_dir, Some(name));
                 written = true;
                 Ok(())
@@ -982,6 +987,18 @@ mod tests {
         set_cover(t.path(), Some(&svg_source(t.path()))).unwrap();
         set_cover(t.path(), None).unwrap();
         assert!(existing_cover(t.path()).is_none());
+    }
+
+    #[test]
+    fn a_cover_whose_write_fails_leaves_no_cover_behind() {
+        let t = tmp();
+        ensure_dirs(t.path()).unwrap();
+        set_cover(t.path(), Some(&svg_source(t.path()))).unwrap();
+        // A directory where cover.jpg goes makes the rename over it fail.
+        std::fs::create_dir(cover_file(t.path())).unwrap();
+        std::fs::write(cover_file(t.path()).join("x"), b"x").unwrap();
+        assert!(set_cover(t.path(), Some(&jpg_source(t.path()))).is_err());
+        assert!(!cover_path(t.path(), "cover.svg").exists(), "the previous play's SVG cover is gone");
     }
 
     #[test]
