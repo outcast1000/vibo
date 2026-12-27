@@ -11,7 +11,7 @@
 // descendant selector and still matches.
 import type { ReactNode } from "react";
 import { NowPlayingMark } from "./NowPlayingMark";
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { VideoRowThumb } from "./VideoRowThumb";
 import { RowHoverActions, type RowHoverActionsProps } from "./RowHoverActions";
 import { EntityArtFallback } from "./EntityArtFallback";
@@ -79,15 +79,30 @@ function Thumb({ thumb, className }: { thumb: TrackRowThumb; className: string }
 // A remote/plugin thumbnail URL can 404 or fail to decode (e.g. yt-dlp guesses a
 // per-video YouTube thumb for a non-YouTube link). When it does, swap in the
 // caller's `fallback` (default: the track's placeholder) instead of leaving the
-// browser's broken-image glyph. Resets on a url change so a fresh, possibly
-// good, image always gets a clean attempt.
+// browser's broken-image glyph. The failure is remembered BY URL, so a new url
+// gets a clean attempt without a reset effect: the old `useEffect(() =>
+// setFailed(false), [url])` also ran on mount, and when the error beat it (a
+// dead logo answered from cache) it put the <img> back for a url WebKit had
+// already given up on — leaving the "?" glyph on screen (a radio station
+// whose directory logo 404s). An error that fired before React's listener was
+// attached is caught by the ref check — but only once `decode()` rejects:
+// `complete` with no width also describes a loaded SVG that has no intrinsic
+// size (a viewBox-only logo, which WebKit reports as 0×0), and judging by the
+// width alone swapped such a logo for the placeholder whenever it came from
+// cache.
 function ImageThumb({ url, alt, className, fallback }: { url: string; alt?: string; className: string; fallback: TrackRowThumb }) {
-  const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [url]);
-  if (failed) return <Thumb thumb={fallback} className={className} />;
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const checkLoaded = useCallback((img: HTMLImageElement | null) => {
+    if (!img || !img.complete || img.naturalWidth !== 0 || typeof img.decode !== "function") return;
+    img.decode().then(
+      () => {},
+      () => setFailedUrl(url),
+    );
+  }, [url]);
+  if (failedUrl === url) return <Thumb thumb={fallback} className={className} />;
   return (
     <div className={className}>
-      <img src={url} alt={alt ?? ""} onError={() => setFailed(true)} />
+      <img ref={checkLoaded} src={url} alt={alt ?? ""} onError={() => setFailedUrl(url)} />
     </div>
   );
 }
