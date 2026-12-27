@@ -68,8 +68,10 @@
   flex: 1;
   overflow: hidden;
 }
+/* The tabs line up with the centered content column below (max-width 1024px,
+   24px inset) rather than the window's left edge; the divider stays full width. */
 .settings-view .ds-tabs {
-  padding: 0 20px;
+  padding: 0 max(20px, calc((100% - 1024px) / 2 + 24px));
 }
 .settings-content-body {
   flex: 1;
