@@ -2158,7 +2158,12 @@ fn run_event_loop(
                         if let Some(key) = key {
                             sink(
                                 "engine-icy-title",
-                                json!({ "trackKey": key, "title": title }),
+                                json!({
+                                    "trackKey": key,
+                                    // Stations often send the title in their
+                                    // local codepage; mpv reads it as Latin-1.
+                                    "title": crate::scanner::fix_stream_title_encoding(&title),
+                                }),
                             );
                         }
                     }

@@ -131,6 +131,37 @@ pub(crate) fn fix_encoding(s: &str) -> String {
         return s.to_string();
     }
 
+    redecode_codepage(s, &bytes)
+}
+
+/// [`fix_encoding`] for an internet-radio stream title (ICY `StreamTitle`).
+///
+/// Many stations send the title in their local codepage (Windows-1253 for a
+/// Greek station) and mpv reads it as Latin-1. A stream title mixes scripts
+/// far more than a tag does — "PANX ROMANA - Αθηνα" is half ASCII — so the
+/// whole-string ratio of [`looks_like_codepage_text`] misses it. Here any one
+/// *word* that looks mis-decoded is enough; the whole title is then
+/// re-decoded with one codepage (ASCII is the same in all of them). A Western
+/// title still passes untouched: "Björk - Jóga" has no word that is mostly
+/// accented letters.
+pub(crate) fn fix_stream_title_encoding(s: &str) -> String {
+    if !s.chars().any(|c| c as u32 > 0x7F) || !s.chars().all(|c| (c as u32) <= 0x00FF) {
+        return s.to_string();
+    }
+    let bytes: Vec<u8> = s.chars().map(|c| c as u8).collect();
+    if let Ok(decoded) = std::str::from_utf8(&bytes) {
+        return decoded.to_string();
+    }
+    if !s.split_whitespace().any(looks_like_codepage_text) {
+        return s.to_string();
+    }
+    redecode_codepage(s, &bytes)
+}
+
+/// Re-decode Latin-1-read bytes with the common Windows codepages, keeping the
+/// decoding that yields the most characters above U+00FF (the garbled original
+/// scores 0, so it is kept when nothing does better).
+fn redecode_codepage(s: &str, bytes: &[u8]) -> String {
     // Try common Windows codepages and pick the best result.
     // Score = number of chars above U+00FF. The garbled Latin-1 text always
     // scores 0 (all chars ≤ 0xFF). A correct decoding into Greek, Cyrillic,
@@ -148,7 +179,7 @@ pub(crate) fn fix_encoding(s: &str) -> String {
     let mut best_score: usize = 0; // original garbled text always scores 0
 
     for encoding in &codepages {
-        let (decoded, _, had_errors) = encoding.decode(&bytes);
+        let (decoded, _, had_errors) = encoding.decode(bytes);
         if had_errors {
             continue;
         }
@@ -1312,6 +1343,31 @@ mod tests {
     fn test_fix_encoding_real_unicode_unchanged() {
         // Already proper Unicode (e.g. from a UTF-16 ID3v2 tag) — leave as-is
         assert_eq!(fix_encoding("Θεοί Του Φόβου"), "Θεοί Του Φόβου");
+    }
+
+    #[test]
+    fn test_stream_title_greek_cp1253_with_ascii_artist() {
+        // A Greek station's ICY title: ASCII artist, Greek song, sent in
+        // Windows-1253 and read by mpv as Latin-1.
+        let (encoded, _, _) = WINDOWS_1253.encode("PANX ROMANA - Αθηνα");
+        let garbled: String = encoded.iter().map(|&b| b as char).collect();
+        assert_eq!(garbled, "PANX ROMANA - Áèçíá");
+        assert_eq!(fix_stream_title_encoding(&garbled), "PANX ROMANA - Αθηνα");
+        // The whole-string rule alone misses it.
+        assert_eq!(fix_encoding(&garbled), garbled);
+    }
+
+    #[test]
+    fn test_stream_title_leaves_western_and_unicode_titles_alone() {
+        for t in ["Björk - Jóga", "Sigur Rós - Hoppípolla", "Crème Brûlée", "Plain ASCII", "Ξύλινα Σπαθιά - Πρωτοβρόχια"] {
+            assert_eq!(fix_stream_title_encoding(t), t);
+        }
+    }
+
+    #[test]
+    fn test_stream_title_utf8_read_as_latin1() {
+        let garbled: String = "Αθηνα".as_bytes().iter().map(|&b| b as char).collect();
+        assert_eq!(fix_stream_title_encoding(&format!("X - {garbled}")), "X - Αθηνα");
     }
 
     #[test]
