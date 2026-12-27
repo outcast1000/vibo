@@ -1,7 +1,7 @@
 {
   "id": "live-radio",
   "name": "Live Radio",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "author": "Vibo",
   "description": "Internet radio: tens of thousands of stations from the Radio Browser community directory, what each one is playing now, stations found by the song or artist they play, suggestions from your library's genres, your favorites, stations of your own, and a list of the songs you heard.",
   "minAppVersion": "1.0.128",
@@ -73,7 +73,7 @@
       }
     ],
     "assistant": {
-      "instructions": "Internet radio stations (live streams from the Radio Browser directory, plus the user's own). A station is not a song: it has no length, plays until stopped, and what the playing one is on now comes from get_status (isLive, streamTitle, song). Stations from these tools carry onAir (artist and title) when the station is known to be playing a song now. Find stations with find_stations (name, genre, country, or similarTo a station); what the most played stations are playing right now with on_air_now (filter by song, artist, station name or genre); stations by a song or an artist they play now or played this week with find_stations_playing (it covers about 500 of the most played stations, so an empty answer means none of those); a station's playlist (what it played in the last 7 days, newest first) with station_playlist; the user's own with list_stations (favorites, recently played, the one playing), and picks from their library's genres with suggest_stations. Stations are named back by id. play_station and set_favorite change the app, so they need Settings → AI control → \"Plugin actions\"; without it, play a station through catalog_search (provider \"live-radio:stations\" by station name, or \"live-radio:airplay\" by a song or artist — the user's own stations come first in the first) and catalog_play. songs_heard lists songs the stations played; to play one of those songs, use the queue tools by title and artist, not play_station.",
+      "instructions": "Internet radio stations (live streams from the Radio Browser directory, plus the user's own). A station is not a song: it has no length, plays until stopped, and what the playing one is on now comes from get_status (isLive, streamTitle, song). Stations from these tools carry onAir (artist and title) when the station is known to be playing a song now. Find stations with find_stations (name, genre, country, or similarTo a station); what the most played stations are playing right now with on_air_now (filter by song, artist, station name or genre); stations by a song or an artist they play now or played this week with find_stations_playing (it covers about 500 of the most played stations, so an empty answer means none of those); a station's playlist (what it played in the last 7 days, newest first) with station_playlist; the user's own with list_stations (favorites in the user's order with their notes, recently played, the one playing, and mostListened: the stations they listened to longest on this device, with listenedMinutes, listens and minutesThisMonth — use it for \"my most played station\"), and picks from their library's genres with suggest_stations. Stations are named back by id. edit_favorite renames a favorite, sets its note, or moves it (the first favorites lead the Favorite Radios shelf on Home); play_station, set_favorite and edit_favorite change the app, so they need Settings → AI control → \"Plugin actions\"; without it, play a station through catalog_search (provider \"live-radio:stations\" by station name, or \"live-radio:airplay\" by a song or artist — the user's own stations come first in the first) and catalog_play. songs_heard lists songs the stations played; to play one of those songs, use the queue tools by title and artist, not play_station.",
       "tools": [
         {
           "name": "find_stations",
@@ -315,6 +315,38 @@
             "required": [
               "favorite"
             ]
+          }
+        },
+        {
+          "name": "edit_favorite",
+          "categories": [
+            "library"
+          ],
+          "description": "Change one of the user's favorite stations: its name, the user's note on it, or its place in the favorites (which orders the Favorite Radios shelf on Home). Pass only what changes. Write a note or a name only when the user asked for it.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "The favorite's id from list_stations"
+              },
+              "url": {
+                "type": "string",
+                "description": "Or its stream address"
+              },
+              "name": {
+                "type": "string",
+                "description": "The name to show; empty gives back the directory's name"
+              },
+              "note": {
+                "type": "string",
+                "description": "The user's note, at most 500 characters; empty removes it"
+              },
+              "position": {
+                "type": "string",
+                "description": "\"top\", \"bottom\", or a place counted from 1, e.g. \"3\""
+              }
+            }
           }
         }
       ]

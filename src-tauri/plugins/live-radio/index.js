@@ -13,7 +13,7 @@ var DEFAULT_SERVER = "de1.api.radio-browser.info";
 var SERVER_LIST_URL = "https://all.api.radio-browser.info/json/servers";
 // Radio Browser asks every client for "AppName/version". scripts/bump.sh keeps
 // VERSION in step with manifest.json, and a test checks it.
-var VERSION = "0.9.0";
+var VERSION = "0.10.0";
 var USER_AGENT = "Vibo-LiveRadio/" + VERSION;
 var TIMEOUT_MS = 12000;
 var PAGE = 60;
@@ -45,6 +45,23 @@ var VAGUE_TAGS = [
 // The host draws a `dialog` node from this version on; before it (and on Vibo
 // Mobile, which counts its own versions) the same fields sit in the view.
 var DIALOG_SINCE = "1.0.128-beta.5";
+// Your own words on a favorite, and the name you give it, at most this long.
+var MAX_NOTE = 500;
+var MAX_NAME = 120;
+// The gap a moved favorite's `rank` leaves to its neighbour at either end.
+var RANK_STEP = 1024;
+// Listening stats: how often the playing station is looked at, the longest
+// gap one tick may count (a sleeping machine doesn't listen), how long a
+// listen must last to count as one, the pause after which the next tick
+// starts a new listen, how often the totals are saved, and how many months
+// of per-month minutes are kept.
+var LISTEN_TICK_MS = 15000;
+var LISTEN_MAX_STEP_MS = 2 * LISTEN_TICK_MS;
+var LISTEN_MIN_SECS = 120;
+var LISTEN_GAP_MS = 30 * 60 * 1000;
+var LISTEN_SAVE_MS = 60000;
+var LISTEN_MONTHS = 13;
+var TOP_SHOWN = 5;
 
 // Radio Browser's most used tags are a mix of genres, countries and regions
 // ("south-america", "usa"), so the genre list is chosen by hand.
@@ -216,6 +233,175 @@ function withFields(base, extra) {
   Object.keys(base).forEach(function (k) { copy[k] = base[k]; });
   Object.keys(extra).forEach(function (k) { copy[k] = extra[k]; });
   return copy;
+}
+
+// ---------------------------------------------------------------------------
+// Listening stats (this device only, in the plugin's own storage)
+//
+// `stats` maps a station id to { name, url, uuid, image, secs, listens,
+// firstAt, lastAt, months: { "YYYY-MM": secs } }. Time is what is counted, not
+// plays: a five-second skip and a whole evening are not the same "play". A
+// listen counts once it has lasted LISTEN_MIN_SECS, so flicking through
+// stations counts as time but not as listens.
+// ---------------------------------------------------------------------------
+
+function monthKey(at) {
+  var d = new Date(at);
+  return d.getFullYear() + "-" + pad(d.getMonth() + 1);
+}
+
+/** `stats` with every entry that is really `station` — kept under its stream
+ *  address before the directory's id was known, or under its id while it was
+ *  played by address — folded into `station.id`. Returns `stats` itself when
+ *  there was nothing to fold. */
+function foldStats(stats, station) {
+  if (!stats || !station || !station.id) return stats;
+  var urls = stationUrls(station);
+  var same = Object.keys(stats).filter(function (key) {
+    if (key === station.id) return false;
+    var e = stats[key];
+    return urls.indexOf(key) >= 0 || (e && urls.indexOf(e.url) >= 0) || (station.uuid && e && e.uuid === station.uuid);
+  });
+  if (!same.length) return stats;
+  var out = withFields(stats, {});
+  var into = out[station.id] ? withFields(out[station.id], {}) : { secs: 0, listens: 0, firstAt: 0, lastAt: 0, months: {} };
+  var months = withFields(into.months || {}, {});
+  same.forEach(function (key) {
+    var e = out[key] || {};
+    into.secs = (into.secs || 0) + (e.secs || 0);
+    into.listens = (into.listens || 0) + (e.listens || 0);
+    if (e.firstAt && (!into.firstAt || e.firstAt < into.firstAt)) into.firstAt = e.firstAt;
+    if (e.lastAt && e.lastAt > (into.lastAt || 0)) into.lastAt = e.lastAt;
+    Object.keys(e.months || {}).forEach(function (m) { months[m] = (months[m] || 0) + e.months[m]; });
+    delete out[key];
+  });
+  into.months = months;
+  into.name = station.name;
+  into.url = station.url;
+  into.uuid = station.uuid || into.uuid || null;
+  into.image = station.image || into.image || null;
+  out[station.id] = into;
+  return out;
+}
+
+/** Fold the stats of every station kept here (favorites, recents) into its
+ *  current id, and save when anything moved. */
+function foldKnownStats() {
+  var before = stats;
+  favorites.concat(recents).forEach(function (st) { stats = foldStats(stats, st); });
+  if (stats !== before) saveStats(false);
+}
+
+/** `stats` with `secs` more of `station` at time `at`; `countListen` adds one
+ *  listen. Returns a new object; months past LISTEN_MONTHS are dropped. */
+function addListening(stats, station, secs, at, countListen) {
+  var out = withFields(foldStats(stats || {}, station), {});
+  var was = out[station.id] || { secs: 0, listens: 0, firstAt: at, months: {} };
+  var months = withFields(was.months || {}, {});
+  var month = monthKey(at);
+  months[month] = (months[month] || 0) + secs;
+  var keep = Object.keys(months).sort().slice(-LISTEN_MONTHS);
+  var trimmed = {};
+  keep.forEach(function (m) { trimmed[m] = months[m]; });
+  out[station.id] = {
+    name: station.name, url: station.url, uuid: station.uuid || null, image: station.image || null,
+    secs: (was.secs || 0) + secs,
+    listens: (was.listens || 0) + (countListen ? 1 : 0),
+    firstAt: was.firstAt || at, lastAt: at, months: trimmed
+  };
+  return out;
+}
+
+/** Seconds listened to a station: all time, or in `month` ("YYYY-MM"). */
+function listenedSecs(entry, month) {
+  if (!entry) return 0;
+  return month ? (entry.months && entry.months[month]) || 0 : entry.secs || 0;
+}
+
+/** Station ids by time listened, most first, leaving out under a minute. */
+function topListened(stats, month, max) {
+  return Object.keys(stats || {})
+    .filter(function (id) { return listenedSecs(stats[id], month) >= 60; })
+    .sort(function (a, b) { return listenedSecs(stats[b], month) - listenedSecs(stats[a], month) || (a < b ? -1 : 1); })
+    .slice(0, max || Infinity);
+}
+
+/** "45 min", "2.5 h", "12 h", "130 h". */
+function formatListened(secs) {
+  var min = Math.floor((secs || 0) / 60);
+  if (min < 60) return min + " min";
+  var h = min / 60;
+  return (h < 10 ? Math.round(h * 10) / 10 : Math.round(h)) + " h";
+}
+
+/** A copy of `base` without the fields named. */
+function without(base, keys) {
+  var copy = {};
+  Object.keys(base).forEach(function (k) { if (keys.indexOf(k) < 0) copy[k] = base[k]; });
+  return copy;
+}
+
+// ---------------------------------------------------------------------------
+// Your order and your notes
+//
+// A favorite's place is its `rank` once you have moved it, else when you
+// starred it (`addedAt`), so a new favorite goes last and favorites nobody
+// moved keep the order they always had. Moving one writes only that one: its
+// rank goes halfway between its new neighbours'. Only when no number is left
+// between them is the whole list numbered again. Each favorite is one saved
+// item, so this is what keeps a move from rewriting every item on every device.
+// ---------------------------------------------------------------------------
+
+function favoritePos(station) {
+  return typeof station.rank === "number" && isFinite(station.rank) ? station.rank : (station.addedAt || 0);
+}
+
+/** Favorites in your order; ties (two devices starring at once) by name. */
+function sortFavorites(list) {
+  return list.slice().sort(function (a, b) {
+    return favoritePos(a) - favoritePos(b) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+  });
+}
+
+/** `list` (in order) with the station at `from` moved to `to`: the new order
+ *  and the stations whose rank changed, which are the ones to save. */
+function placeAt(list, from, to) {
+  var order = list.slice();
+  if (from < 0 || from >= order.length) return { order: order, changed: [] };
+  to = Math.max(0, Math.min(order.length - 1, to));
+  if (from === to) return { order: order, changed: [] };
+  var moved = order.splice(from, 1)[0];
+  order.splice(to, 0, moved);
+  var prev = order[to - 1];
+  var next = order[to + 1];
+  var rank = prev && next ? (favoritePos(prev) + favoritePos(next)) / 2
+    : prev ? favoritePos(prev) + RANK_STEP
+    : favoritePos(next) - RANK_STEP;
+  if ((!prev || rank > favoritePos(prev)) && (!next || rank < favoritePos(next))) {
+    order[to] = withFields(moved, { rank: rank });
+    return { order: order, changed: [order[to]] };
+  }
+  var changed = [];
+  order = order.map(function (s, i) {
+    if (s.rank === (i + 1) * RANK_STEP) return s;
+    var renumbered = withFields(s, { rank: (i + 1) * RANK_STEP });
+    changed.push(renumbered);
+    return renumbered;
+  });
+  return { order: order, changed: changed };
+}
+
+/** A note as kept: its lines trimmed, at most one empty line in a row, at
+ *  most MAX_NOTE characters. Empty means no note. */
+function cleanNote(text) {
+  var lines = String(text === null || text === undefined ? "" : text).replace(/\r\n?/g, "\n").split("\n")
+    .map(function (l) { return l.replace(/[ \t\f\v\u00a0]+/g, " ").trim(); });
+  return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, MAX_NOTE).trim();
+}
+
+/** A note on one line, for a subtitle. */
+function noteLine(note) {
+  return note ? note.replace(/\s*\n+\s*/g, " \u2014 ") : "";
 }
 
 function toTrack(station) {
@@ -654,6 +840,23 @@ var refreshedAt = 0;
 // `seq` outdates answers to a search the user has already changed.
 var results = { stations: [], offset: 0, more: false, loading: false, error: null, started: false, seq: 0 };
 var form = { open: false, name: "", url: "", busy: false, error: null };
+// Home's Favorites in Arrange mode: their rows offer moves instead of actions.
+var arranging = false;
+// How Home lists the favorites: "yours" (the order you set) or "listened"
+// (most listened first). Saved; the Home shelf always keeps your order.
+var favOrder = "yours";
+// Listening stats (see addListening), whether they changed since the last
+// save and when that was, the listen in progress, the tick timer, whether the
+// Most listened section shows this month or all time, and its Clear prompt.
+var stats = {};
+var statsDirty = false;
+var statsSavedAt = 0;
+var listen = { id: null, at: 0, lastAt: 0, session: 0, counted: false };
+var listenTimer = null;
+var topMonthOnly = true;
+var confirmClearStats = false;
+// The favorite whose name and note are being edited: { id, name, note }, or null.
+var edit = null;
 // Home's suggestions. `groups` are `{ tag, label, why, stations }`; the
 // stations are kept whole and favorites are left out when drawn, so starring
 // one moves it up into Favorites without asking the directory again.
@@ -675,6 +878,7 @@ var playing = null;
 // builds a menu without asking the plugin anything.
 var MENU_ADD = "menu-favorite";
 var MENU_REMOVE = "menu-unfavorite";
+var MENU_EDIT = "menu-edit-favorite";
 // Old addresses kept per station after the directory moved it.
 var MAX_FORMER_URLS = 3;
 // What stations are playing, from the radio API: uuid → { artist, title, at }.
@@ -1199,7 +1403,8 @@ function suggested() {
 }
 
 function findStation(id) {
-  return favorites.concat(recents, results.stations, airStations(), air.found.stations, suggested(), shelfPicks, playing ? [playing] : [], offered).filter(function (s) { return s.id === id; })[0] || null;
+  return favorites.concat(recents, results.stations, airStations(), air.found.stations, suggested(), shelfPicks, playing ? [playing] : [], offered).filter(function (s) { return s.id === id; })[0]
+    || listenedStation(id);
 }
 
 /** The station the host's own list asks to play: `url`, and `name` / `image` in
@@ -1207,7 +1412,7 @@ function findStation(id) {
 function stationByUrl(data) {
   var url = trim(data && data.url);
   if (!isHttp(url)) return null;
-  return favorites.concat(recents, results.stations, airStations(), air.found.stations, suggested(), shelfPicks, offered).filter(function (s) { return stationUrls(s).indexOf(url) >= 0; })[0] || {
+  return favorites.concat(recents, results.stations, airStations(), air.found.stations, suggested(), shelfPicks, offered, listenedStations()).filter(function (s) { return stationUrls(s).indexOf(url) >= 0; })[0] || {
     id: url, uuid: null, name: trim(data.name) || url, url: url, image: isHttp(trim(data.image)) ? trim(data.image) : null,
     country: null, tags: [], codec: null, bitrate: null
   };
@@ -1226,16 +1431,126 @@ function play(station) {
   }
 }
 
+/** What a favorite has that the directory doesn't know: when you starred it,
+ *  its place, your note, the name you gave it, and any field a newer version
+ *  of this plugin added — so a refresh here never drops what another device
+ *  wrote. Directory fields and today's numbers are not yours. */
+var DIRECTORY_FIELDS = ["id", "uuid", "name", "url", "image", "country", "tags", "codec", "bitrate", "formerUrls"];
+function yours(favorite) {
+  var out = {};
+  Object.keys(favorite).forEach(function (k) {
+    if (DIRECTORY_FIELDS.indexOf(k) < 0 && FRESH_FIELDS.indexOf(k) < 0) out[k] = favorite[k];
+  });
+  if (favorite.ownName) out.name = favorite.name;
+  return out;
+}
+
+/** The favorite saved for this station, or null. */
+function favoriteOf(station) {
+  return station ? favorites.filter(sameStation(station))[0] || null : null;
+}
+
+/** Save one favorite you changed, in place. */
+function updateFavorite(next) {
+  favorites = sortFavorites(favorites.map(function (s) { return s.id === next.id ? next : s; }));
+  storeFavorites([], [next]);
+  registerMenu();
+  render();
+}
+
+/** Move a favorite: "top", "up", "down", "bottom" or a place counted from 1. */
+function moveFavorite(station, where) {
+  var from = favorites.indexOf(favoriteOf(station));
+  if (from < 0) return false;
+  var to = where === "top" ? 0 : where === "up" ? from - 1 : where === "down" ? from + 1
+    : where === "bottom" ? favorites.length - 1 : typeof where === "number" ? where - 1 : from;
+  var placed = placeAt(favorites, from, to);
+  if (!placed.changed.length) return false;
+  favorites = placed.order;
+  storeFavorites([], placed.changed);
+  render();
+  return true;
+}
+
+/** Change a favorite's name and note. An empty name gives it back the
+ *  directory's (or, for a station of your own, its address's). */
+function editFavorite(station, changes) {
+  var s = favoriteOf(station);
+  if (!s) return null;
+  var next = s;
+  var refetch = false;
+  // The name changes only when what was typed differs from the name it had —
+  // compared before the length cap, or saving just a note would shorten a long
+  // directory name and make it the user's own.
+  var typed = changes.name === undefined ? null : trim(changes.name);
+  if (typed && typed !== s.name) {
+    next = withFields(next, { name: typed.slice(0, MAX_NAME), ownName: true });
+  } else if (typed === "") {
+    // Cleared: the directory's name back for a listed station (it comes with a
+    // refresh), the address's for one of your own.
+    if (s.uuid) {
+      if (s.ownName) {
+        next = without(next, ["ownName"]);
+        refetch = true;
+      }
+    } else if (s.name !== hostName(s.url) || s.ownName) {
+      next = withFields(without(next, ["ownName"]), { name: hostName(s.url) });
+    }
+  }
+  if (changes.note !== undefined) {
+    var note = cleanNote(changes.note);
+    if (note !== (s.note || "")) next = note ? withFields(next, { note: note }) : without(next, ["note"]);
+  }
+  if (next !== s) updateFavorite(next);
+  if (refetch) {
+    refreshedAt = 0;
+    refreshSaved();
+  }
+  return next;
+}
+
+/** Open "Edit name and note" for a favorite. */
+function openEdit(station) {
+  var s = favoriteOf(station);
+  if (!s) return;
+  edit = { id: s.id, name: s.name, note: s.note || "" };
+  if (!hostDrawsDialogs()) {
+    closePlaylist();
+    tab = "stations";
+  }
+  render();
+}
+
+function saveEdit() {
+  if (!edit) return;
+  var s = favorites.filter(function (f) { return f.id === edit.id; })[0];
+  var changes = { name: edit.name, note: edit.note };
+  edit = null;
+  if (s) editFavorite(s, changes);
+  render();
+}
+
 function setFavorite(station, on) {
   var gone = favorites.filter(sameStation(station));
   favorites = favorites.filter(function (s) { return !sameStation(station)(s); });
   var added = null;
   if (on) {
-    // Starring it again keeps its place in the list.
-    added = withFields(station, { addedAt: gone[0] && gone[0].addedAt ? gone[0].addedAt : Date.now() });
-    favorites = favorites.concat([added]);
+    // Starring it again keeps its place, its name and its note.
+    // A new one goes last, even when the last one was starred this millisecond.
+    var last = favorites[favorites.length - 1];
+    var stamp = Math.max(Date.now(), last ? Math.floor(favoritePos(last)) + 1 : 0);
+    added = gone[0] ? withFields(station, yours(gone[0])) : withFields(station, { addedAt: stamp });
+    if (!added.addedAt) added.addedAt = stamp;
+    favorites = sortFavorites(favorites.concat([added]));
+  } else if (!favorites.length) {
+    arranging = false;
   }
+  if (edit && !on && gone.some(function (s) { return s.id === edit.id; })) edit = null;
   storeFavorites(gone.filter(function (s) { return !added || s.id !== added.id; }), added ? [added] : []);
+  if (added) {
+    var folded = foldStats(stats, added);
+    if (folded !== stats) { stats = folded; saveStats(false); }
+  }
   registerMenu();
   render();
 }
@@ -1277,12 +1592,11 @@ function storeFavorites(removed, written) {
   });
 }
 
-/** The saved favorites, in the order they were starred. */
+/** The saved favorites, in your order. */
 function fromSaved(items) {
-  return (Array.isArray(items) ? items : [])
+  return sortFavorites((Array.isArray(items) ? items : [])
     .filter(function (i) { return i && i.value && isHttp(trim(i.value.url)) && trim(i.value.name); })
-    .map(function (i) { return withFields(i.value, { id: i.key }); })
-    .sort(function (a, b) { return (a.addedAt || 0) - (b.addedAt || 0) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0); });
+    .map(function (i) { return withFields(i.value, { id: i.key }); }));
 }
 
 async function loadSavedFavorites() {
@@ -1328,6 +1642,7 @@ function registerMenu() {
   var urls = favorites.reduce(function (all, s) { return all.concat(stationUrls(s)); }, []);
   api.contextMenu.registerItem({ id: MENU_ADD, label: "Add to favorites", targets: ["station"], stationFilter: { except: urls } });
   api.contextMenu.registerItem({ id: MENU_REMOVE, label: "Remove from favorites", targets: ["station"], stationFilter: { only: urls } });
+  api.contextMenu.registerItem({ id: MENU_EDIT, label: "Edit name and note\u2026", targets: ["station"], stationFilter: { only: urls } });
   api.contextMenu.registerItem({ id: MENU_PLAYLIST, label: "What it played", targets: ["station"] });
 }
 
@@ -1392,9 +1707,9 @@ async function refreshSaved() {
     return list.map(function (s) {
       var f = s.uuid && fresh[s.uuid];
       if (!f) return s;
-      // A name the user typed when adding the station stays theirs.
-      if (s.ownName) f = withFields(f, { name: s.name, ownName: true });
-      if (s.addedAt) f = withFields(f, { addedAt: s.addedAt });
+      // A name the user gave the station stays theirs, and so do its place
+      // and its note.
+      f = withFields(f, yours(s));
       // A moved address is kept: a queue entry may still play the old one.
       var former = stationUrls(s).filter(function (u) { return u !== f.url; }).slice(0, MAX_FORMER_URLS);
       return former.length ? withFields(f, { formerUrls: former }) : f;
@@ -1412,6 +1727,7 @@ async function refreshSaved() {
     save("favorites", favorites.map(kept));
   }
   save("recents", recents.map(kept));
+  foldKnownStats(); // a refresh can give a station its directory id
   render();
 }
 
@@ -1491,18 +1807,83 @@ async function addOwn() {
 }
 
 // ---------------------------------------------------------------------------
+// Listening
+// ---------------------------------------------------------------------------
+
+/** Every LISTEN_TICK_MS: while a station plays, add the time since the last
+ *  tick to it. A pause stops the clock; coming back to the same station
+ *  within LISTEN_GAP_MS carries on the same listen. */
+function tickListening() {
+  if (!api) return;
+  var now = Date.now();
+  var on = typeof api.playback.isPlaying === "function" && api.playback.isPlaying();
+  var station = on ? currentStation() : null;
+  if (!station) {
+    listen.at = 0;
+  } else if (listen.id !== station.id || now - listen.lastAt > LISTEN_GAP_MS) {
+    listen = { id: station.id, at: now, lastAt: now, session: 0, counted: false };
+  } else {
+    if (listen.at) {
+      var secs = Math.round(Math.min(now - listen.at, LISTEN_MAX_STEP_MS) / 1000);
+      listen.session += secs;
+      var count = !listen.counted && listen.session >= LISTEN_MIN_SECS;
+      if (count) listen.counted = true;
+      if (secs > 0) {
+        stats = addListening(stats, station, secs, now, count);
+        statsDirty = true;
+      }
+    }
+    listen.at = now;
+    listen.lastAt = now;
+  }
+  if (statsDirty && now - statsSavedAt >= LISTEN_SAVE_MS) saveStats(true);
+}
+
+function saveStats(redraw) {
+  statsDirty = false;
+  statsSavedAt = Date.now();
+  save("listening", stats);
+  // Not while a form is open in the view: the host's inputs own their text, and
+  // a redraw between a keystroke and its action can put an older value back.
+  if (redraw && tab === "stations" && !playlist.station && !edit && !form.open) render();
+}
+
+/** A station you listened to, as the view lists it: the one kept in favorites
+ *  or recents when there is one, else what the stats remember of it. */
+function listenedStation(id) {
+  var known = favorites.concat(recents).filter(function (s) { return s.id === id; })[0];
+  if (known) return known;
+  var e = stats[id];
+  return e ? { id: id, uuid: e.uuid || null, name: e.name, url: e.url, image: e.image || null, country: null, tags: [], codec: null, bitrate: null } : null;
+}
+
+function listenedStations() {
+  return Object.keys(stats).map(listenedStation).filter(Boolean);
+}
+
+/** The favorites, most listened first; your order breaks ties. */
+function favoritesByListening() {
+  return favorites.slice().sort(function (a, b) { return listenedSecs(stats[b.id]) - listenedSecs(stats[a.id]); });
+}
+
+// ---------------------------------------------------------------------------
 // View
 // ---------------------------------------------------------------------------
 
 /** A station's subtitle: what it plays first — the song a search found
- *  (`showMatch`), else what is on air — then what `describe` says. */
+ *  (`showMatch`), else what is on air — then your note on it, then what
+ *  `describe` says. */
 function subtitle(station, showMatch) {
   var now = Date.now();
   var song = showMatch && station.match ? null : onAirFor(station, now);
   var lead = showMatch && station.match ? describeMatch(station.match, now) : song ? "On air: " + formatSong(song) : null;
+  var fav = favoriteOf(station);
+  var note = noteLine(fav && fav.note);
+  var secs = listenedSecs(stats[station.id]);
+  var listened = secs >= 60 ? formatListened(secs) + " listened" : null;
   var rest = describe(station, now);
-  if (!lead) return rest;
-  return rest === "Your station" ? lead : lead + " \u00b7 " + rest;
+  var parts = [lead, note, rest === "Your station" && (lead || note || listened) ? null : rest, listened].filter(Boolean);
+  return parts.join(" \u00b7 ");
 }
 
 function stationRow(station, showMatch) {
@@ -1516,8 +1897,31 @@ function stationRow(station, showMatch) {
     isLive: true,
     action: "play-station",
     actions: ["play-station", isFavorite(station) ? "unfavorite" : "favorite"]
+      .concat(isFavorite(station) ? ["edit"] : [])
       .concat(station.uuid ? ["playlist"] : [])
       .concat(station.tags && station.tags.length ? ["similar"] : [])
+  };
+}
+
+/** Your favorites in Arrange mode: each row offers the moves it can make. */
+function arrangeList() {
+  var last = favorites.length - 1;
+  return {
+    type: "track-row-list",
+    numbered: true,
+    items: favorites.map(function (s, i) {
+      var row = stationRow(s);
+      row.actions = (i > 0 ? ["move-top", "move-up"] : []).concat(i < last ? ["move-down"] : []);
+      return row;
+    }),
+    selectable: true,
+    selectionMode: "single",
+    artwork: "cached",
+    actions: [
+      { id: "move-top", label: "Move to top", icon: "\u2912" },
+      { id: "move-up", label: "Move up", icon: "\u2191" },
+      { id: "move-down", label: "Move down", icon: "\u2193" }
+    ]
   };
 }
 
@@ -1532,6 +1936,7 @@ function stationList(stations, showMatch) {
       { id: "play-station", label: "Play", icon: "▶" },
       { id: "favorite", label: "Add to favorites", icon: "☆" },
       { id: "unfavorite", label: "Remove from favorites", icon: "★" },
+      { id: "edit", label: "Edit name and note", icon: "\u270e" },
       { id: "playlist", label: "What it played", icon: "♫" },
       { id: "similar", label: "More like this", icon: "≈" }
     ]
@@ -1595,12 +2000,86 @@ function addStationForm() {
   };
 }
 
+/** "Edit name and note": a dialog where the host draws one, else a section. */
+function editForm() {
+  var s = favorites.filter(function (f) { return f.id === edit.id; })[0];
+  var fields = [
+    { type: "text-input", placeholder: "Name", action: "edit-name", value: edit.name },
+    { type: "text-input", placeholder: "A note: what it plays when, why you keep it\u2026", action: "edit-note", value: edit.note, multiline: true, rows: 4 },
+    { type: "text", content: "<p>Your note shows under the station here and on Vibo's Home, and goes to your other devices with your favorites."
+      + (s && s.uuid && s.ownName ? " Clear the name to use the directory's again." : "") + "</p>" }
+  ];
+  var saveButton = { label: "Save", action: "edit-save", variant: "accent" };
+  var title = "Edit " + (s ? s.name : "station");
+  if (hostDrawsDialogs()) {
+    return { type: "dialog", title: title, children: fields, buttons: [saveButton], cancelAction: "edit-cancel" };
+  }
+  return { type: "section", title: title, children: fields.concat([{ type: "toolbar", buttons: [saveButton, { label: "Cancel", action: "edit-cancel" }] }]) };
+}
+
+function favoritesSection(addButton) {
+  if (arranging && favorites.length > 1) {
+    return {
+      type: "section",
+      title: "Favorites",
+      children: [
+        { type: "toolbar", buttons: [{ label: "Done", action: "arrange-done", variant: "accent" }], status: "The first ones lead Favorite Radios on Vibo's Home." },
+        arrangeList()
+      ]
+    };
+  }
+  var byListening = favOrder === "listened" && favorites.length > 1;
+  var buttons = [addButton].concat(favorites.length > 1 && !byListening ? [{ label: "Arrange", action: "arrange" }] : []);
+  var children = [];
+  if (favorites.length > 1) {
+    children.push({ type: "select", label: "Order", action: "set-fav-order", value: byListening ? "listened" : "yours", options: [
+      { value: "yours", label: "Your order" },
+      { value: "listened", label: "Most listened" }
+    ] });
+  }
+  children.push(stationList(byListening ? favoritesByListening() : favorites), { type: "toolbar", buttons: buttons });
+  return { type: "section", title: "Favorites", children: children };
+}
+
+/** Your most listened stations, this month or all time, with the totals. */
+function mostListenedSection() {
+  var month = topMonthOnly ? monthKey(Date.now()) : null;
+  var ids = topListened(stats, month);
+  if (!Object.keys(stats).length) return null;
+  var total = ids.reduce(function (sum, id) { return sum + listenedSecs(stats[id], month); }, 0);
+  var head = confirmClearStats
+    ? { type: "confirm", message: "Clear how long you listened to each station? This can't be undone.", confirmLabel: "Clear", confirmVariant: "danger", confirmAction: "clear-stats", cancelAction: "cancel-clear-stats" }
+    : {
+      type: "toolbar",
+      status: ids.length
+        ? (topMonthOnly ? "This month: " : "All time: ") + formatListened(total) + " on " + ids.length + (ids.length === 1 ? " station" : " stations")
+        : (topMonthOnly ? "Nothing yet this month." : "Nothing yet."),
+      buttons: [
+        { label: "This month", action: "top-month", variant: topMonthOnly ? "accent" : "secondary" },
+        { label: "All time", action: "top-all", variant: topMonthOnly ? "secondary" : "accent" },
+        { label: "Clear", action: "ask-clear-stats" }
+      ]
+    };
+  var children = [head];
+  var shown = ids.slice(0, TOP_SHOWN).map(listenedStation).filter(Boolean);
+  if (shown.length) {
+    var list = stationList(shown);
+    list.numbered = true;
+    list.items.forEach(function (row, i) {
+      var secs = listenedSecs(stats[shown[i].id], month);
+      row.subtitle = formatListened(secs) + (topMonthOnly ? " this month" : " listened") + " \u00b7 " + describe(shown[i], Date.now());
+    });
+    children.push(list);
+  }
+  return { type: "section", title: "Most listened", children: children };
+}
+
 function homeTab() {
   var out = [];
   if (playing) out.push({ type: "section", title: "Now playing", children: [stationList([playing])] });
   var addButton = { label: "Add a station\u2026", action: "open-add" };
   if (favorites.length) {
-    out.push({ type: "section", title: "Favorites", children: [stationList(favorites), { type: "toolbar", buttons: [addButton] }] });
+    out.push(favoritesSection(addButton));
   } else {
     out.push({
       type: "section",
@@ -1612,8 +2091,12 @@ function homeTab() {
     });
   }
   if (form.open) out.push(addStationForm());
+  // Without host dialogs the edit form is a section here (openEdit brings Home up).
+  if (edit && !hostDrawsDialogs()) out.push(editForm());
   var others = recents.filter(function (s) { return !isFavorite(s); });
   if (others.length) out.push({ type: "section", title: "Recently played", children: [stationList(others)] });
+  var top = mostListenedSection();
+  if (top) out.push(top);
 
   // Suggestions leave out your own stations, and a station only once.
   var shown = favorites.concat(others);
@@ -1852,6 +2335,7 @@ function heardTab() {
 function render() {
   if (!api) return;
   var body = playlist.station ? playlistBody() : tab === "discover" ? discoverTab() : tab === "onair" ? onAirTab() : tab === "heard" ? heardTab() : homeTab();
+  if (edit && hostDrawsDialogs()) body = body.concat([editForm()]);
   api.ui.setViewData(VIEW, column([
     {
       type: "tabs",
@@ -1871,6 +2355,7 @@ function openTab(next) {
   closePlaylist();
   tab = next;
   confirmClear = false;
+  arranging = false;
   render();
   if (tab === "discover") {
     if (!results.started) search(false);
@@ -2002,6 +2487,35 @@ function registerActions() {
   });
   on("favorite", withStation(function (s) { setFavorite(s, true); }));
   on("unfavorite", withStation(function (s) { setFavorite(s, false); }));
+  on("edit", withStation(openEdit));
+  // Typing must not re-render here either.
+  on("edit-name", function (d) { if (edit) edit.name = (d && d.value) || ""; });
+  on("edit-note", function (d) { if (edit) edit.note = (d && d.value) || ""; });
+  on("edit-name:submit", function (d) { if (edit) { edit.name = (d && d.value) || ""; saveEdit(); } });
+  on("edit-save", saveEdit);
+  on("edit-cancel", function () { edit = null; render(); });
+  on("arrange", function () { arranging = true; render(); });
+  on("set-fav-order", function (d) {
+    favOrder = trim(d && d.value) === "listened" ? "listened" : "yours";
+    if (favOrder === "listened") arranging = false;
+    save("favoritesOrder", favOrder);
+    render();
+  });
+  on("top-month", function () { topMonthOnly = true; render(); });
+  on("top-all", function () { topMonthOnly = false; render(); });
+  on("ask-clear-stats", function () { confirmClearStats = true; render(); });
+  on("cancel-clear-stats", function () { confirmClearStats = false; render(); });
+  on("clear-stats", function () {
+    stats = {};
+    confirmClearStats = false;
+    listen = { id: null, at: 0, lastAt: 0, session: 0, counted: false };
+    saveStats(false);
+    render();
+  });
+  on("arrange-done", function () { arranging = false; render(); });
+  on("move-top", withStation(function (s) { moveFavorite(s, "top"); }));
+  on("move-up", withStation(function (s) { moveFavorite(s, "up"); }));
+  on("move-down", withStation(function (s) { moveFavorite(s, "down"); }));
   // Typing must not re-render: the host's input owns the text meanwhile.
   on("form-url", function (d) { form.url = (d && d.value) || ""; });
   on("form-name", function (d) { form.name = (d && d.value) || ""; });
@@ -2033,7 +2547,14 @@ var TOOL_MAX = 50;
 
 /** A station as a model reads it: what it is, how to name it back, nothing empty. */
 function stationForAssistant(station) {
-  var out = { id: station.id, name: station.name, url: station.url, favorite: isFavorite(station) };
+  var fav = favoriteOf(station);
+  var out = { id: station.id, name: station.name, url: station.url, favorite: !!fav };
+  if (fav && fav.note) out.note = fav.note;
+  var heardFor = stats[station.id];
+  if (heardFor && heardFor.secs >= 60) {
+    out.listenedMinutes = Math.round(heardFor.secs / 60);
+    out.listens = heardFor.listens || 0;
+  }
   if (station.country) out.country = station.country;
   if (station.tags && station.tags.length) out.tags = station.tags;
   if (station.codec) out.codec = station.codec;
@@ -2121,8 +2642,15 @@ async function listStationsTool() {
   var now = currentStation();
   return {
     playing: now ? stationForAssistant(now) : null,
+    // In the user's order: the first ones lead Favorite Radios on Home.
     favorites: favorites.map(stationForAssistant),
-    recent: recents.filter(function (s) { return !isFavorite(s); }).map(stationForAssistant)
+    recent: recents.filter(function (s) { return !isFavorite(s); }).map(stationForAssistant),
+    // By time listened on this device, all time, with this month's minutes.
+    mostListened: topListened(stats, null, 10).map(function (id) {
+      var out = stationForAssistant(listenedStation(id));
+      out.minutesThisMonth = Math.round(listenedSecs(stats[id], monthKey(Date.now())) / 60);
+      return out;
+    })
   };
 }
 
@@ -2268,6 +2796,27 @@ async function setFavoriteTool(args) {
   return { station: stationForAssistant(station), changed: was !== args.favorite };
 }
 
+function editFavoriteTool(args) {
+  args = args || {};
+  var station = favoriteOf(toolStation(args));
+  if (!station) throw new Error("That station isn't one of the user's favorites; add it with set_favorite first.");
+  var position = args.position === undefined || args.position === null || args.position === "" ? null : trim(args.position);
+  if (position !== null && position !== "top" && position !== "bottom") {
+    if (!/^[1-9][0-9]*$/.test(position)) throw new Error("position is \"top\", \"bottom\" or a place counted from 1, e.g. \"3\".");
+    position = Number(position);
+  }
+  if (args.name !== undefined && typeof args.name !== "string") throw new Error("name must be a string (empty gives back the directory's name).");
+  if (args.note !== undefined && typeof args.note !== "string") throw new Error("note must be a string (empty removes it).");
+  if (args.note !== undefined && String(args.note).length > MAX_NOTE) throw new Error("note is at most " + MAX_NOTE + " characters.");
+  var changes = {};
+  if (args.name !== undefined) changes.name = args.name;
+  if (args.note !== undefined) changes.note = args.note;
+  if (changes.name !== undefined || changes.note !== undefined) editFavorite(station, changes);
+  if (position !== null) moveFavorite(favoriteOf(station), position);
+  var now = favoriteOf(station);
+  return { station: stationForAssistant(now), position: favorites.indexOf(now) + 1, of: favorites.length };
+}
+
 function registerTools() {
   if (!api.assistant || typeof api.assistant.onTool !== "function") return;
   var tools = {
@@ -2279,7 +2828,8 @@ function registerTools() {
     station_playlist: stationPlaylistTool,
     songs_heard: songsHeardTool,
     play_station: playStationTool,
-    set_favorite: setFavoriteTool
+    set_favorite: setFavoriteTool,
+    edit_favorite: editFavoriteTool
   };
   Object.keys(tools).forEach(function (name) {
     var off = api.assistant.onTool(name, async function (args) { return tools[name](args); });
@@ -2314,12 +2864,18 @@ async function activate(hostApi) {
       }));
     }
   } else {
-    favorites = await load("favorites", []);
+    favorites = sortFavorites(await load("favorites", []));
   }
   recents = await load("recents", []);
   heard = await load("heard", []);
   filters.country = await load("country", "");
   shelfPicks = await load("suggested", []);
+  var savedStats = await load("listening", {});
+  stats = savedStats && typeof savedStats === "object" && !Array.isArray(savedStats) ? savedStats : {};
+  favOrder = (await load("favoritesOrder", "yours")) === "listened" ? "listened" : "yours";
+  foldKnownStats();
+  listenTimer = setInterval(tickListening, LISTEN_TICK_MS);
+  if (listenTimer && typeof listenTimer.unref === "function") listenTimer.unref();
 
   if (typeof api.playback.onStreamTitle === "function") unsubs.push(api.playback.onStreamTitle(onStreamTitle));
   if (typeof api.playback.onQueueChanged === "function") {
@@ -2338,6 +2894,13 @@ async function activate(hostApi) {
     api.contextMenu.onAction(MENU_REMOVE, function (target) {
       var station = stationFromTarget(target);
       if (station) setFavorite(station, false);
+    });
+    api.contextMenu.onAction(MENU_EDIT, function (target) {
+      used();
+      var station = favoriteOf(stationFromTarget(target));
+      if (!station) return;
+      openEdit(station);
+      if (api.ui && typeof api.ui.navigateToView === "function") api.ui.navigateToView(VIEW);
     });
     api.contextMenu.onAction(MENU_PLAYLIST, function (target) {
       used();
@@ -2374,7 +2937,9 @@ async function activate(hostApi) {
       // Your own stations first: a station you added by its address is in no
       // directory, and this is how an assistant plays one without extra rights.
       var needle = trim(query).toLowerCase();
-      var own = needle ? favorites.concat(recents).filter(function (s) { return s.name.toLowerCase().indexOf(needle) >= 0; }) : [];
+      var own = needle ? favorites.concat(recents).filter(function (s) {
+        return s.name.toLowerCase().indexOf(needle) >= 0 || (s.note || "").toLowerCase().indexOf(needle) >= 0;
+      }) : [];
       var listed = [];
       try {
         listed = toStations(await directory(searchPath({ query: trim(query), order: "clickcount" }, 0, Math.max(limit || 10, 10))));
@@ -2430,6 +2995,9 @@ async function activate(hostApi) {
 }
 
 function deactivate() {
+  if (listenTimer) clearInterval(listenTimer);
+  listenTimer = null;
+  if (statsDirty && api) saveStats(false);
   unsubs.forEach(function (off) { if (typeof off === "function") off(); });
   unsubs = [];
   results.seq++;
@@ -2477,5 +3045,16 @@ return {
   _describeMatch: describeMatch,
   _formatAgo: formatAgo,
   _songQueryOk: songQueryOk,
-  _songSearchPath: songSearchPath
+  _songSearchPath: songSearchPath,
+  _sortFavorites: sortFavorites,
+  _placeAt: placeAt,
+  _cleanNote: cleanNote,
+  _noteLine: noteLine,
+  _addListening: addListening,
+  _foldStats: foldStats,
+  _topListened: topListened,
+  _listenedSecs: listenedSecs,
+  _formatListened: formatListened,
+  _monthKey: monthKey,
+  _tickListening: tickListening
 };
