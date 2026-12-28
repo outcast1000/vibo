@@ -50,7 +50,9 @@ export function isSlideCapped(natural: PixelSize, box: PixelSize): boolean {
 }
 
 /** An SVG has no meaningful pixel size, so the limit doesn't apply to it. Read
-    off the source: a resolved URL (query / hash included) or a data URI. */
+    off the source: a resolved URL (query / hash included) or a data URI. A remote
+    SVG behind an address with no extension can't be told apart here, so it gets
+    the limit: still sharp, only smaller. */
 export function isVectorImage(src: string): boolean {
   if (/^data:/i.test(src)) return /^data:image\/svg\+xml/i.test(src);
   return /\.svg$/i.test(src.split(/[?#]/, 1)[0]);

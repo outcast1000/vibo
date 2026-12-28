@@ -7,10 +7,10 @@ import { fileURLToPath } from 'url';
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const tauriMockPath = path.resolve(__dirname, '..', 'tauri-mock.js');
 
-async function openFullscreen(page, { album, artist, fill }) {
+async function openFullscreen(page, { album, artist, artistUrl, fill }) {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.addInitScript({ path: tauriMockPath });
-  await page.addInitScript(({ album, artist, fill }) => {
+  await page.addInitScript(({ album, artist, artistUrl, fill }) => {
     window.__E2E_ENGINE_DURATION__ = 120;
     const picture = (size, color) => {
       const c = document.createElement('canvas');
@@ -23,12 +23,13 @@ async function openFullscreen(page, { album, artist, fill }) {
     window.__E2E_IMAGES__ = {
       album: picture(album, '#c2477f'),
       ...(artist ? { artist: picture(artist, '#2a8f86') } : {}),
+      ...(artistUrl ? { artist: artistUrl } : {}),
     };
     window.__E2E_STORE_SEED__ = {
       ...(window.__E2E_STORE_SEED__ || {}),
       nowPlayingArtwork: { extraImages: false, extraImagesSet: false, info: false, fill },
     };
-  }, { album, artist, fill });
+  }, { album, artist, artistUrl, fill });
   await page.goto('/');
   await page.waitForSelector('.sidebar');
   await page.locator('.nav .nav-btn').filter({ hasText: 'Library' }).click();
@@ -105,9 +106,38 @@ test('the limit holds on both sides of a crossfade', async ({ page }) => {
       subtree: true, childList: true, attributes: true,
     });
   });
-  await page.clock.runFor(20_500);
+  await page.clock.fastForward(20_500);
   const small = view.locator('.np-slide-img--capped');
   await expect(small).toHaveCount(1);
   expect((await small.boundingBox()).width).toBeCloseTo(800, 0);
   expect(await page.evaluate(() => window.__over)).toBe(0);
+});
+
+test('a slow picture leaves the previous one up until it has loaded', async ({ page }) => {
+  await page.clock.install();
+  // The artist photo is a remote image that answers only when released.
+  let release;
+  const released = new Promise((r) => { release = r; });
+  await page.route('https://slow.test/artist.gif', async (route) => {
+    await released;
+    await route.fulfill({
+      contentType: 'image/gif',
+      body: Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64'),
+    });
+  });
+  const view = await openFullscreen(page, { album: 1000, artistUrl: 'https://slow.test/artist.gif', fill: true });
+  const layers = view.locator('.np-xfade--backdrop .np-xfade-layer');
+  await expect(view.locator('.np-fill-img')).toHaveClass(/--kb-/);
+  await page.clock.fastForward(20_500);
+  await expect(layers).toHaveCount(2);
+  await page.clock.fastForward(3_000); // well past the 700ms prune
+  await expect(layers).toHaveCount(2);
+  await expect(layers.first()).toHaveCSS('opacity', '1');
+  await expect(layers.last()).toHaveClass(/np-xfade-layer--enter/);
+
+  release();
+  await expect(layers.last().locator('.np-fill-img')).toHaveClass(/--capped/);
+  await page.clock.fastForward(1_000);
+  await expect(layers).toHaveCount(1);
+  await expect(layers).not.toHaveClass(/--enter/);
 });

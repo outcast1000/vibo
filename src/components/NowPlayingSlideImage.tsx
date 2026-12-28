@@ -9,6 +9,8 @@ interface NowPlayingSlideImageProps {
   layout: "fill" | "framed";
   /** A gallery photo gets the upward crop; the track's own art doesn't. */
   photo: boolean;
+  /** The picture has loaded, or failed to: the crossfade may start. */
+  onReady?: () => void;
   onError?: () => void;
 }
 
@@ -23,7 +25,7 @@ interface NowPlayingSlideImageProps {
  * The natural size is only known after load, so the image is hidden until then
  * rather than appearing stretched and shrinking a frame later.
  */
-export function NowPlayingSlideImage({ src, layout, photo, onError }: NowPlayingSlideImageProps) {
+export function NowPlayingSlideImage({ src, layout, photo, onReady, onError }: NowPlayingSlideImageProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<PixelSize | null>(null);
   const [natural, setNatural] = useState<PixelSize | null>(null);
@@ -62,8 +64,14 @@ export function NowPlayingSlideImage({ src, layout, photo, onError }: NowPlaying
         } : undefined}
         src={src}
         alt=""
-        onLoad={(e) => setNatural({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}
-        onError={onError}
+        onLoad={(e) => {
+          setNatural({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight });
+          onReady?.();
+        }}
+        onError={() => {
+          onReady?.();
+          onError?.();
+        }}
       />
     </div>
   );
