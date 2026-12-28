@@ -340,4 +340,9 @@ describe("permissions", () => {
     expect(() => checkPermission("p", [], "ui.navigateToEntity", [])).not.toThrow();
     expect(describePermission("playback:markers").label).toBe("Mark moments on the seek bar");
   });
+
+  it("gate a stream-title verdict behind playback:control", () => {
+    expect(() => checkPermission("p", ["playback:read"], "playback.setStreamSong", [{}])).toThrow(/playback:control/);
+    expect(() => checkPermission("p", ["playback:control"], "playback.setStreamSong", [{}])).not.toThrow();
+  });
 });

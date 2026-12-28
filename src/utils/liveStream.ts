@@ -1,5 +1,6 @@
 import type { QueueTrack } from "../types";
 import { isVideoTrack } from "../utils";
+import { getStreamVerdicts, streamVerdictFor, type StreamVerdicts } from "./streamVerdicts";
 
 // Live streams (internet radio). A queue entry with `is_live` is a *station*,
 // not a song: it has no length, it can't be seeked or paused in place, and an
@@ -92,6 +93,23 @@ export function parseStreamSong(title: string | null, stationName?: string | nul
   return { artistName, title: song };
 }
 
+/**
+ * The song a station's title names, as every host surface reads it: a
+ * plugin's answer when one gave it (`api.playback.setStreamSong` — "not a
+ * song" included), else the host's own guess (`parseStreamSong`).
+ * `verdicts` defaults to the current answers; a render passes the ones it
+ * subscribed to (`useStreamVerdicts`) so it re-renders when one arrives.
+ */
+export function streamSong(
+  title: string | null,
+  stationName?: string | null,
+  verdicts: StreamVerdicts = getStreamVerdicts(),
+): StreamSong | null {
+  if (!title) return null;
+  const verdict = streamVerdictFor(stationName, title, verdicts);
+  return verdict !== undefined ? verdict : parseStreamSong(title, stationName);
+}
+
 /** What the Now Playing view draws for a queue entry: the entry, plus the
  *  line under the title in its song intro (omitted = artist · album). */
 export interface NowPlayingDisplay {
@@ -114,6 +132,7 @@ export function liveNowPlayingDisplay(
   track: QueueTrack | null,
   streamTitle: string | null,
   artistHasNoImage: (artistName: string) => boolean,
+  verdicts?: StreamVerdicts,
 ): NowPlayingDisplay | null {
   if (!track || !isLiveTrack(track)) return track ? { track } : null;
   // A live video is its own picture, and the theater titles it: handed over
@@ -122,7 +141,7 @@ export function liveNowPlayingDisplay(
   const station = track.title;
   const logo = track.image_url ?? undefined;
   const base = { path: null, album_title: null, duration_secs: null, format: null, media_type: "audio" as const };
-  const song = parseStreamSong(streamTitle, station);
+  const song = streamSong(streamTitle, station, verdicts);
   if (song) {
     return {
       track: {
@@ -184,9 +203,9 @@ export function liveBarTitle(station: string, song: QueueTrack | null, streamTit
  * station is the song on the air, or null when it hasn't named one, so nothing
  * ever likes or looks up a station as if it were a song.
  */
-export function playingSong(track: QueueTrack | null, streamTitle: string | null): QueueTrack | null {
+export function playingSong(track: QueueTrack | null, streamTitle: string | null, verdicts?: StreamVerdicts): QueueTrack | null {
   if (!track || !isLiveTrack(track)) return track;
-  const song = parseStreamSong(streamTitle, track.title);
+  const song = streamSong(streamTitle, track.title, verdicts);
   return song ? streamSongTrack(song, track.key) : null;
 }
 

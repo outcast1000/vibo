@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke, type InvokeArgs, type InvokeOptions } from "@tauri-apps/api/core";
 import { saveCueSheet } from "../utils/cueOps";
+import { isLiveTrack } from "../utils/liveStream";
+import { coerceStreamVerdict, setStreamVerdict } from "../utils/streamVerdicts";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { subscribe, safeUnlisten } from "../utils/tauriEvents";
 import { isExperimental, pluginIncompatibility } from "../utils/pluginStability";
@@ -1454,6 +1456,17 @@ export function usePlugins(
             // before must not draw on this one.
             if (typeof trackKey !== "string" || trackKey !== currentTrackRef.current?.key) return;
             hostCallbacksRef?.current?.setSeekMarkers?.(pluginId, trackKey, sanitizeSeekMarkers(markers));
+          },
+          setStreamSong: (verdict) => {
+            const v = (verdict ?? {}) as { stationUrl?: unknown; text?: unknown; song?: unknown };
+            const song = coerceStreamVerdict(v.song);
+            if (typeof v.text !== "string" || !v.text.trim() || song === undefined) {
+              throw new Error("setStreamSong needs { stationUrl, text, song: { artistName, title } | null }");
+            }
+            // Only for the station playing: a late answer must not land on the next one.
+            const station = currentTrackRef.current;
+            if (!station || !isLiveTrack(station) || typeof v.stationUrl !== "string" || station.path !== v.stationUrl) return false;
+            return setStreamVerdict(station.title, v.text, song);
           },
           reportScrobble: (report) => {
             const clean = coerceScrobbleReport(report);

@@ -1453,6 +1453,19 @@ export interface PluginPlaybackAPI {
    *  a reconnect that repeats the same title doesn't send it again. Permission
    *  `playback:read`. Feature-detect. */
   onStreamTitle?(handler: (change: PluginStreamTitle) => void): () => void;
+  /** Say what a live station's title is, when the plugin knows better than
+   *  the host's guess from its shape: `song` the song it names, or null for
+   *  "not a song" (an ad, a show's name, a jingle). Replaces the guess on every
+   *  host surface — the Now Playing view, the bars, the station timeline,
+   *  likes, lookups, the control API — for this station and title, for the
+   *  rest of the session. `stationUrl` is the playing station's `path` and
+   *  `text` the `PluginStreamTitle.text` the plugin was given; an answer for a
+   *  station no longer playing is dropped. Resolves to whether it was taken
+   *  (false: dropped) — a plain boolean in a main-realm plugin, a promise in a
+   *  worker one, where a malformed call also arrives as a rejection rather
+   *  than a throw: await it, or catch it. Does not re-send `onStreamTitle`.
+   *  Permission `playback:control`. Feature-detect. */
+  setStreamSong?(verdict: { stationUrl: string; text: string; song: { artistName: string; title: string } | null }): boolean | Promise<boolean>;
   /** Subscribing makes the plugin a scrobbler (a row in Settings →
    *  Scrobbling, which decides which plays reach it). The handler may return
    *  — or resolve with — a `ScrobbleReport` saying what it did with the play;

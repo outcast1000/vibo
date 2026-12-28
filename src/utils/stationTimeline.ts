@@ -14,7 +14,8 @@
 
 import { useSyncExternalStore } from "react";
 import { getPlaybackPosition, subscribePlaybackPosition } from "../playback/positionStore";
-import { parseStreamSong, type StreamSong } from "./liveStream";
+import { streamSong, type StreamSong } from "./liveStream";
+import { subscribeStreamVerdicts } from "./streamVerdicts";
 
 /** How much listening the bar covers, in seconds (owner decision, 2026-12-28). */
 export const TIMELINE_SECS = 15 * 60;
@@ -98,12 +99,26 @@ export function hearTitle(t: StationTimeline, text: string, stationName: string 
   const entry: TimelineEntry = {
     id: t.nextId,
     text,
-    song: parseStreamSong(text, stationName),
+    song: streamSong(text, stationName),
     startedAt: sinceTuningIn ? t.heardSince ?? now : now,
     from: sinceTuningIn ? 0 : t.heard,
     to: t.heard,
   };
   return { ...t, onAir: true, entries: [...kept, entry], nextId: t.nextId + 1 };
+}
+
+/** Each entry's song read again: a plugin answered for a title after it
+ *  arrived ("not a song", say). The same object when nothing changed. */
+export function rereadSongs(t: StationTimeline, songOf: (text: string) => StreamSong | null): StationTimeline {
+  let changed = false;
+  const entries = t.entries.map((e) => {
+    const song = songOf(e.text);
+    const same = song === e.song || (song && e.song && song.artistName === e.song.artistName && song.title === e.song.title);
+    if (same) return e;
+    changed = true;
+    return { ...e, song };
+  });
+  return changed ? { ...t, entries } : t;
 }
 
 /** Seconds listened between two position reports of the same station. A new
@@ -126,7 +141,7 @@ export function entrySpan(entry: TimelineEntry, heard: number): { left: number; 
 
 type Listener = () => void;
 
-let live: { timeline: StationTimeline } | null = null;
+let live: { timeline: StationTimeline; stationName: string | null } | null = null;
 let published: StationTimeline | null = null;
 const listeners = new Set<Listener>();
 
@@ -152,7 +167,7 @@ export function useStationTimeline(): StationTimeline | null {
 /** Tune in: an empty timeline that grows while the station is heard. Returns
  *  the stop, which clears it — a pause doesn't stop it, another entry does. */
 export function followStation(): () => void {
-  const mine = { timeline: openTimeline(Date.now()) };
+  const mine: { timeline: StationTimeline; stationName: string | null } = { timeline: openTimeline(Date.now()), stationName: null };
   live = mine;
   publish();
   let last = getPlaybackPosition();
@@ -166,8 +181,16 @@ export function followStation(): () => void {
   });
   const onVisible = () => { if (live === mine && !document.hidden) publish(); };
   document.addEventListener("visibilitychange", onVisible);
+  // A plugin's answer on a title (`api.playback.setStreamSong`) lands after
+  // the title did: its blocks turn into songs, or stop being songs.
+  const unsubscribeVerdicts = subscribeStreamVerdicts(() => {
+    if (live !== mine) return;
+    mine.timeline = rereadSongs(mine.timeline, (text) => streamSong(text, mine.stationName));
+    publish();
+  });
   return () => {
     unsubscribe();
+    unsubscribeVerdicts();
     document.removeEventListener("visibilitychange", onVisible);
     if (live !== mine) return;
     live = null;
@@ -179,6 +202,7 @@ export function followStation(): () => void {
  *  Ignored when none is followed. */
 export function setStationTitle(text: string | null, stationName: string | null): void {
   if (!live) return;
+  live.stationName = stationName;
   live.timeline = text ? hearTitle(live.timeline, text, stationName, Date.now()) : withdrawTitle(live.timeline);
   publish();
 }

@@ -10,6 +10,7 @@ import {
 import { StationTimeline, StationTimelineBubble, describeHeard } from "../components/StationTimeline";
 import { SeekLadder } from "../components/SeekSurface";
 import { setPlaybackPosition } from "../playback/positionStore";
+import { resetStreamVerdicts, setStreamVerdict } from "../utils/streamVerdicts";
 
 afterEach(cleanup);
 
@@ -125,6 +126,16 @@ describe("the store", () => {
     act(() => setStationTitle("Air - One", "Groove FM"));
     expect(result.current?.entries).toHaveLength(1);
     expect(result.current?.heard).toBe(10);
+  });
+
+  it("re-reads a block when a plugin answers for its title later", () => {
+    const { result } = renderHook(() => useStationTimeline());
+    act(() => { stop = followStation(); setStationTitle("Morning Show - with Anna", STATION); });
+    play(10);
+    expect(result.current?.entries[0].song).not.toBeNull();
+    act(() => { setStreamVerdict(STATION, "Morning Show - with Anna", null); });
+    expect(result.current?.entries[0].song).toBeNull();
+    resetStreamVerdicts();
   });
 
   it("publishes once a second, not on every position report", () => {

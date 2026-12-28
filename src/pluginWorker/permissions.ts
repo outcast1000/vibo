@@ -111,6 +111,8 @@ export const PERMISSION_TABLE: Record<string, PermissionCheck | null> = {
   "playback.onLevel": need("playback:read"),
   "playback.onTrackStarted": need("playback:read"),
   "playback.onStreamTitle": need("playback:read"),
+  // Changes what the host shows and likes for the station playing.
+  "playback.setStreamSong": need("playback:control"),
   "playback.onTrackScrobbled": need("playback:read"),
   // The plugin's own row in Settings → Playback → Scrobbling.
   "playback.reportScrobble": OWN,

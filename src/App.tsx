@@ -51,6 +51,7 @@ import { type StreamResolver, createLibraryStreamResolver } from "./streamResolv
 import { isLiveTrack, liveNowPlayingDisplay, parseStreamSong, playingSong, rememberStreamTitle, streamSongTrack, type RememberedStreamTitle, type StreamSong } from "./utils/liveStream";
 import { followLiveWaveform, setLiveWaveformStation } from "./waveform/liveWaveform";
 import { followStation, setStationTitle } from "./utils/stationTimeline";
+import { useStreamVerdicts } from "./utils/streamVerdicts";
 import type { MenuAnchor } from "./components/StationTimeline";
 import { BUILTIN_PRESETS, presetForGains } from "./eqPresets";
 import { getTimingEntries, type TimingEntry } from "./startupTiming";
@@ -632,9 +633,12 @@ function App() {
   // The song playing, as opposed to the queue entry: the same thing for a
   // track; for a live station, the song on the air, or null while it names
   // none (utils/liveStream.ts). Likes, ranks and lookups read this one.
+  // A plugin may say what a title is ("not a song": an ad, a show's name) a
+  // moment after it arrives (utils/streamVerdicts.ts); its answer wins.
+  const streamVerdicts = useStreamVerdicts();
   const songPlaying = useMemo(
-    () => playingSong(playback.currentTrack, streamTitle),
-    [playback.currentTrack, streamTitle],
+    () => playingSong(playback.currentTrack, streamTitle, streamVerdicts),
+    [playback.currentTrack, streamTitle, streamVerdicts],
   );
   const livePlaying = isLiveTrack(playback.currentTrack);
 
@@ -799,6 +803,7 @@ function App() {
     (artist) => artistImageCache.isResolved(artist)
       && !artistImageCache.isFetching(artist)
       && !artistImageCache.getImage(artist),
+    streamVerdicts,
   );
 
   // A local video's first frame, extracted on demand by the effect further down.

@@ -16,7 +16,7 @@ import type {
 import type { GallerySkinEntry, SkinInfo } from "../types/skin";
 import { resolveShelfPlayAction } from "./homeShelfPlay";
 import { isVideoTrack } from "../utils";
-import { parseStreamSong } from "./liveStream";
+import { streamSong } from "./liveStream";
 import { validateSkin } from "../skinUtils";
 import { SKIN_COLOR_KEYS } from "../types/skin";
 import { stabilityTier } from "./pluginStability";
@@ -242,7 +242,7 @@ export function serializeStatus(input: StatusInput) {
           // A station is not a song and has no rating of its own.
           liked: t.is_live ? 0 : input.likedOf(t),
           ...(t.is_live
-            ? { isLive: true, streamTitle: input.streamTitle ?? null, song: parseStreamSong(input.streamTitle ?? null, t.title) }
+            ? { isLive: true, streamTitle: input.streamTitle ?? null, song: streamSong(input.streamTitle ?? null, t.title) }
             : {}),
         }
       : null,
