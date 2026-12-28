@@ -1,0 +1,100 @@
+/* A live station's seek bar: one block per title heard since tuning in
+   (StationTimeline.tsx). Positions move once a second, without a transition —
+   a transition here would animate layout for as long as the radio plays. */
+.station-timeline {
+  position: absolute;
+  inset: 0;
+  cursor: default;
+}
+
+.station-block {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  min-width: 2px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  /* The gap between two blocks. Inside the box, so widths stay true to time. */
+  border-right: 1px solid transparent;
+  background-clip: padding-box;
+  border-radius: 4px;
+  background-color: rgba(var(--overlay-base), 0.05);
+  color: var(--text-tertiary);
+  font: inherit;
+  font-size: var(--fs-xs);
+  text-align: left;
+}
+.station-block--song {
+  background-color: rgba(var(--overlay-base), 0.12);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: background-color var(--dur-fast);
+}
+.station-block--song:hover {
+  background-color: rgba(var(--overlay-base), 0.2);
+}
+.station-block--now {
+  background-color: rgba(var(--accent-rgb), 0.3);
+}
+.station-block--now:hover {
+  background-color: rgba(var(--accent-rgb), 0.42);
+}
+.station-block:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.station-block-label {
+  min-width: 0;
+  padding: 0 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The fullscreen bar draws its times over the seek surface: keep the blocks
+   between them, in the colour those times use over the picture and, like them,
+   on a wash of the opposite one, so a dark picture can't swallow dark text. */
+.fs-seek-bar .station-timeline {
+  left: 76px;
+  right: 52px;
+  background: rgba(var(--overlay-inverse), 0.5);
+  /* Carries the wash to the bar's ends, which clip it. */
+  box-shadow: 0 0 0 80px rgba(var(--overlay-inverse), 0.5);
+}
+.fs-seek-bar .station-block-label {
+  text-shadow: 0 0 4px rgba(var(--overlay-inverse), 0.8);
+}
+.fs-seek-bar .station-block {
+  color: rgba(var(--overlay-base), 0.6);
+}
+.fs-seek-bar .station-block--song {
+  color: rgba(var(--overlay-base), 0.9);
+}
+
+/* The hosts' scrub bubble, holding two lines. */
+.now-seek-bubble.station-bubble,
+.fs-seek-bubble.station-bubble {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: max-content;
+  max-width: 340px;
+  padding: 5px 9px;
+  transform: translateX(calc(var(--bubble-shift) * -1));
+}
+.now-seek-bubble.station-bubble::after {
+  left: clamp(8px, var(--bubble-shift), calc(100% - 8px));
+}
+.station-bubble-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.station-bubble-heard {
+  color: var(--text-tertiary);
+}

@@ -48,8 +48,10 @@ import { useUiContext } from "./hooks/useUiContext";
 import { isEqPanelOpen, setEqPanelOpen } from "./utils/uiRemote";
 import { getHeroEffectModeSnapshot, setHeroEffectMode } from "./heroEffectMode";
 import { type StreamResolver, createLibraryStreamResolver } from "./streamResolvers";
-import { isLiveTrack, liveNowPlayingDisplay, parseStreamSong, playingSong, rememberStreamTitle, type RememberedStreamTitle } from "./utils/liveStream";
+import { isLiveTrack, liveNowPlayingDisplay, parseStreamSong, playingSong, rememberStreamTitle, streamSongTrack, type RememberedStreamTitle, type StreamSong } from "./utils/liveStream";
 import { followLiveWaveform, setLiveWaveformStation } from "./waveform/liveWaveform";
+import { followStation, setStationTitle } from "./utils/stationTimeline";
+import type { MenuAnchor } from "./components/StationTimeline";
 import { BUILTIN_PRESETS, presetForGains } from "./eqPresets";
 import { getTimingEntries, type TimingEntry } from "./startupTiming";
 import { useRestoreSession } from "./startup/useRestoreSession";
@@ -151,7 +153,7 @@ import { useLikeActions } from "./hooks/useLikeActions";
 import { useControlApi } from "./hooks/useControlApi";
 import { useCollectionActions } from "./hooks/useCollectionActions";
 import { useContextMenuActions } from "./hooks/useContextMenuActions";
-import type { PluginTrack, PluginBadge, PluginMenuItem, PluginPlayContext, ReplaceTrackFileRequest, ReplaceTrackFileResult, RowMenuAction, TrackRowItem, PluginSidebarItem } from "./types/plugin";
+import type { PluginTrack, PluginBadge, PluginPlayContext, ReplaceTrackFileRequest, ReplaceTrackFileResult, RowMenuAction, TrackRowItem, PluginSidebarItem } from "./types/plugin";
 import { ReplaceTrackFileModal } from "./components/ReplaceTrackFileModal";
 import { isTrackBeingReplaced, type StagedReplacement } from "./utils/replaceTrackFile";
 import { HOST_SEARCH_ACTION } from "./types/plugin";
@@ -178,12 +180,12 @@ import { AddServerModal } from "./components/AddServerModal";
 import { showNativeMenu, type MenuItemSpec } from "./nativeMenu";
 import { showTextEditMenu } from "./utils/textEditMenu";
 import { buildPluginNavMenuSpecs } from "./contextMenu/buildPluginNavMenuSpecs";
-import { buildPluginMenuSpecs, mergeHostAction, splitSharedActions } from "./contextMenu/pluginMenuGroups";
-import { buildGetFromProvidersSpec, imageProviderChoices, infoProviderChoices } from "./contextMenu/providerMenus";
+import { buildPluginMenuSpecs, splitSharedActions } from "./contextMenu/pluginMenuGroups";
+import { imageProviderChoices, infoProviderChoices } from "./contextMenu/providerMenus";
 import type { AlbumOfTrack, GetLyricsTrack, GetMenus } from "./contextMenu/buildContextMenuSpecs";
 import { useGetMenuProviders } from "./hooks/useGetMenuProviders";
 import { toPluginTarget } from "./types/contextMenu";
-import { buildRatingMenuSpecs } from "./contextMenu/ratingMenu";
+import { buildSongMenuSpecs } from "./contextMenu/songMenu";
 import { buildStationMenuSpecs } from "./contextMenu/stationMenu";
 import { describeSource } from "./components/SourceIndicator";
 import { buildContextMenuSpecs } from "./contextMenu/buildContextMenuSpecs";
@@ -1008,11 +1010,26 @@ function App() {
     similarWeight: autoContinue.weights.similar,
     libraryEmpty: library.trackCount === 0,
   }));
-  // A live station's seek bar shows the last two minutes heard, read from the
+  // A live station's seek bar shows the songs heard since tuning in
+  // (utils/stationTimeline.ts). Keyed on the queue entry, so a pause keeps the
+  // timeline and leaving the station clears it.
+  const liveKey = livePlaying ? playback.currentTrack?.key ?? null : null;
+  const liveName = livePlaying ? playback.currentTrack?.title ?? null : null;
+  useEffect(() => {
+    if (!liveKey) return;
+    return followStation();
+  }, [liveKey]);
+  // The engine's own title, not the remembered `streamTitle`: a station that
+  // stops naming a song (an ad break) must stop its block, and the timeline
+  // itself bridges the blank a pause or a reconnect leaves.
+  useEffect(() => {
+    if (liveKey) setStationTitle(playback.icyTitle, liveName);
+  }, [liveKey, liveName, playback.icyTitle]);
+  // Until the station names one, it shows the last two minutes heard, read from the
   // engine's capture once a second while it plays (waveform/liveWaveform.ts).
   // Held in its own store, so a new second re-renders the bars, not the app;
   // a pause stops the reads and keeps the trace on screen.
-  const liveWaveKey = livePlaying ? playback.currentTrack?.key ?? null : null;
+  const liveWaveKey = streamTitle ? null : liveKey;
   useEffect(() => {
     setLiveWaveformStation(liveWaveKey);
     if (!liveWaveKey || !playback.playing) return;
@@ -5699,6 +5716,28 @@ function App() {
     void handleNext();
   };
 
+  // The song rows of the player bar's menu and of a station's timeline.
+  const songMenuSpecs = (t: QueueTrack, opts: {
+    durationSecs: number | null;
+    onDisliked?: (state: number | null) => void;
+    sourceSpecs?: MenuItemSpec[];
+  }): MenuItemSpec[] => {
+    const specs = buildSongMenuSpecs(t, {
+      rating: trackLikeStore.lookup(t.title, t.artist_name),
+      like: () => { likeActions.handleToggleLike(t); },
+      dislike: () => { void likeActions.handleToggleDislike(t).then((state) => opts.onDisliked?.(state)); },
+      startRadio: () => { contextMenuActions.startRadio({ title: t.title, artistName: t.artist_name, coverPath: t.image_url ?? null }); },
+      playAlbum: (albumTitle) => { playAlbumByName({ albumTitle, artistName: t.album_artist_name ?? t.artist_name ?? null }); },
+      lyricsProviders: getMenus.lyrics,
+      getLyrics: (key) => getMenus.openLyrics({ title: t.title, artistName: t.artist_name, albumTitle: t.album_title, path: t.path, durationSecs: opts.durationSecs }, key),
+      menuItems: plugins.menuItems,
+      dispatch: plugins.dispatchContextMenuAction,
+      sourceSpecs: opts.sourceSpecs,
+    });
+    refreshGetMenuProviders();
+    return specs;
+  };
+
   // Every NowPlayingBar callback goes through useStableCallbacks so the memo'd
   // bar (see NowPlayingBar.tsx) isn't re-rendered just because App's frequent
   // renders gave inline closures new identities. The bodies are re-captured
@@ -5833,48 +5872,22 @@ function App() {
       // The song items act on the song on the air while a station plays.
       const t = songPlaying;
       if (t) {
-        const rating = trackLikeStore.lookup(t.title, t.artist_name);
-        specs.push({ kind: "submenu", text: "Rating", items: buildRatingMenuSpecs(rating, {
-          like: () => { likeActions.handleToggleLike(t); },
-          dislike: () => { void likeActions.handleToggleDislike(t).then((state) => skipIfDisliked(t, state)); },
-        }) });
-        // Plugin-registered track actions (Universal Track Actions). A plugin
-        // radio or full album joins the library one under a single row
-        // ("Start radio ▸ Library / Last.fm"); the rest follow below.
-        const pluginTarget = toPluginTarget({ kind: "track" as const, trackId: t.libraryId ?? undefined, title: t.title, artistName: t.artist_name ?? null, albumTitle: t.album_title ?? null, isLocal: isLocalTrack(t) });
-        let pluginItems: PluginMenuItem[] = plugins.menuItems.filter((mi) => mi.targets.includes("track"));
-        const radio = mergeHostAction({ action: "radio", text: "Start radio from this track", run: () => {
-          contextMenuActions.startRadio({ title: t.title, artistName: t.artist_name, coverPath: t.image_url ?? null });
-        } }, pluginItems, pluginTarget, plugins.dispatchContextMenuAction);
-        specs.push(radio.spec);
-        pluginItems = radio.rest;
-        const albumTitle = t.album_title;
-        if (albumTitle) {
-          const album = mergeHostAction({ action: "play-full-album", text: "Play Full Album", run: () => {
-            playAlbumByName({ albumTitle, artistName: t.album_artist_name ?? t.artist_name ?? null });
-          } }, pluginItems, pluginTarget, plugins.dispatchContextMenuAction);
-          specs.push(album.spec);
-          pluginItems = album.rest;
-        }
-        specs.push(buildGetFromProvidersSpec("Get lyrics", getMenus.lyrics, (key) => getMenus.openLyrics({ title: t.title, artistName: t.artist_name, albumTitle: t.album_title, path: t.path, durationSecs: playback.durationSecs || t.duration_secs }, key)));
-        refreshGetMenuProviders();
         // The source panel's two actions (SourceIndicator → describeSource),
         // for a track only: a station's "source" is the stream, not a page.
+        const sourceSpecs: MenuItemSpec[] = [];
         const playing = playback.currentTrack;
         if (playing && !isLiveTrack(playing)) {
           const src = describeSource(playing, resolvedSource ?? null);
           const folderPath = src.displayPath;
-          if (folderPath) specs.push({ kind: "item", text: "Open Containing Folder", action: () => { void contextMenuActions.showTrackInFolder({ path: folderPath }); } });
+          if (folderPath) sourceSpecs.push({ kind: "item", text: "Open Containing Folder", action: () => { void contextMenuActions.showTrackInFolder({ path: folderPath }); } });
           const externalUrl = src.externalUrl;
-          if (externalUrl && src.externalLabel) specs.push({ kind: "item", text: src.externalLabel, action: () => { openUrl(externalUrl).catch((err) => console.error("Failed to open the source page:", err)); } });
+          if (externalUrl && src.externalLabel) sourceSpecs.push({ kind: "item", text: src.externalLabel, action: () => { openUrl(externalUrl).catch((err) => console.error("Failed to open the source page:", err)); } });
         }
-        // The other shared-action rows (Download, Find downloads) sit here with
-        // the host's own actions, not in the plugin section below.
-        const { shared, plain } = splitSharedActions(pluginItems);
-        specs.push(...buildPluginMenuSpecs(shared, pluginTarget, plugins.dispatchContextMenuAction));
-        pluginItems = plain;
-        const pluginSpecs = buildPluginMenuSpecs(pluginItems, pluginTarget, plugins.dispatchContextMenuAction);
-        if (pluginSpecs.length > 0) specs.push({ kind: "separator" }, ...pluginSpecs);
+        specs.push(...songMenuSpecs(t, {
+          durationSecs: playback.durationSecs || t.duration_secs,
+          onDisliked: (state) => skipIfDisliked(t, state),
+          sourceSpecs,
+        }));
         specs.push({ kind: "separator" });
       }
       // The full bar shares the playback, station and song sections; the rest
@@ -5919,6 +5932,27 @@ function App() {
       specs.push({ kind: "item", text: "Show Main Window", action: mini.toggleMiniMode });
       specs.push({ kind: "item", text: "Exit App", action: () => exit(0) });
       showNativeMenu(e.clientX, e.clientY, specs);
+    },
+    // A song on a live station's timeline. It is no longer the one playing (or
+    // may not be), so disliking it skips nothing, and only "Play this song"
+    // leaves the station — which stays in the queue, one Previous away.
+    onStationSongMenu: (song: StreamSong, at: MenuAnchor) => {
+      const t = streamSongTrack(song, `station-song:${song.artistName}\n${song.title}`);
+      showNativeMenu(at.x, at.y, [
+        { kind: "item", text: "Play this song", action: () => {
+          playableByName(song.title, song.artistName)
+            .then(({ track }) => { queueHook.insertNextAndPlay(track); })
+            .catch((e) => console.error("Failed to play a song heard on the station:", e));
+        } },
+        { kind: "item", text: "Track Details", action: () => {
+          // The page would open behind the fullscreen surface.
+          if (audioFullscreen || playback.nativeFullscreen) toggleFullscreenForTrack();
+          library.navigateToTrackByName(song.title, song.artistName)
+            .catch((e) => console.error("Failed to open a song heard on the station:", e));
+        } },
+        { kind: "separator" },
+        ...songMenuSpecs(t, { durationSecs: null }),
+      ]);
     },
     onMiniSearchQueryChange: miniSearch.setQuery,
     onMiniSearchKeyDown: miniSearch.handleKeyDown,
@@ -6000,6 +6034,7 @@ function App() {
     onShowSourceInFolder: npBar.onShowSourceInFolder,
     // The docked bar's right-click menu (not mini mode here, so no mini rows).
     onContextMenu: npBar.onContextMenu,
+    onStationSongMenu: npBar.onStationSongMenu,
   };
 
   // While a station plays, the info line (mini player included) is the song on
@@ -7842,6 +7877,7 @@ function App() {
         playbackError={playback.playbackError}
         onSkipError={npBar.onSkipError}
         onContextMenu={npBar.onContextMenu}
+        onStationSongMenu={npBar.onStationSongMenu}
         nowPlayingInfo={livePlayingInfo ?? nowPlayingInfoResolved}
         nowPlayingInfoInBar={nowPlayingInfoInBar}
         miniSearch={npBarMiniSearch}

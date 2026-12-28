@@ -18,6 +18,7 @@ import type { PlayerBarPins } from "../utils/playerBarPins";
 import { BIT_PERFECT_VOLUME_REASON } from "../utils/bitPerfect";
 import type { EqClipProtection, EqMode } from "../eqPresets";
 import { SeekLadder, SeekHoverBubble, SeekMarkers, seekHoverAt, hasFilmstrip, type SeekHover } from "./SeekSurface";
+import { StationTimelineBubble, useStationHover, type StationSongMenu } from "./StationTimeline";
 import type { SeekMarker } from "../utils/seekMarkers";
 import { TransportButtons, VolumeControl } from "./TransportControls";
 import { BufferingChip } from "./BufferingChip";
@@ -183,6 +184,8 @@ interface NowPlayingBarProps {
   onSkipError?: () => void;
   onDownloadTrack?: () => void;
   onContextMenu: (e: React.MouseEvent) => void;
+  /** A song on a live station's timeline: open its menu. */
+  onStationSongMenu?: StationSongMenu;
   nowPlayingInfo: NowPlayingInfoResolved[];
   /** Full bar: show the cycling info line in place of the static Artist · Album
    *  line (Settings → Playback → Now playing info → Show in player bar). */
@@ -235,6 +238,7 @@ export const NowPlayingBar = memo(function NowPlayingBar({
   playbackError, resolvedSource, onShowSourceInFolder, loadingTrack, loadingPlay = null, playbackWaiting = false, onCancelLoadingPlay, onSkipError, bitPerfect = null, playerBarPins, onPlayerBarPinsChange,
   onDownloadTrack,
   onContextMenu,
+  onStationSongMenu,
   nowPlayingInfo,
   nowPlayingInfoInBar,
   miniSearch,
@@ -303,6 +307,7 @@ export const NowPlayingBar = memo(function NowPlayingBar({
   // x positions the floating time bubble (px within .now-seek-wrap).
   const [seekHover, setSeekHover] = useState<SeekHover | null>(null);
   const seekWrapRef = useRef<HTMLDivElement>(null);
+  const { hover: stationHover, onHover: onStationHover } = useStationHover(seekWrapRef);
   // Bundled for EqButton, which the fullscreen bar renders from the same shape.
   const eqControls: EqControls = {
     enabled: eqEnabled, mode: eqMode, preset: eqPreset, gains: eqGains,
@@ -592,6 +597,8 @@ export const NowPlayingBar = memo(function NowPlayingBar({
               hoverPct={seekHover?.pct ?? null}
               bufferedPct={bufferedPct}
               live={!!currentTrack?.is_live}
+              onStationSongMenu={onStationSongMenu}
+              onStationHover={onStationHover}
             />
             <SeekMarkers markers={seekMarkers} durationSecs={durationSecs} />
             <BufferingChip buffer={buffer} />
@@ -608,6 +615,7 @@ export const NowPlayingBar = memo(function NowPlayingBar({
             {scrobbled && <span className="now-scrobbled" title="Scrobbled">{"\u2713"}</span>}
           </span>
         </div>
+        <StationTimelineBubble hover={stationHover} className="now-seek-bubble" />
         <SeekHoverBubble
           hover={seekHover}
           storyboard={storyboard}

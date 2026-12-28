@@ -4,6 +4,7 @@ import { formatDuration } from "../utils";
 import { usePlaybackPosition } from "../playback/positionStore";
 import { useIdleVisibility } from "../hooks/useIdleVisibility";
 import { SeekLadder, SeekHoverBubble, SeekMarkers, seekHoverAt, hasFilmstrip, type SeekHover } from "./SeekSurface";
+import { StationTimelineBubble, useStationHover, type StationSongMenu } from "./StationTimeline";
 import type { SeekMarker } from "../utils/seekMarkers";
 import { TransportButtons, VolumeControl } from "./TransportControls";
 import type { EqControls } from "./EqButton";
@@ -81,6 +82,8 @@ interface FullscreenControlsProps {
   onShowSourceInFolder?: (path: string) => void;
   /** Right-click on the bar: the docked bar's menu (App's npBar.onContextMenu). */
   onContextMenu?: (e: React.MouseEvent) => void;
+  /** A song on a live station's timeline: open its menu. */
+  onStationSongMenu?: StationSongMenu;
   /**
    * This is a live fullscreen presentation. Both fullscreens are WINDOW
    * fullscreen — the audio / visualizer overlay (see AudioFullscreen) and video
@@ -101,7 +104,7 @@ export function FullscreenControls({
   onPause, onStop, onNext, onPrevious,
   onSeek, onVolume, onMute,
   onToggleLike, onToggleDislike, onToggleFullscreen, showQueue, onToggleQueue, hasSubtitles, subtitlesOn, onToggleSubtitles, onNavigateToArtistByName, onNavigateToAlbumByName,
-  eq, bitPerfect = null, playerBarPins, onPlayerBarPinsChange, resolvedSource = null, onShowSourceInFolder, onContextMenu,
+  eq, bitPerfect = null, playerBarPins, onPlayerBarPinsChange, resolvedSource = null, onShowSourceInFolder, onContextMenu, onStationSongMenu,
   active = false,
 }: FullscreenControlsProps) {
   // Subscribed here (not passed from App) so the ~4 Hz position tick — and the
@@ -115,6 +118,7 @@ export function FullscreenControls({
   // (px within .fs-seek-wrap).
   const [seekHover, setSeekHover] = useState<SeekHover | null>(null);
   const seekWrapRef = useRef<HTMLDivElement>(null);
+  const { hover: stationHover, onHover: onStationHover } = useStationHover(seekWrapRef);
 
   // Show on movement over the fullscreen container (our parent), hide after the
   // idle wait, stay up while paused and while something is holding it. Only
@@ -188,6 +192,8 @@ export function FullscreenControls({
           hoverPct={seekHover?.pct ?? null}
           bufferedPct={bufferedPct}
           live={!!currentTrack?.is_live}
+          onStationSongMenu={onStationSongMenu}
+          onStationHover={onStationHover}
         />
         <SeekMarkers markers={seekMarkers} durationSecs={durationSecs} />
         <BufferingChip buffer={buffer} />
@@ -197,6 +203,7 @@ export function FullscreenControls({
           {scrobbled && <span className="fs-scrobbled" title="Scrobbled">{"\u2713"}</span>}
         </span>
       </div>
+      <StationTimelineBubble hover={stationHover} className="fs-seek-bubble" />
       <SeekHoverBubble
         hover={seekHover}
         storyboard={storyboard}

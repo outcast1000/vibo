@@ -46,6 +46,24 @@ test('a live station plays as a station, not as a song', async ({ page }) => {
   await page.evaluate(() => window.__TEST_ENGINE__.emit('engine-icy-title', { trackKey: window.__TEST_ENGINE__.current.trackKey, title: 'Air - Alpha Beta Gaga' }));
   await expect(bar.locator('.now-artist-album')).toContainText('Air - Alpha Beta Gaga');
   await expect(bar.locator('.now-like-col button')).toHaveCount(1);
+  // Once a title arrives, the songs heard replace the waveform; a song's block
+  // opens a menu and leaves the station playing.
+  await expect(bar.locator('.now-seek-track canvas')).toHaveCount(0);
+  const block = bar.locator('.station-block--song');
+  await expect(block).toHaveCount(1);
+  await expect(block).toHaveAttribute('aria-label', 'Air - Alpha Beta Gaga: song menu');
+  await page.evaluate(() => {
+    window.__MENU_ITEMS__ = [];
+    const real = window.__TAURI_INTERNALS__.invoke;
+    window.__TAURI_INTERNALS__.invoke = (cmd, args, opts) => {
+      if (cmd === 'plugin:menu|new' && args?.options?.text) window.__MENU_ITEMS__.push(args.options.text);
+      return real(cmd, args, opts);
+    };
+  });
+  await block.dispatchEvent('click', { detail: 1 });
+  await expect.poll(() => page.evaluate(() => window.__MENU_ITEMS__)).toContain('Play this song');
+  expect((await plays()).length).toBe(1);
+  expect(await page.evaluate(() => window.__TEST_ENGINE__.calls.filter((c) => c.cmd === 'engine_stop').length)).toBe(0);
   // The station's row keeps the heart's slot, so the artwork lines up.
   const artX = await page.locator('.queue-item-art-wrapper').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().x)));
   expect(Math.abs(artX[0] - artX[1])).toBeLessThanOrEqual(1);
