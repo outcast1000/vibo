@@ -58,10 +58,16 @@
 }
 
 /* The fullscreen bar draws its times over the seek surface: keep the blocks
-   between them, and in the colour those times use over the picture. */
+   between them, in the colour those times use over the picture and, like them,
+   on a wash of the opposite one, so a dark picture can't swallow dark text. */
 .fs-seek-bar .station-timeline {
   left: 76px;
   right: 52px;
+  border-radius: 4px;
+  background: rgba(var(--overlay-inverse), 0.5);
+}
+.fs-seek-bar .station-block-label {
+  text-shadow: 0 0 4px rgba(var(--overlay-inverse), 0.8);
 }
 .fs-seek-bar .station-block {
   color: rgba(var(--overlay-base), 0.6);

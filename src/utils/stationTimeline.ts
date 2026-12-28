@@ -51,25 +51,28 @@ export interface StationTimeline {
   entries: readonly TimelineEntry[];
   /** Whether the last entry is on the air now, and so growing. */
   onAir: boolean;
+  /** When the first sound was heard, wall clock (ms); null before it. Kept
+   *  apart from `heard`, which leaves out pauses. */
+  heardSince: number | null;
   nextId: number;
 }
 
 /** Ids count up from the tune-in time, so a block hovered on one station can
  *  never be mistaken for one of the next station's. */
 export function openTimeline(now: number): StationTimeline {
-  return { heard: 0, entries: [], onAir: false, nextId: now };
+  return { heard: 0, entries: [], onAir: false, heardSince: null, nextId: now };
 }
 
 /** `secs` more heard: the entry on the air grows, and what slid off is
  *  dropped (the last is kept: its title may come back). */
-export function hearSeconds(t: StationTimeline, secs: number): StationTimeline {
+export function hearSeconds(t: StationTimeline, secs: number, now: number): StationTimeline {
   if (!(secs > 0)) return t;
   const heard = t.heard + secs;
   const last = t.entries.length - 1;
   const entries = t.entries
     .map((e, i) => (i === last && t.onAir ? { ...e, to: heard } : e))
     .filter((e, i) => i === last || e.to > heard - TIMELINE_SECS);
-  return { ...t, heard, entries };
+  return { ...t, heard, entries, heardSince: t.heardSince ?? now - secs * 1000 };
 }
 
 /** The station names nothing now: an ad break, talk, or a connection that
@@ -96,7 +99,7 @@ export function hearTitle(t: StationTimeline, text: string, stationName: string 
     id: t.nextId,
     text,
     song: parseStreamSong(text, stationName),
-    startedAt: sinceTuningIn ? now - t.heard * 1000 : now,
+    startedAt: sinceTuningIn ? t.heardSince ?? now : now,
     from: sinceTuningIn ? 0 : t.heard,
     to: t.heard,
   };
@@ -155,7 +158,7 @@ export function followStation(): () => void {
   let last = getPlaybackPosition();
   const unsubscribe = subscribePlaybackPosition(() => {
     const position = getPlaybackPosition();
-    mine.timeline = hearSeconds(mine.timeline, heardBetween(last, position));
+    mine.timeline = hearSeconds(mine.timeline, heardBetween(last, position), Date.now());
     last = position;
     // Nobody sees a hidden window; becoming visible publishes what it missed.
     if (live !== mine || document.hidden) return;

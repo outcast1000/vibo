@@ -70,13 +70,16 @@ export function StationTimeline({ timeline, onSongMenu, onHover }: StationTimeli
         if (!song || !onSongMenu) {
           return <div key={entry.id} className="station-block" {...shared}>{label}</div>;
         }
+        // A keyboard press has no pointer: open over the block instead.
+        const openOverBlock = (block: Element) => {
+          const rect = block.getBoundingClientRect();
+          onSongMenu(song, { x: rect.left, y: rect.top });
+        };
         const openMenu = (e: React.MouseEvent) => {
           e.preventDefault();
           e.stopPropagation();
-          // A keyboard press has no pointer: open over the block instead.
-          const rect = e.currentTarget.getBoundingClientRect();
-          const keyboard = e.type === "click" && e.detail === 0;
-          onSongMenu(song, keyboard ? { x: rect.left, y: rect.top } : { x: e.clientX, y: e.clientY });
+          if (e.type === "click" && e.detail === 0) openOverBlock(e.currentTarget);
+          else onSongMenu(song, { x: e.clientX, y: e.clientY });
         };
         return (
           <button
@@ -89,6 +92,13 @@ export function StationTimeline({ timeline, onSongMenu, onHover }: StationTimeli
             // instead of pausing.
             onMouseDown={(e) => e.preventDefault()}
             onClick={openMenu}
+            // The app's Space shortcut would pause the station instead of
+            // pressing the button; a prevented key is left to its widget.
+            onKeyDown={(e) => {
+              if (e.key !== " ") return;
+              e.preventDefault();
+              if (!e.repeat) openOverBlock(e.currentTarget);
+            }}
             onContextMenu={openMenu}
           >
             {label}

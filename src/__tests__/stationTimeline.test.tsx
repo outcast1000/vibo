@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-li
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 import {
-  TITLE_GRACE_SECS, TIMELINE_SECS, entrySpan, followStation, hearSeconds, hearTitle, heardBetween,
+  TITLE_GRACE_SECS, TIMELINE_SECS, entrySpan, followStation, hearSeconds as hearSecondsAt, hearTitle, heardBetween,
   openTimeline, setStationTitle, useStationTimeline, withdrawTitle, type StationTimeline as Timeline,
 } from "../utils/stationTimeline";
 import { StationTimeline, StationTimelineBubble, describeHeard } from "../components/StationTimeline";
@@ -16,6 +16,7 @@ afterEach(cleanup);
 const T0 = 1_700_000_000_000;
 const STATION = "Groove Station";
 const title = (t: Timeline, text: string, now = T0) => hearTitle(t, text, STATION, now);
+const hearSeconds = (t: Timeline, secs: number, now = T0) => hearSecondsAt(t, secs, now);
 const texts = (t: Timeline) => t.entries.map((e) => e.text);
 
 describe("the timeline", () => {
@@ -44,11 +45,14 @@ describe("the timeline", () => {
   });
 
   it("starts the first block at tune-in, unless the title came late", () => {
-    const soon = title(hearSeconds(openTimeline(T0), TITLE_GRACE_SECS), "Air - One", T0 + 30_000);
+    const soon = title(hearSeconds(openTimeline(T0), TITLE_GRACE_SECS, T0 + 30_000), "Air - One", T0 + 30_000);
     expect(soon.entries[0]).toMatchObject({ from: 0, startedAt: T0 });
-    // Tuned in long after the station was cued: counted back from what was heard.
-    const cued = title(hearSeconds(openTimeline(T0), 2), "Air - One", T0 + 9_000_000);
-    expect(cued.entries[0].startedAt).toBe(T0 + 9_000_000 - 2000);
+    // Cued long before it was played, then paused before the first title: the
+    // block still starts when the first sound was heard.
+    const HOUR = 3_600_000;
+    let cued = hearSeconds(openTimeline(T0), 2, T0 + HOUR);
+    cued = title(hearSeconds(cued, 3, T0 + 2 * HOUR), "Air - One", T0 + 2 * HOUR);
+    expect(cued.entries[0].startedAt).toBe(T0 + HOUR - 2000);
     const late = title(hearSeconds(openTimeline(T0), 100), "Air - One", T0 + 100_000);
     expect(late.entries[0]).toMatchObject({ from: 100, startedAt: T0 + 100_000 });
   });
@@ -175,6 +179,15 @@ describe("the blocks", () => {
     const song = { artistName: "Air", title: "One" };
     expect(onSongMenu.mock.calls).toEqual([[song, { x: 40, y: 7 }], [song, { x: 41, y: 8 }]]);
     expect(bar).not.toHaveBeenCalled();
+  });
+
+  it("opens the menu on Space, and marks the key handled so the app doesn't pause", () => {
+    const onSongMenu = vi.fn();
+    render(<StationTimeline timeline={timeline()} onSongMenu={onSongMenu} />);
+    const block = screen.getByLabelText("Air - One: song menu");
+    expect(fireEvent.keyDown(block, { key: " " })).toBe(false); // default prevented
+    expect(onSongMenu).toHaveBeenCalledTimes(1);
+    expect(fireEvent.keyDown(block, { key: "ArrowLeft" })).toBe(true);
   });
 
   it("leaves text that isn't a song without a menu, falling through to the bar's", () => {
