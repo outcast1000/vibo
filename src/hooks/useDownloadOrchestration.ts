@@ -23,7 +23,7 @@ interface UseDownloadOrchestrationDeps {
 /**
  * Download-orchestration engine, extracted out of App.tsx. Owns the plugin
  * download-provider list, the `downloadModal` state, and the one host download
- * trigger: the now-playing button, which downloads the playing track from the
+ * trigger: the player bar menu's Download row, which downloads the playing track from the
  * source it is actually playing from (`decideDownload` on the resolved
  * source; local → none). There is no context-menu "Download…", no download for
  * a track that isn't playing, no per-provider trigger, no download-provider
@@ -115,7 +115,7 @@ export function useDownloadOrchestration({
   ]);
 
   // Download the currently-playing track. The decision of *which* downloader (and
-  // whether the button is even shown) is made by `decideDownload` from the winning
+  // whether the menu row is even shown) is made by `decideDownload` from the winning
   // playback source's `EffectiveSource`; the caller passes the resulting plan here.
   // This function only translates that plan into the download modal.
   const openDownloadForCurrentTrack = useCallback((track: QueueTrack, plan: DownloadPlan) => {

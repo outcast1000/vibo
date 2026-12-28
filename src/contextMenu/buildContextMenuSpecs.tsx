@@ -122,8 +122,8 @@ export interface ContextMenuDeps {
 }
 
 // There are deliberately NO host download entries in any context menu: the
-// host's only download is the now-playing button, which downloads the playing
-// track from the source it is playing from. Nor are there per-provider entries
+// host's only download is the player bar menu's Download row (songMenu.ts),
+// which downloads the playing track from the source it is playing from. Nor are there per-provider entries
 // ("Download from {X}…" / "Upgrade from {X}…") or batch entries
 // ("Download N tracks" / "Download Album" rode the removed background download
 // queue). Download flows differ too much between providers to share one host

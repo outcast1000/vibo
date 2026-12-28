@@ -362,34 +362,6 @@
   flex-shrink: 0;
 }
 
-.now-download-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  border-radius: var(--ds-radius);
-  border: 1px solid rgba(var(--accent-rgb), 0.3);
-  background: rgba(var(--accent-rgb), 0.12);
-  color: var(--accent);
-  cursor: pointer;
-  transition: background var(--dur-fast), border-color var(--dur-fast), transform var(--dur-instant);
-  padding: 0;
-  margin-left: 6px;
-  vertical-align: middle;
-  flex-shrink: 0;
-}
-
-.now-download-btn:hover {
-  background: rgba(var(--accent-rgb), 0.25);
-  border-color: rgba(var(--accent-rgb), 0.5);
-  transform: scale(1.1);
-}
-
-.now-download-btn:active {
-  transform: scale(0.95);
-}
-
 .now-title-row {
   display: flex;
   align-items: center;

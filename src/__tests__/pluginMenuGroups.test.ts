@@ -207,6 +207,12 @@ describe("mergeHostAction", () => {
     expect(spec.kind === "submenu" && spec.items.map(text)).toEqual([HOST_PROVIDER_LABEL, "Last.fm"]);
     expect(rest).toEqual([]);
   });
+
+  it("names the host's leaf when it is something other than the library", () => {
+    const items = [item("ytdlp", "yt-dlp", "dl", "Download", { action: "download" })];
+    const { spec } = mergeHostAction({ action: "download", text: "Download (Subsonic)", leaf: "This copy (Subsonic)", run: vi.fn() }, items, target, vi.fn());
+    expect(spec.kind === "submenu" && spec.items.map(text)).toEqual(["This copy (Subsonic)", "yt-dlp"]);
+  });
 });
 
 describe("withPluginName", () => {

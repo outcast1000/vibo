@@ -161,7 +161,7 @@ export interface ResolvedTrackSource {
 /** The winning playback-resolution entry, surfaced to the now-playing UI. `name`
  * is the display label; `id` is the resolver id (`pluginId:resolverId`, or null
  * for native entries); `effectiveSource` is where the bytes actually come from and
- * is the single thing that drives the download button + source label. */
+ * is the single thing that drives the bar menu's Download row + source label. */
 export interface ResolvedSource {
   name: string;
   url: string;

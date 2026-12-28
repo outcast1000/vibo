@@ -182,7 +182,6 @@ interface NowPlayingBarProps {
   playbackWaiting?: boolean;
   onCancelLoadingPlay?: () => void;
   onSkipError?: () => void;
-  onDownloadTrack?: () => void;
   onContextMenu: (e: React.MouseEvent) => void;
   /** A song on a live station's timeline: open its menu. */
   onStationSongMenu?: StationSongMenu;
@@ -236,7 +235,6 @@ export const NowPlayingBar = memo(function NowPlayingBar({
   onToggleLike, onToggleDislike, likeDisabled, onTrackClick,
   onNavigateToArtistByName, onNavigateToAlbumByName,
   playbackError, resolvedSource, onShowSourceInFolder, loadingTrack, loadingPlay = null, playbackWaiting = false, onCancelLoadingPlay, onSkipError, bitPerfect = null, playerBarPins, onPlayerBarPinsChange,
-  onDownloadTrack,
   onContextMenu,
   onStationSongMenu,
   nowPlayingInfo,
@@ -660,18 +658,6 @@ export const NowPlayingBar = memo(function NowPlayingBar({
                     <SlideText text={currentTrack.title} />
                     {trackRank != null && trackRank <= 100 && <span className="now-rank-badge" title={`Track rank #${trackRank}`}>#{trackRank}</span>}
                   </MarqueeText>
-                  {/* Visibility + which downloader are decided upstream by
-                      `decideDownload` (the EffectiveSource of the winning resolver);
-                      `onDownloadTrack` is only set when a downloader owns the source. */}
-                  {onDownloadTrack && (
-                    <button
-                      className="now-download-btn"
-                      onClick={onDownloadTrack}
-                      title="Download track"
-                    >
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                    </button>
-                  )}
                 </span>
                 {waitingForPlay && loadingPlay ? (
                 <span className="now-subtitle now-subtitle--waiting" role="status">

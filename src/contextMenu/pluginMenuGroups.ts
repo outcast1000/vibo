@@ -187,12 +187,14 @@ export const HOST_PROVIDER_LABEL = "Library";
  * the same action, so the menu has one "Start radio" rather than a host item
  * plus a plugin submenu next to it. With no plugin offering the action the
  * host entry is returned as it always was (`text`); otherwise one submenu
- * under the action's title, the host first as "Library", then each plugin.
+ * under the action's title, the host first (as `leaf`, "Library" unless the
+ * host's entry is something else — the playing copy's download), then each
+ * plugin.
  * Returns the spec for the host entry's position and the plugin items still
  * to lay out (`buildPluginMenuSpecs(rest, …)`), the joined ones removed.
  */
 export function mergeHostAction(
-  host: { action: SharedMenuAction; text: string; run: () => void },
+  host: { action: SharedMenuAction; text: string; leaf?: string; run: () => void },
   matching: PluginMenuItem[],
   target: PluginContextMenuTarget,
   dispatch: Dispatch,
@@ -206,7 +208,7 @@ export function mergeHostAction(
       kind: "submenu",
       text: SHARED_MENU_ACTIONS[host.action],
       items: [
-        { kind: "item", text: HOST_PROVIDER_LABEL, action: host.run },
+        { kind: "item", text: host.leaf ?? HOST_PROVIDER_LABEL, action: host.run },
         ...sharedActionLeaves(joined, host.action).map(nodeToSpec(target, dispatch)),
       ],
     },
