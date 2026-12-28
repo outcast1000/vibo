@@ -15,7 +15,6 @@ import {
   SLIDESHOW_START,
   NOW_PLAYING_PHOTO_INTERVAL_MS,
   NOW_PLAYING_SLIDE_INTERVAL_MS,
-  kenBurnsMove,
   type PhotoSlide,
   type SlidePosition,
 } from "../utils/nowPlayingArt";
@@ -24,6 +23,7 @@ import { isReducedMotion } from "../utils/reducedMotion";
 import { usePlaybackPosition } from "../playback/positionStore";
 import { useIdleVisibility } from "../hooks/useIdleVisibility";
 import { TrackArtFallback } from "./TrackArtFallback";
+import { NowPlayingSlideImage } from "./NowPlayingSlideImage";
 import { NowPlayingAbout } from "./NowPlayingAbout";
 import type { NowPlayingAboutData } from "../hooks/useNowPlayingAbout";
 import { CueOverlay } from "./CueOverlay";
@@ -255,11 +255,26 @@ function NowPlayingLyrics({
   );
 }
 
+/** How long the outgoing picture stands in for one that is still loading. */
+const CROSSFADE_LOAD_WAIT_MS = 10_000;
+
+/** The blurred backdrop of the framed layout. The hidden image is only there to
+    report the load, which a CSS background can't. */
+function SlideBackdrop({ src, onReady }: { src: string; onReady: () => void }) {
+  return (
+    <>
+      <div className="np-backdrop" style={{ backgroundImage: `url("${src}")` }} />
+      <img src={src} alt="" hidden onLoad={onReady} onError={onReady} />
+    </>
+  );
+}
+
 /** Single-source crossfade: when `src` changes the incoming layer fades in on
     top of the previous one, which is pruned once the fade completes. Used for
     the album art and the blurred backdrop so a track change dissolves instead of
     snapping. Layers beneath the top stay fully opaque, so there's no mid-fade dip
-    to the background. */
+    to the background. The fade starts once the incoming picture says it is
+    ready, so a slow photo leaves the previous one up instead of an empty view. */
 function Crossfade({
   src,
   className,
@@ -267,9 +282,10 @@ function Crossfade({
 }: {
   src: string | null;
   className?: string;
-  render: (src: string) => ReactNode;
+  /** Must call `onReady` when the picture has loaded, or failed to. */
+  render: (src: string, onReady: () => void) => ReactNode;
 }) {
-  const [layers, setLayers] = useState<{ id: number; src: string }[]>([]);
+  const [layers, setLayers] = useState<{ id: number; src: string; ready: boolean }[]>([]);
   const nextId = useRef(0);
   const pruneTimer = useRef(0);
 
@@ -280,19 +296,28 @@ function Crossfade({
     }
     setLayers((prev) => {
       if (prev.length && prev[prev.length - 1].src === src) return prev; // unchanged
-      // Keep only the just-departing layer beneath the incoming one.
-      return [...prev.slice(-1), { id: nextId.current++, src }];
+      // Keep only the departing layer beneath the incoming one: the newest
+      // that is actually on screen, not one still loading.
+      const showing = prev.filter((l) => l.ready).slice(-1);
+      return [...showing, { id: nextId.current++, src, ready: false }];
     });
   }, [src]);
 
+  const markReady = useCallback((id: number) => {
+    setLayers((prev) => prev.some((l) => l.id === id && !l.ready)
+      ? prev.map((l) => (l.id === id ? { ...l, ready: true } : l))
+      : prev);
+  }, []);
+
   // Fallback prune to a single layer after the fade window, so layers can't
-  // accumulate even when `transitionend` never fires (e.g. reduced motion).
+  // accumulate even when `transitionend` never fires (e.g. reduced motion). A
+  // picture that never answers doesn't keep the last song's cover up for good.
   useEffect(() => {
     if (layers.length <= 1) return;
     if (pruneTimer.current) clearTimeout(pruneTimer.current);
     pruneTimer.current = window.setTimeout(
       () => setLayers((prev) => prev.slice(-1)),
-      700,
+      layers[layers.length - 1].ready ? 700 : CROSSFADE_LOAD_WAIT_MS,
     );
     return () => {
       if (pruneTimer.current) clearTimeout(pruneTimer.current);
@@ -302,15 +327,15 @@ function Crossfade({
   return (
     <div className={`np-xfade ${className ?? ""}`} aria-hidden="true">
       {layers.map((layer, i) => (
-        <CrossfadeLayer key={layer.id} top={i === layers.length - 1}>
-          {render(layer.src)}
+        <CrossfadeLayer key={layer.id} top={i === layers.length - 1} ready={layer.ready}>
+          {render(layer.src, () => markReady(layer.id))}
         </CrossfadeLayer>
       ))}
     </div>
   );
 }
 
-function CrossfadeLayer({ top, children }: { top: boolean; children: ReactNode }) {
+function CrossfadeLayer({ top, ready, children }: { top: boolean; ready: boolean; children: ReactNode }) {
   // Mount hidden and reveal on the next frame so the opacity transition actually
   // runs (same deferred-reveal trick as DetailHeroBackground). Only the topmost
   // layer fades in; layers beneath stay opaque until pruned.
@@ -319,7 +344,7 @@ function CrossfadeLayer({ top, children }: { top: boolean; children: ReactNode }
     const id = requestAnimationFrame(() => setEntered(true));
     return () => cancelAnimationFrame(id);
   }, []);
-  const hidden = top && !entered;
+  const hidden = top && !(entered && ready);
   return (
     <div className={`np-xfade-layer${hidden ? " np-xfade-layer--enter" : ""}`}>
       {children}
@@ -662,19 +687,18 @@ export function NowPlayingView({
           // Filling the view, the slide itself is the surface: sharp, cropped
           // to cover, with the photo crop and error hook the framed art uses.
           // Each picture also gets a slow camera move (zoom in / out, pan) —
-          // see `.np-fill-img` in the CSS.
-          render={(src) => fill ? (
-            <img
-              className={
-                "np-fill-img np-fill-img--kb-" + kenBurnsMove(src) +
-                (photoSrcs.has(src) ? " np-fill-img--photo" : "")
-              }
+          // see `.np-fill-img` in the CSS — unless it is too small to cover
+          // the view, when it sits still over its own blurred copy.
+          render={(src, onReady) => fill ? (
+            <NowPlayingSlideImage
               src={src}
-              alt=""
+              layout="fill"
+              onReady={onReady}
+              photo={photoSrcs.has(src)}
               onError={photoSrcs.has(src) ? () => markPhotoFailed(src) : undefined}
             />
           ) : (
-            <div className="np-backdrop" style={{ backgroundImage: `url("${src}")` }} />
+            <SlideBackdrop src={src} onReady={onReady} />
           )}
         />
       )}
@@ -693,10 +717,14 @@ export function NowPlayingView({
                 className="np-xfade--art"
                 // The photo crop and the error hook are per image, so an
                 // outgoing cover keeps its framing while a photo fades in.
-                render={(src) => photoSrcs.has(src) ? (
-                  <img className="np-art np-art--photo" src={src} alt="" onError={() => markPhotoFailed(src)} />
-                ) : (
-                  <img className="np-art" src={src} alt="" />
+                render={(src, onReady) => (
+                  <NowPlayingSlideImage
+                    src={src}
+                    layout="framed"
+                    onReady={onReady}
+                    photo={photoSrcs.has(src)}
+                    onError={photoSrcs.has(src) ? () => markPhotoFailed(src) : undefined}
+                  />
                 )}
               />
             </div>

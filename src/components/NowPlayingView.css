@@ -117,6 +117,7 @@
 .np-fill-img {
   position: absolute;
   inset: 0;
+  margin: auto;
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -167,6 +168,23 @@
   from { transform: scale(1.12) translateX(-4%); }
   to   { transform: scale(1.12) translateX(4%); }
 }
+
+/* ── The 4x limit (both layouts) ─────────────── */
+/* NowPlayingSlideImage: a slide and, when the limit stops it short of its box,
+   its blurred copy behind it. `max-width` / `max-height` come inline from the
+   picture's natural size; `inset: 0` + auto margins centre what they leave. */
+.np-slide {
+  position: absolute;
+  inset: 0;
+}
+.np-slide-img--capped {
+  box-shadow: 0 12px 48px rgba(var(--scrim-rgb), 0.45);
+}
+/* Natural size not known yet: showing the image now would make it jump. */
+.np-slide-img--loading {
+  visibility: hidden;
+}
+
 /* Two classes, and after the art-regime scrim, to replace it. */
 .np-audio.np-audio--fill::after {
   background:
@@ -230,11 +248,24 @@
   background: var(--bg-secondary);
 }
 .np-xfade--art .np-art {
+  position: absolute;
+  inset: 0;
+  margin: auto;
   width: 100%;
   height: 100%;
   border-radius: 0;
   box-shadow: none;
   background: transparent;
+}
+/* A picture the 4x limit stops short of the frame. The frame keeps its size —
+   shrinking it would move the lyrics and the cue cards from slide to slide —
+   and the blurred copy filling it is a little lighter than the view's own
+   backdrop, so the frame still reads as a frame. */
+.np-xfade--art .np-art.np-slide-img--capped {
+  box-shadow: 0 12px 48px rgba(var(--scrim-rgb), 0.45);
+}
+.np-xfade--art .np-backdrop {
+  filter: blur(30px) brightness(0.55) saturate(1.2);
 }
 
 /* ── Photos visualizer ───────────────────────── */
