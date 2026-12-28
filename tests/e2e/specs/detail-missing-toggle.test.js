@@ -24,6 +24,10 @@ async function setup(page) {
   await page.addInitScript({ path: tauriMockPath });
   await page.addInitScript((plugin) => {
     window.__E2E_PLUGINS__ = [plugin];
+    // Keep the first song playing: at the mock's 0.25s a track, the queue runs
+    // on into rows nothing can play, and the Playback Failed dialog covers the
+    // page before the second Play.
+    window.__E2E_ENGINE_DURATION__ = 600;
     window.__E2E_STORE_SEED__ = {
       enabledPlugins: [plugin.id],
       onboardingComplete: true,
