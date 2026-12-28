@@ -13,11 +13,11 @@
     "live-radio": {
       "repo": "outcast1000/viboplr-live-radio",
       "asset": "live-radio.zip",
-      "version": "0.11.0",
+      "version": "0.11.1",
       "files": {
-        "manifest.json": "6c7237b043e0001b650f7980aa57cb85d875b939a7a1bac6cebbf78109cac7d0",
-        "index.js": "527479fdaab7b9366bcf8e24f62db8a6e791fa4d87013ae249b7e0cd85636271",
-        "signature.sig": "1e54071d3153f5438409f47d88bd9f8d5ab3139df1f80b91d6ea4adb1140fac9"
+        "manifest.json": "43282d07149ea32fd453b0d5360ca444f42174d361991e588651cf5a73f3946f",
+        "index.js": "ced4cb6ab19d34b7f14662b6307752b9e2257973f7f502b6bea11e0650f2a0ca",
+        "signature.sig": "f1adca151a3b121cfafa5a45e3a68f9d63abc73e575f5c8d843ddd9b4cafd645"
       }
     }
   }
