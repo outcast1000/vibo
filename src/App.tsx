@@ -2712,6 +2712,10 @@ function App() {
       : null),
     [playback.currentTrack, resolvedSource, downloadProviders],
   );
+  // Read when the bar menu's Download row is clicked: a native menu stays open
+  // while playback moves on, and the row must never download a song that has
+  // stopped playing.
+  const downloadPlanRef = useLatestRef(downloadPlan);
 
   const handleDeleteTracks = useCallback(async (trackIds: number[]) => {
     // library.tracks is paginated to the current view's first page, so a
@@ -5895,7 +5899,13 @@ function App() {
         const download = plan && playing && t === playing
           ? {
               source: plan.providerId === BUILTIN_DIRECT_PROVIDER_ID ? "web address" : plan.providerName,
-              run: () => openDownloadForCurrentTrack(playing, plan),
+              // The menu may have stayed open while the song changed: download
+              // what plays now, from where it plays now, or nothing.
+              run: () => {
+                const now = currentTrackRef.current;
+                const nowPlan = downloadPlanRef.current;
+                if (now && nowPlan && now.key === playing.key) openDownloadForCurrentTrack(now, nowPlan);
+              },
             }
           : undefined;
         specs.push(...songMenuSpecs(t, {
