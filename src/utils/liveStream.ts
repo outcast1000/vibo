@@ -187,9 +187,14 @@ export function liveBarTitle(station: string, song: QueueTrack | null, streamTit
 export function playingSong(track: QueueTrack | null, streamTitle: string | null): QueueTrack | null {
   if (!track || !isLiveTrack(track)) return track;
   const song = parseStreamSong(streamTitle, track.title);
-  if (!song) return null;
+  return song ? streamSongTrack(song, track.key) : null;
+}
+
+/** A song a station named, as a metadata-only entry for likes, lookups and
+ *  song menus. */
+export function streamSongTrack(song: StreamSong, key: string): QueueTrack {
   return {
-    key: track.key,
+    key,
     path: null,
     title: song.title,
     artist_name: song.artistName,

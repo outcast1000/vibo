@@ -8,6 +8,8 @@ import { markerLabelsNear, type SeekMarker } from "../utils/seekMarkers";
 import "./SeekSurface.css";
 import type { WaveformPeaks } from "../waveform/types";
 import { useLiveWaveform } from "../waveform/liveWaveform";
+import { useStationTimeline } from "../utils/stationTimeline";
+import { StationTimeline, type StationSongMenu } from "./StationTimeline";
 
 /**
  * Bubble thumbnail width.
@@ -57,9 +59,14 @@ interface SeekLadderProps {
   durationSecs: number;
   hoverPct: number | null;
   bufferedPct: number | null;
-  /** A live stream: the rolling waveform of the last two minutes heard
-   *  (waveform/liveWaveform.ts), newest at the right edge. */
+  /** A live stream: the songs heard since tuning in (utils/stationTimeline.ts),
+   *  or, until it names one, the rolling waveform of the last two minutes
+   *  (waveform/liveWaveform.ts). Newest at the right edge either way. */
   live?: boolean;
+  /** Live only: open the menu of a song on the timeline. */
+  onStationSongMenu?: StationSongMenu;
+  /** Live only: the timeline block under the pointer, or null. */
+  onStationHover?: (id: number | null, clientX: number) => void;
 }
 
 /** A live stream's trace: every bar heard (progress 1, so the needle marks
@@ -72,6 +79,13 @@ function LiveWaveform() {
   return <WaveformSeekBar peaks={peaks} progress={1} animate={false} />;
 }
 
+/** A live stream's bar: its songs once it names one, else its waveform. */
+function LiveSurface({ onSongMenu, onHover }: { onSongMenu?: StationSongMenu; onHover?: (id: number | null, clientX: number) => void }) {
+  const timeline = useStationTimeline();
+  if (!timeline?.entries.length) return <LiveWaveform />;
+  return <StationTimeline timeline={timeline} onSongMenu={onSongMenu} onHover={onHover} />;
+}
+
 /**
  * Which seek rendering a track gets, in one place.
  *
@@ -82,9 +96,9 @@ function LiveWaveform() {
  * `bufferedPct` — including the waveform, since a stream can show a shared one.
  */
 export function SeekLadder({
-  storyboard, waveformPeaks, positionSecs, durationSecs, hoverPct, bufferedPct, live = false,
+  storyboard, waveformPeaks, positionSecs, durationSecs, hoverPct, bufferedPct, live = false, onStationSongMenu, onStationHover,
 }: SeekLadderProps) {
-  if (live) return <LiveWaveform />;
+  if (live) return <LiveSurface onSongMenu={onStationSongMenu} onHover={onStationHover} />;
   if (hasFilmstrip(storyboard, durationSecs)) {
     return (
       <FilmstripSeekBar
