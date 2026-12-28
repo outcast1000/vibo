@@ -31,17 +31,15 @@
 }
 .station-block--song {
   background-color: rgba(var(--overlay-base), 0.12);
-  color: var(--text-secondary);
+  color: var(--text-primary);
   cursor: pointer;
   transition: background-color var(--dur-fast);
 }
 .station-block--song:hover {
   background-color: rgba(var(--overlay-base), 0.2);
-  color: var(--text-primary);
 }
 .station-block--now {
   background-color: rgba(var(--accent-rgb), 0.3);
-  color: var(--text-primary);
 }
 .station-block--now:hover {
   background-color: rgba(var(--accent-rgb), 0.42);
