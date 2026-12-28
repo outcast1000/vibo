@@ -13,7 +13,7 @@ var DEFAULT_SERVER = "de1.api.radio-browser.info";
 var SERVER_LIST_URL = "https://all.api.radio-browser.info/json/servers";
 // Radio Browser asks every client for "AppName/version". scripts/bump.sh keeps
 // VERSION in step with manifest.json, and a test checks it.
-var VERSION = "0.10.0";
+var VERSION = "0.11.0";
 var USER_AGENT = "Vibo-LiveRadio/" + VERSION;
 var TIMEOUT_MS = 12000;
 var PAGE = 60;
@@ -93,6 +93,26 @@ var SONG_SEARCH_LIMIT = 100;
 // A station's playlist (what it played), a page at a time; the API keeps 7
 // days of it for the stations it follows.
 var PLAYLIST_PAGE = 50;
+// A playlist made from what stations played: the last MADE_SONGS songs of at
+// most MADE_STATIONS stations, one request each. More rows than songs are asked
+// for, so a slogan recorded as a song shows that it repeats, and takes no
+// song's place.
+var MADE_STATIONS = 10;
+var MADE_SONGS = 30;
+var MADE_ROWS = 50;
+var MADE_AT_ONCE = 5;
+// What a station's history gave is used again this long, so switching between
+// Favorites and Most listened doesn't ask twice.
+var READING_MS = 5 * 60 * 1000;
+// After a "too many requests" nothing more is asked for this long: the radio
+// service blocks an address that keeps asking.
+var BUSY_MS = 60 * 1000;
+// A station the service keeps no history for is passed over this long.
+var UNFOLLOWED_MS = 24 * 60 * 60 * 1000;
+// What makes a "song" a slogan (see dropSlogans).
+var SLOGAN_MIN_PLAYS = 2;
+var SLOGAN_MAX_TITLES = 3;
+var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 var SONG_SEARCH_SHOWN = 40;
 
 // The On air tab: everything the radio service's watched stations are playing
@@ -109,6 +129,19 @@ var AIR_SORTS = [
   { value: "popular", label: "Most played stations" },
   { value: "name", label: "Station name" }
 ];
+
+// Discover's Quality menu: the least bitrate, as the directory takes it.
+var QUALITIES = [
+  { value: "", label: "Any quality" },
+  { value: "128", label: "128 kbps or more" },
+  { value: "192", label: "192 kbps or more" },
+  { value: "320", label: "320 kbps or more" }
+];
+// Languages whose name is inside another's: "malay" is in "malayalam" and
+// "pali" in "nepali", so these two are asked for exactly.
+var EXACT_LANGUAGES = ["malay", "pali"];
+// Languages with a name as short as a code; any other three letters are a code.
+var SHORT_LANGUAGES = ["ewe", "lao", "twi"];
 
 var ORDERS = [
   { value: "clickcount", label: "Most played" },
@@ -433,7 +466,40 @@ function searchPath(filters, offset, limit) {
     if (filters.genre) q.push("tag=" + encodeURIComponent(filters.genre));
   }
   if (filters.country) q.push("countrycode=" + encodeURIComponent(filters.country));
+  // Exact, or "Virginia" also finds West Virginia; case and accents don't matter.
+  if (filters.region) q.push("state=" + encodeURIComponent(filters.region), "stateExact=true");
+  // Loose on purpose: "english" also finds "american english".
+  if (filters.language) q.push("language=" + encodeURIComponent(filters.language));
+  if (EXACT_LANGUAGES.indexOf(filters.language) >= 0) q.push("languageExact=true");
+  if (filters.minBitrate) q.push("bitrateMin=" + encodeURIComponent(filters.minBitrate));
   return "/json/stations/search?" + q.join("&");
+}
+
+function capitalized(s) {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+function byLabel(a, b) {
+  return a.label.localeCompare(b.label);
+}
+
+/** The directory's languages as menu options. People type them in ("español
+ *  mexico"), so only the ones it knows a language code for. */
+function languageOptions(rows) {
+  return (Array.isArray(rows) ? rows : [])
+    .filter(function (l) { return l && l.iso_639 && trim(l.name); })
+    .map(function (l) { return { value: trim(l.name), label: capitalized(trim(l.name)) }; })
+    .sort(byLabel);
+}
+
+/** A country's regions as menu options, small ones too: Cork has one station.
+ *  The value is the name as listed: the
+ *  directory only finds its own spelling ("Bayern", not "Bavaria"). */
+function regionOptions(rows) {
+  return (Array.isArray(rows) ? rows : [])
+    .filter(function (r) { return r && trim(r.name); })
+    .map(function (r) { return { value: String(r.name), label: trim(r.name) }; })
+    .sort(byLabel);
 }
 
 /** A .pls / .m3u is a list of addresses, not audio. (.m3u8 is a stream.) */
@@ -726,6 +792,97 @@ function filterWords(query) {
   return foldText(query).replace(/[!-\/:-@\[-`{-~]/g, " ").split(" ").filter(Boolean);
 }
 
+// ---------------------------------------------------------------------------
+// Playlists from what stations played
+// ---------------------------------------------------------------------------
+
+/** One song under any case, accents and spacing. */
+function songKey(song) {
+  return (foldText(song.artist) + "\n" + foldText(song.title)).replace(/[^\S\n]+/g, " ");
+}
+
+/** Whether a song's artist is the station itself: its name, or the start of it
+ *  ("Virgin Radio" on Virgin Radio Italy). */
+function isStationName(artist, names) {
+  var a = filterWords(artist).join(" ");
+  return !!a && names.some(function (name) {
+    var n = filterWords(name).join(" ");
+    return (n + " ").indexOf(a + " ") === 0 || n.replace(/ /g, "") === a.replace(/ /g, "");
+  });
+}
+
+/** `plays` without the station's own slogans ("Virgin Radio \u2013 Style Rock"),
+ *  which some stations send between songs. A slogan has the station as its
+ *  artist, comes round again, and is one of a few. All three are needed:
+ *  "Kumar Sanu Radio" plays Kumar Sanu's many songs again and again, and
+ *  "Heart 80s" plays a song by Heart once. */
+function dropSlogans(plays, names) {
+  // Punctuation aside: "*** BR24" and "BR24" are one.
+  var words = function (s) { return filterWords(s).join(" "); };
+  var key = function (p) { return words(p.artist) + "\n" + words(p.title); };
+  var titles = {};
+  plays.forEach(function (p) {
+    if (!isStationName(p.artist, names)) return;
+    var artist = words(p.artist);
+    var counts = titles[artist] = titles[artist] || {};
+    counts[key(p)] = (counts[key(p)] || 0) + 1;
+  });
+  var slogans = {};
+  Object.keys(titles).forEach(function (artist) {
+    var keys = Object.keys(titles[artist]);
+    if (keys.length > SLOGAN_MAX_TITLES) return;
+    keys.forEach(function (k) { if (titles[artist][k] >= SLOGAN_MIN_PLAYS) slogans[k] = true; });
+  });
+  return {
+    songs: plays.filter(function (p) { return !slogans[key(p)]; }),
+    slogans: Object.keys(slogans).length
+  };
+}
+
+/** Stations' songs (each list newest first) as one list: a song from each
+ *  station in turn, and no song twice. */
+function mixSongs(lists) {
+  var out = [];
+  var seen = {};
+  var at = lists.map(function () { return 0; });
+  var added = true;
+  while (added) {
+    added = false;
+    lists.forEach(function (list, i) {
+      // A song another station gave already doesn't cost this one its turn.
+      while (at[i] < list.length && seen[songKey(list[at[i]])]) at[i]++;
+      if (at[i] >= list.length) return;
+      seen[songKey(list[at[i]])] = true;
+      out.push(list[at[i]++]);
+      added = true;
+    });
+  }
+  return out;
+}
+
+/** The stations a playlist is made from: the first MADE_STATIONS the directory
+ *  lists. `unlisted` are the ones passed over on the way (added by address, so
+ *  the radio service can't know them) and `silent` the ones `isSilent` says have
+ *  no history; `more` says others were left. */
+function pickStations(list, isSilent) {
+  var picked = [], unlisted = [], silent = [], seen = {}, more = false;
+  list.forEach(function (s) {
+    if (s.uuid && seen[s.uuid]) return;
+    if (picked.length >= MADE_STATIONS) { more = more || !!s.uuid; return; }
+    if (!s.uuid) { unlisted.push(s); return; }
+    seen[s.uuid] = true;
+    (isSilent && isSilent(s) ? silent : picked).push(s);
+  });
+  return { picked: picked, unlisted: unlisted, silent: silent, more: more };
+}
+
+/** "Jazz FM, Rock FM and 3 more". */
+function nameList(stations) {
+  var names = stations.slice(0, MADE_STATIONS).map(function (s) { return s.name; });
+  var rest = stations.length - names.length;
+  return names.join(", ") + (rest ? " and " + rest + " more" : "");
+}
+
 /** `/json/onair`'s answer as rows `{ station, song, rank, keys }`, in the
  *  answer's order (the song that started last first). `keys` are all the
  *  station's tags by `tagKey`, for the genre filter; `song.since` is when the
@@ -832,10 +989,13 @@ var recents = [];
 var offered = [];
 var heard = [];
 var countries = [];
+var languages = [];
+// The regions of one country: used only while that country is the one picked.
+var regions = { country: "", list: [] };
 var tab = "stations";
 // `similar` ({ id, name, tags }) replaces name and genre with "stations like
 // this one" until the user searches or picks a genre.
-var filters = { query: "", country: "", genre: "", order: "clickcount", similar: null };
+var filters = { query: "", country: "", region: "", language: "", minBitrate: "", genre: "", order: "clickcount", similar: null };
 var refreshedAt = 0;
 // `seq` outdates answers to a search the user has already changed.
 var results = { stations: [], offset: 0, more: false, loading: false, error: null, started: false, seq: 0 };
@@ -898,6 +1058,29 @@ var streamNow = null;
 // shows only what is on air (`now`).
 var playlist = { station: null, plays: [], more: false, before: null, loading: false, error: null, followed: true, now: null, seq: 0 };
 var MENU_PLAYLIST = "menu-playlist";
+// The Create playlist page, drawn over whatever opened it. `source` is
+// "favorites", "month", "all" (most listened) or "station" (`station`);
+// `readings` holds what each station's history gave, by directory id, so
+// trying again asks only the ones that failed. `name` is what the user typed,
+// null while it is the suggested one.
+function closedMaker(seq) {
+  return {
+    open: false, source: "favorites", station: null, stations: [], unlisted: [], silent: [], more: false,
+    readings: {}, songs: [], failed: [], loading: false, error: null,
+    name: null, saving: false, status: null, statusVariant: "default", seq: seq
+  };
+}
+var maker = closedMaker(0);
+// When the radio service said it keeps no history for a station, by directory
+// id (see isUnfollowed), and what the others gave lately: { at, reading }.
+var unfollowed = {};
+var recentReadings = {};
+var busyUntil = 0;
+// The directory's names of your stations, by directory id: a station you
+// renamed still sends its slogans under its own name.
+var listedNames = {};
+// Vibo's "Radio Playlists" shelf (see playlistCards).
+var PLAYLISTS_SHELF = "playlists";
 // The On air tab. `rows` come from airEntries; `query` filters them as it is
 // typed, and for a song or an artist also asks which stations play it now or
 // played it this week (`found`, at most every AIR_FOUND_DELAY_MS); `show`
@@ -951,7 +1134,10 @@ async function directory(path) {
   }
 }
 
-async function search(append) {
+/** `widened`: "More like this" found little and asks again with one tag. Any
+ *  other new search starts from all its tags: the filters may have changed. */
+async function search(append, widened) {
+  if (filters.similar && !append && !widened) filters.similar.tags = filters.similar.allTags;
   var seq = ++results.seq;
   var offset = append ? results.offset : 0;
   results.loading = true;
@@ -965,7 +1151,7 @@ async function search(append) {
     var like = filters.similar;
     if (like && !append && like.tags.length > 1 && (Array.isArray(rows) ? rows.length : 0) < SIMILAR_MIN) {
       like.tags = like.tags.slice(0, 1);
-      return search(false);
+      return search(false, true);
     }
     var found = toStations(rows);
     if (like) found = found.filter(function (s) { return s.id !== like.id; });
@@ -994,6 +1180,50 @@ async function loadCountries() {
   } catch (e) {
     console.error("Couldn't load the country list:", e);
   }
+}
+
+async function loadLanguages() {
+  if (languages.length) return;
+  try {
+    languages = languageOptions(await directory("/json/languages?hidebroken=true"));
+    render();
+  } catch (e) {
+    console.error("Couldn't load the language list:", e);
+  }
+}
+
+/** The picked country's regions. An answer for a country the user has left is dropped. */
+async function loadRegions() {
+  var country = filters.country;
+  if (!country || regions.country === country) return;
+  try {
+    var rows = await directory("/json/states/" + encodeURIComponent(country) + "/?hidebroken=true");
+    if (country !== filters.country) return;
+    regions = { country: country, list: regionOptions(rows) };
+    render();
+  } catch (e) {
+    console.error("Couldn't load the regions of " + country + ":", e);
+  }
+}
+
+/** What Discover's menus offer. Each one loads, and fails, on its own. */
+function loadMenus() {
+  loadCountries();
+  loadLanguages();
+  loadRegions();
+}
+
+function setCountry(code) {
+  if (code === filters.country) return;
+  filters.country = code;
+  filters.region = "";
+  save("country", code);
+  suggest.at = 0; // "Popular in …" follows the country
+}
+
+function setLanguage(name) {
+  filters.language = name;
+  save("language", name);
 }
 
 /** The tags of your library, or none when this host or device can't say. */
@@ -1129,7 +1359,7 @@ function scheduleOnAir() {
     onAirTimer = null;
     if (!api || Date.now() - usedAt > ON_AIR_IDLE_MS) return;
     refreshOnAir();
-    if (tab === "onair" && !playlist.station) loadAir(false);
+    if (tab === "onair" && !playlist.station && !maker.open) loadAir(false);
     scheduleOnAir();
   }, ON_AIR_EVERY_MS);
 }
@@ -1335,6 +1565,7 @@ function airStations() {
 
 function openPlaylist(station) {
   playlist = { station: station, plays: [], more: false, before: null, loading: false, error: null, followed: true, now: null, seq: playlist.seq + 1 };
+  closeMaker();
   confirmClear = false;
   if (station.uuid) loadPlaylist(false); else render();
 }
@@ -1342,6 +1573,7 @@ function openPlaylist(station) {
 function closePlaylist() {
   playlist.seq++;
   playlist.station = null;
+  closeMaker();
 }
 
 async function loadPlaylist(append) {
@@ -1375,6 +1607,178 @@ async function loadPlaylist(append) {
   }
   playlist.loading = false;
   render();
+}
+
+function isUnfollowed(station) {
+  return Date.now() - (unfollowed[station.uuid] || 0) < UNFOLLOWED_MS;
+}
+
+/** What each station played lately, at most one request per station, a few at a
+ *  time: `{ station, reading }` or `{ station, error }`, in the order given. A
+ *  reading is `{ followed, songs, slogans }`. Stops once `wanted` says no.
+ *  Never rejects. */
+async function readStations(stations, wanted) {
+  var out = [];
+  var read = async function (station) {
+    var recent = recentReadings[station.uuid];
+    if (recent && Date.now() - recent.at < READING_MS) return { station: station, reading: recent.reading };
+    if (Date.now() < busyUntil) return { station: station, error: { busy: true } };
+    try {
+      var page = await stationHistory(station.uuid, null, MADE_ROWS);
+      // One followed until lately can still have songs.
+      if (page.followed || page.plays.length) delete unfollowed[station.uuid]; else unfollowed[station.uuid] = Date.now();
+      var clean = dropSlogans(page.plays, [station.name, listedNames[station.uuid]].filter(Boolean));
+      var reading = { followed: page.followed, songs: mixSongs([clean.songs]).slice(0, MADE_SONGS), slogans: clean.slogans };
+      recentReadings[station.uuid] = { at: Date.now(), reading: reading };
+      return { station: station, reading: reading };
+    } catch (e) {
+      if (e && e.busy) busyUntil = Date.now() + BUSY_MS;
+      console.error("Couldn't load what " + station.name + " played:", e);
+      return { station: station, error: e };
+    }
+  };
+  for (var i = 0; i < stations.length; i += MADE_AT_ONCE) {
+    if (wanted && !wanted()) break;
+    out = out.concat(await Promise.all(stations.slice(i, i + MADE_AT_ONCE).map(read)));
+  }
+  return out;
+}
+
+/** The stations a source names, in its own order. */
+function sourceStations(source, station) {
+  if (source === "station") return station ? [station] : [];
+  if (source === "favorites") return favorites;
+  return topListened(stats, source === "month" ? monthKey(Date.now()) : null).map(listenedStation).filter(Boolean);
+}
+
+function sourceName(source, station) {
+  if (source === "station") return station ? station.name : "Station";
+  return source === "favorites" ? "Favorite stations" : source === "month" ? "Most listened this month" : "Most listened stations";
+}
+
+/** "Favorite stations, 28 Dec". */
+function suggestedName(source, station, now) {
+  var d = new Date(now);
+  return sourceName(source, station) + ", " + d.getDate() + " " + MONTHS[d.getMonth()];
+}
+
+function songTracks(songs) {
+  return songs.map(function (s) { return { title: s.title, artist_name: s.artist, kind: "audio" }; });
+}
+
+/** Opens the page, or switches its stations. `name` is a name the user typed. */
+function openMaker(source, station, name) {
+  // One station is asked again; from a list, the silent ones make room.
+  var chosen = pickStations(sourceStations(source, station), source === "station" ? null : isUnfollowed);
+  maker = closedMaker(maker.seq + 1);
+  maker.open = true;
+  maker.source = source;
+  maker.station = station || null;
+  maker.stations = chosen.picked;
+  maker.unlisted = chosen.unlisted;
+  maker.silent = chosen.silent;
+  maker.more = chosen.more;
+  maker.name = name || null;
+  return loadMaker();
+}
+
+function closeMaker() {
+  maker = closedMaker(maker.seq + 1);
+}
+
+/** Reads the stations not read yet. */
+async function loadMaker() {
+  var made = maker;
+  if (made.loading) return;
+  made.loading = true;
+  made.error = null;
+  made.failed = [];
+  render();
+  var answers = await readStations(made.stations.filter(function (s) { return !made.readings[s.uuid]; }), function () { return made === maker; });
+  if (made !== maker) return;
+  answers.forEach(function (a) {
+    if (a.reading) made.readings[a.station.uuid] = a.reading;
+    else { made.failed.push(a.station); made.error = made.error && made.error.busy ? made.error : a.error; }
+  });
+  made.songs = mixSongs(made.stations.map(function (s) { return made.readings[s.uuid] ? made.readings[s.uuid].songs : []; }));
+  made.loading = false;
+  render();
+}
+
+function canSavePlaylists() {
+  return !!api && !!api.playlists && typeof api.playlists.save === "function";
+}
+
+/** Saves the songs shown as a new Vibo playlist, by title and artist. The first
+ *  time, Vibo asks the user to allow it. */
+async function saveMade() {
+  var made = maker;
+  if (made.saving || made.loading || !made.songs.length || !canSavePlaylists()) return;
+  var name = trim(made.name) || suggestedName(made.source, made.station, Date.now());
+  var sources = made.stations.filter(function (s) { return made.readings[s.uuid] && made.readings[s.uuid].songs.length; });
+  made.saving = true;
+  made.status = null;
+  render();
+  try {
+    await api.playlists.save({
+      name: name,
+      description: "What " + nameList(sources) + " played",
+      tracks: made.songs.map(function (s) { return { title: s.title, artistName: s.artist }; })
+    });
+    made.status = "Saved to Playlists as \u201c" + name + "\u201d.";
+    made.statusVariant = "success";
+  } catch (e) {
+    console.error("Couldn't save the playlist:", e);
+    made.status = /^Permission denied/.test(String(e && e.message || e))
+      ? "Vibo wasn't allowed to save playlists, so nothing was saved. You can still play the songs."
+      : "Couldn't save the playlist. Try again.";
+    made.statusVariant = "error";
+  }
+  made.saving = false;
+  if (!api) return;
+  // The page moved on while Vibo was asking or saving: say it elsewhere.
+  if (made !== maker) api.ui.showNotification(made.status, { kind: made.statusVariant });
+  render();
+}
+
+/** The cards of Vibo's "Radio Playlists" shelf: the mixes, then each favorite.
+ *  They ship no songs, so showing the shelf asks the radio service nothing. */
+function playlistCards(limit) {
+  var cards = [];
+  var mix = function (source, subtitle) {
+    var picked = pickStations(sourceStations(source), isUnfollowed).picked;
+    if (!picked.length) return;
+    cards.push({
+      id: source, name: sourceName(source), coverUrl: picked[0].image || undefined, tracks: [],
+      subtitle: subtitle + (picked.length === 1 ? picked[0].name : picked.length + " stations")
+    });
+  };
+  mix("favorites", "What they played lately \u00b7 ");
+  mix("month", "What they played lately \u00b7 ");
+  favorites.forEach(function (s) {
+    if (s.uuid && !isUnfollowed(s)) cards.push({ id: "station:" + s.id, name: s.name, subtitle: "What it played lately", coverUrl: s.image || undefined, tracks: [] });
+  });
+  return cards.slice(0, Math.min(limit || MAX_SHELF, MAX_SHELF));
+}
+
+/** The source and station a shelf card stands for. */
+function cardSource(item) {
+  var id = trim(item && item.id);
+  if (id.indexOf("station:") !== 0) return { source: id === "month" ? "month" : "favorites", station: null };
+  return { source: "station", station: findStation(id.slice("station:".length)) };
+}
+
+/** A card's songs, for its play button. Throws, with the reason Vibo shows,
+ *  when there are none. */
+async function playCard(item) {
+  var card = cardSource(item);
+  var answers = await readStations(pickStations(sourceStations(card.source, card.station), card.source === "station" ? null : isUnfollowed).picked);
+  var songs = mixSongs(answers.map(function (a) { return a.reading ? a.reading.songs : []; }));
+  if (songs.length) return songTracks(songs);
+  var failed = answers.filter(function (a) { return a.error; });
+  var busy = failed.filter(function (a) { return a.error.busy; })[0];
+  if (failed.length) throw new Error(radioError((busy || failed[0]).error));
+  throw new Error("The radio service has no list of what " + (card.source === "station" ? "it" : "these stations") + " played.");
 }
 
 // ---------------------------------------------------------------------------
@@ -1484,6 +1888,7 @@ function editFavorite(station, changes) {
   // directory name and make it the user's own.
   var typed = changes.name === undefined ? null : trim(changes.name);
   if (typed && typed !== s.name) {
+    if (s.uuid && !s.ownName) listedNames[s.uuid] = s.name;
     next = withFields(next, { name: typed.slice(0, MAX_NAME), ownName: true });
   } else if (typed === "") {
     // Cleared: the directory's name back for a listed station (it comes with a
@@ -1703,6 +2108,7 @@ async function refreshSaved() {
     return;
   }
   if (!api) return;
+  Object.keys(fresh).forEach(function (uuid) { listedNames[uuid] = fresh[uuid].name; });
   var update = function (list) {
     return list.map(function (s) {
       var f = s.uuid && fresh[s.uuid];
@@ -1749,13 +2155,14 @@ async function listedAt(urls) {
 function showSimilar(station) {
   if (!station.tags || !station.tags.length) return;
   closePlaylist();
-  filters.similar = { id: station.id, name: station.name, tags: station.tags.slice(0, 2) };
+  var tags = station.tags.slice(0, 2);
+  filters.similar = { id: station.id, name: station.name, tags: tags, allTags: tags };
   filters.query = "";
   filters.genre = "";
   tab = "discover";
   confirmClear = false;
   search(false);
-  loadCountries();
+  loadMenus();
 }
 
 /** The station a stream address (or a .pls / .m3u file) plays. Throws when a
@@ -1845,7 +2252,7 @@ function saveStats(redraw) {
   save("listening", stats);
   // Not while a form is open in the view: the host's inputs own their text, and
   // a redraw between a keystroke and its action can put an older value back.
-  if (redraw && tab === "stations" && !playlist.station && !edit && !form.open) render();
+  if (redraw && tab === "stations" && !playlist.station && !maker.open && !edit && !form.open) render();
 }
 
 /** A station you listened to, as the view lists it: the one kept in favorites
@@ -2029,7 +2436,8 @@ function favoritesSection(addButton) {
     };
   }
   var byListening = favOrder === "listened" && favorites.length > 1;
-  var buttons = [addButton].concat(favorites.length > 1 && !byListening ? [{ label: "Arrange", action: "arrange" }] : []);
+  var buttons = [addButton].concat(favorites.length > 1 && !byListening ? [{ label: "Arrange", action: "arrange" }] : [])
+    .concat([{ label: "Create playlist\u2026", action: "make-playlist", data: { source: "favorites" } }]);
   var children = [];
   if (favorites.length > 1) {
     children.push({ type: "select", label: "Order", action: "set-fav-order", value: byListening ? "listened" : "yours", options: [
@@ -2057,8 +2465,8 @@ function mostListenedSection() {
       buttons: [
         { label: "This month", action: "top-month", variant: topMonthOnly ? "accent" : "secondary" },
         { label: "All time", action: "top-all", variant: topMonthOnly ? "secondary" : "accent" },
-        { label: "Clear", action: "ask-clear-stats" }
-      ]
+      ].concat(ids.length ? [{ label: "Create playlist\u2026", action: "make-playlist", data: { source: topMonthOnly ? "month" : "all" } }] : [])
+        .concat([{ label: "Clear", action: "ask-clear-stats" }])
     };
   var children = [head];
   var shown = ids.slice(0, TOP_SHOWN).map(listenedStation).filter(Boolean);
@@ -2125,16 +2533,39 @@ function homeTab() {
   return out;
 }
 
+/** Why Discover found nothing, with a way out when filters are in the way. */
+function nothingFound() {
+  var narrowed = !!(filters.genre || filters.country || filters.region || filters.language || filters.minBitrate);
+  var text;
+  if (filters.similar) text = "No other stations share these tags" + (narrowed ? " and match your filters" : "") + ".";
+  else if (narrowed) text = (filters.query ? "No station called that matches" : "No station matches") + " your filters. Try others, or clear them.";
+  else text = "No station is called that. Try another name.";
+  if (filters.language) text += " Many stations don't say their language: try "
+    + (filters.country ? "without it." : "a country instead.");
+  var out = [{ type: "text", content: "<p>" + text + "</p>" }];
+  if (narrowed) out.push({ type: "button", label: "Clear filters", action: "clear-filters", variant: "secondary" });
+  return out;
+}
+
 function discoverTab() {
-  var option = function (g) { return { value: g, label: g.charAt(0).toUpperCase() + g.slice(1) }; };
+  var option = function (g) { return { value: g, label: capitalized(g) }; };
+  // A remembered language is shown even while, or when, the list isn't there.
+  var known = !filters.language || languages.some(function (l) { return l.value === filters.language; });
+  var languageMenu = [{ value: "", label: "Any language" }].concat(known ? [] : [option(filters.language)], languages);
   var out = [
     { type: "search-input", placeholder: "Search stations by name", action: "search", value: filters.query, submitOnly: true, buttonLabel: "Search", stateKey: "discover" },
     { type: "layout", direction: "horizontal", children: [
       { type: "select", label: "Genre", action: "set-genre", value: filters.genre, options: [{ value: "", label: "Any genre" }]
         .concat((filters.genre && GENRES.indexOf(filters.genre) < 0 ? [filters.genre] : []).concat(GENRES).map(option)) },
-      { type: "select", label: "Country", action: "set-country", value: filters.country, options: [{ value: "", label: "Any country" }].concat(countries) },
+      { type: "select", label: "Language", action: "set-language", value: filters.language, options: languageMenu },
+      { type: "select", label: "Country", action: "set-country", value: filters.country, options: [{ value: "", label: "Any country" }].concat(countries) }
+    ].concat(filters.country ? [
+      { type: "select", label: "Region", action: "set-region", value: filters.region, options: [{ value: "", label: "Any region" }]
+        .concat(regions.country === filters.country ? regions.list : []) }
+    ] : [], [
+      { type: "select", label: "Quality", action: "set-quality", value: filters.minBitrate, options: QUALITIES },
       { type: "select", label: "Sort by", action: "set-order", value: filters.order, options: ORDERS }
-    ] }
+    ]) }
   ];
   if (filters.similar) {
     out.push({
@@ -2155,9 +2586,7 @@ function discoverTab() {
   } else if (results.loading) {
     out.push({ type: "loading", message: "Loading stations…" });
   } else if (!results.stations.length) {
-    out.push({ type: "text", content: filters.similar
-      ? "<p>No other stations share these tags" + (filters.country ? " in this country" : "") + ".</p>"
-      : "<p>No station is called that. Try another name, genre or country.</p>" });
+    out = out.concat(nothingFound());
   } else if (results.more) {
     out.push({ type: "button", label: "Show more", action: "more", variant: "secondary" });
   }
@@ -2254,6 +2683,7 @@ function playlistBody() {
       { label: "Back", action: "close-playlist" },
       { label: "Play station", action: "play-station", data: { url: s.url, name: s.name, image: s.image } }
     ].concat(s.uuid ? [{ label: "Refresh", action: "refresh-playlist" }] : [])
+      .concat(playlist.plays.length ? [{ label: "Create playlist\u2026", action: "make-playlist", data: { source: "station" } }] : [])
   }];
   if (!s.uuid) {
     out.push({ type: "text", content: "<p>This station isn't in the Radio Browser directory, so the radio service doesn't know what it plays.</p>" });
@@ -2291,6 +2721,74 @@ function playlistBody() {
     out.push({ type: "button", label: "Show more", action: "more-playlist", variant: "secondary" });
   } else {
     out.push({ type: "text", content: "<p><i>That's everything from the last 7 days.</i></p>" });
+  }
+  return out;
+}
+
+/** The Create playlist page: the stations to take songs from, the songs, and
+ *  what was left out. */
+function makerBody() {
+  var m = maker;
+  var month = sourceStations("month").length, all = sourceStations("all").length;
+  var options = [
+    m.source === "favorites" || favorites.length ? { value: "favorites", label: "Favorites" } : null,
+    m.source === "month" || month ? { value: "month", label: "Most listened this month" } : null,
+    m.source === "all" || all ? { value: "all", label: "Most listened, all time" } : null,
+    m.station ? { value: "station", label: m.station.name } : null
+  ].filter(Boolean);
+  var readings = m.stations.map(function (s) { return { station: s, reading: m.readings[s.uuid] }; }).filter(function (r) { return r.reading; });
+  var withSongs = readings.filter(function (r) { return r.reading.songs.length; }).length;
+  var out = [{
+    type: "toolbar",
+    title: "Create a playlist",
+    status: m.songs.length ? m.songs.length + (m.songs.length === 1 ? " song" : " songs") + " from " + withSongs + (withSongs === 1 ? " station" : " stations") : null,
+    buttons: [{ label: "Back", action: "close-maker" }]
+  }, {
+    type: "select", label: "Stations", description: "The last " + MADE_SONGS + " songs each one played, from at most " + MADE_STATIONS + " stations.",
+    action: "make-source", value: m.source, options: options
+  }];
+  if (m.songs.length) {
+    out.push({ type: "text-input", placeholder: "Playlist name", action: "make-name", value: m.name === null ? suggestedName(m.source, m.station, Date.now()) : m.name });
+    out.push({
+      type: "toolbar",
+      buttons: [{ label: "Play", action: "make-play", variant: canSavePlaylists() ? "secondary" : "accent" }]
+        .concat(canSavePlaylists() ? [{ label: m.saving ? "Saving\u2026" : "Save as playlist", action: "make-save", variant: "accent", disabled: m.saving || m.loading }] : []),
+      status: m.status,
+      statusVariant: m.statusVariant
+    });
+  }
+  if (m.error) {
+    out.push({
+      type: "toolbar", buttons: [{ label: "Try again", action: "make-retry" }],
+      status: "Not read: " + nameList(m.failed) + ". " + radioError(m.error), statusVariant: "error"
+    });
+  }
+  if (m.loading) out.push({ type: "loading", message: "Loading what they played\u2026" });
+  var notes = [];
+  var leftOut = function (stations, why) { if (stations.length) notes.push("Left out: " + nameList(stations) + " (" + why + ")."); };
+  var stationsOf = function (test) { return readings.filter(function (r) { return test(r.reading); }).map(function (r) { return r.station; }); };
+  leftOut(m.unlisted, "not in the Radio Browser directory, so the radio service doesn't know what they play");
+  var silent = stationsOf(function (r) { return !r.followed && !r.songs.length; });
+  leftOut(m.silent.concat(silent), "the radio service keeps no list of what they played");
+  leftOut(stationsOf(function (r) { return r.followed && !r.songs.length; }), "no songs named in the last 7 days");
+  if (m.more) notes.push("Only the first " + MADE_STATIONS + " stations are used.");
+  var slogans = readings.reduce(function (n, r) { return n + r.reading.slogans; }, 0);
+  if (slogans) notes.push(slogans === 1 ? "A station slogan was removed." : slogans + " station slogans were removed.");
+  if (!m.loading && !m.error && !m.songs.length) notes.unshift("There is nothing to make a playlist from: none of these stations has a list of what it played.");
+  if (!m.loading && notes.length) out.push({ type: "text", content: notes.map(function (n) { return "<p>" + escapeHtml(n) + "</p>"; }).join("") });
+  // Stations found to have no history gave up their place: offer it to the next.
+  if (!m.loading && m.more && silent.length) out.push({ type: "button", label: "Use the next stations", action: "make-next", variant: "secondary" });
+  if (m.songs.length) {
+    out.push({
+      type: "track-row-list",
+      numbered: true,
+      items: m.songs.map(function (s, i) {
+        return { id: "made:" + i, title: s.title, subtitle: s.artist, artistName: s.artist, kind: "audio", action: "play-made" };
+      }),
+      selectable: true,
+      artwork: "cached",
+      actions: [{ id: "play-made", label: "Play this song", icon: "▶" }]
+    });
   }
   return out;
 }
@@ -2334,7 +2832,7 @@ function heardTab() {
 
 function render() {
   if (!api) return;
-  var body = playlist.station ? playlistBody() : tab === "discover" ? discoverTab() : tab === "onair" ? onAirTab() : tab === "heard" ? heardTab() : homeTab();
+  var body = maker.open ? makerBody() : playlist.station ? playlistBody() : tab === "discover" ? discoverTab() : tab === "onair" ? onAirTab() : tab === "heard" ? heardTab() : homeTab();
   if (edit && hostDrawsDialogs()) body = body.concat([editForm()]);
   api.ui.setViewData(VIEW, column([
     {
@@ -2348,7 +2846,7 @@ function render() {
       activeTab: tab,
       action: "set-tab"
     }
-  ].concat(body)), { scrollKey: playlist.station ? "playlist:" + playlist.station.id : tab });
+  ].concat(body)), { scrollKey: maker.open ? "maker" : playlist.station ? "playlist:" + playlist.station.id : tab });
 }
 
 function openTab(next) {
@@ -2359,7 +2857,7 @@ function openTab(next) {
   render();
   if (tab === "discover") {
     if (!results.started) search(false);
-    loadCountries();
+    loadMenus();
   } else if (tab === "onair") {
     loadAir(false);
   } else if (tab === "stations") {
@@ -2427,7 +2925,7 @@ function registerActions() {
     tab = "discover";
     confirmClear = false;
     search(false);
-    loadCountries();
+    loadMenus();
   });
   on("retry-suggestions", function () { loadSuggestions(true); });
   on("open-add", function () { form.open = true; form.error = null; render(); });
@@ -2472,14 +2970,48 @@ function registerActions() {
     var songs = playedSongs(d);
     if (songs.length) api.playback.playTracks(songs, 0);
   });
+  on("make-playlist", function (d) {
+    var source = trim(d && (d.source || (d.data && d.data.source)));
+    openMaker(source || "favorites", source === "station" ? playlist.station : null);
+  });
+  on("make-source", function (d) {
+    var source = trim(d && d.value);
+    if (maker.open && source && source !== maker.source) openMaker(source, maker.station, maker.name);
+  });
+  // Typing must not re-render: the host's input owns the text meanwhile.
+  on("make-name", function (d) { maker.name = (d && d.value) || ""; });
+  on("make-name:submit", function (d) { maker.name = (d && d.value) || ""; saveMade(); });
+  on("make-save", saveMade);
+  on("make-retry", loadMaker);
+  on("make-next", function () { if (maker.open) openMaker(maker.source, maker.station, maker.name); });
+  on("make-play", function () {
+    if (!maker.songs.length) return;
+    api.playback.playTracks(songTracks(maker.songs), 0, { name: trim(maker.name) || suggestedName(maker.source, maker.station, Date.now()), source: "live-radio" });
+  });
+  on("play-made", function (d) {
+    var ids = rowIds(d);
+    var songs = maker.songs.filter(function (s, i) { return ids.indexOf("made:" + i) >= 0; });
+    if (songs.length) api.playback.playTracks(songTracks(songs), 0);
+  });
+  on("close-maker", function () { closeMaker(); render(); });
   on("set-country", function (d) {
-    filters.country = trim(d && d.value);
-    save("country", filters.country);
-    suggest.at = 0; // "Popular in …" follows the country
+    setCountry(trim(d && d.value));
+    search(false);
+    loadRegions();
+  });
+  // Not trimmed: the directory finds a region by its name as listed.
+  on("set-region", function (d) { filters.region = String((d && d.value) || ""); search(false); });
+  on("set-language", function (d) { setLanguage(trim(d && d.value)); search(false); });
+  on("set-quality", function (d) { filters.minBitrate = trim(d && d.value); search(false); });
+  on("clear-filters", function () {
+    filters.genre = "";
+    filters.minBitrate = "";
+    setCountry("");
+    setLanguage("");
     search(false);
   });
   on("set-order", function (d) { filters.order = trim(d && d.value) || "clickcount"; search(false); });
-  on("retry", function () { search(results.stations.length > 0); loadCountries(); });
+  on("retry", function () { search(results.stations.length > 0); loadMenus(); });
   on("more", function () { if (!results.loading) search(true); });
   on("play-station", function (d) {
     var station = findStation(rowIds(d)[0]) || stationByUrl(d);
@@ -2606,7 +3138,18 @@ async function findStationsTool(args) {
   }
   var country = trim(args.country).toUpperCase();
   if (country && !/^[A-Z]{2}$/.test(country)) throw new Error("country is a two-letter ISO 3166-1 code, e.g. \"GR\" or \"US\".");
-  var q = { query: trim(args.query), genre: trim(args.genre).toLowerCase(), country: country, order: order, similar: null };
+  var region = trim(args.region);
+  if (region && !country) throw new Error("region needs a country, e.g. country \"DE\" with region \"Bayern\".");
+  var language = trim(args.language).toLowerCase();
+  if (/^[a-z]{1,3}([-_]|$)/.test(language) && SHORT_LANGUAGES.indexOf(language) < 0) throw new Error("language is a language's English name, e.g. \"greek\", not a code.");
+  var minBitrate = args.minBitrateKbps === undefined || args.minBitrateKbps === null ? "" : args.minBitrateKbps;
+  if (minBitrate !== "" && !(typeof minBitrate === "number" && isFinite(minBitrate) && minBitrate > 0)) {
+    throw new Error("minBitrateKbps must be a number above 0, e.g. 192.");
+  }
+  var q = {
+    query: trim(args.query), genre: trim(args.genre).toLowerCase(), country: country, region: region, language: language,
+    minBitrate: minBitrate === "" ? "" : Math.ceil(minBitrate), order: order, similar: null
+  };
   var like = null;
   if (trim(args.similarTo)) {
     like = toolStation({ id: args.similarTo });
@@ -2869,6 +3412,7 @@ async function activate(hostApi) {
   recents = await load("recents", []);
   heard = await load("heard", []);
   filters.country = await load("country", "");
+  filters.language = await load("language", "");
   shelfPicks = await load("suggested", []);
   var savedStats = await load("listening", {});
   stats = savedStats && typeof savedStats === "object" && !Array.isArray(savedStats) ? savedStats : {};
@@ -2929,6 +3473,19 @@ async function activate(hostApi) {
     var list = shelfPicks.filter(function (s) { return !isFavorite(s); });
     if (!list.length) return { status: "empty" };
     return shelfAnswer(list, limit);
+  }));
+
+  unsubs.push(api.home.onFetchShelf(PLAYLISTS_SHELF, async function (limit) {
+    var cards = playlistCards(limit);
+    return cards.length ? { status: "ok", items: cards } : { status: "empty" };
+  }));
+  unsubs.push(api.home.onResolvePlay(PLAYLISTS_SHELF, function (item) { used(); return playCard(item); }));
+  unsubs.push(api.home.onItemClick(PLAYLISTS_SHELF, function (item) {
+    used();
+    var card = cardSource(item);
+    closePlaylist();
+    openMaker(card.source, card.station);
+    if (api.ui && typeof api.ui.navigateToView === "function") api.ui.navigateToView(VIEW);
   }));
 
   unsubs.push(api.search.onQuery("stations", async function (query, limit) {
@@ -3000,6 +3557,7 @@ function deactivate() {
   if (statsDirty && api) saveStats(false);
   unsubs.forEach(function (off) { if (typeof off === "function") off(); });
   unsubs = [];
+  closeMaker();
   results.seq++;
   air.seq++;
   air.found.seq++;
@@ -3029,6 +3587,8 @@ return {
   _formatOffline: formatOffline,
   _version: VERSION,
   _searchPath: searchPath,
+  _languageOptions: languageOptions,
+  _regionOptions: regionOptions,
   _isPlaylistUrl: isPlaylistUrl,
   _firstStreamUrl: firstStreamUrl,
   _addHeard: addHeard,
@@ -3056,5 +3616,10 @@ return {
   _listenedSecs: listenedSecs,
   _formatListened: formatListened,
   _monthKey: monthKey,
-  _tickListening: tickListening
+  _tickListening: tickListening,
+  _songKey: songKey,
+  _dropSlogans: dropSlogans,
+  _mixSongs: mixSongs,
+  _pickStations: pickStations,
+  _suggestedName: suggestedName
 };

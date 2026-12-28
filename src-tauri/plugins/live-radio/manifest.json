@@ -1,7 +1,7 @@
 {
   "id": "live-radio",
   "name": "Live Radio",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "author": "Vibo",
   "description": "Internet radio: tens of thousands of stations from the Radio Browser community directory, what each one is playing now, stations found by the song or artist they play, suggestions from your library's genres, your favorites, stations of your own, and a list of the songs you heard.",
   "minAppVersion": "1.0.128",
@@ -17,7 +17,8 @@
     "playback:read"
   ],
   "optionalPermissions": [
-    "network:*"
+    "network:*",
+    "library:write"
   ],
   "permissionReasons": {
     "network:*.api.radio-browser.info": "Search the Radio Browser directory, keep your stations up to date from it, look up an address you add, and count a play there (it ranks stations by that)",
@@ -25,7 +26,8 @@
     "library:read": "Suggest stations in the genres your library is tagged with (the tags stay on this computer; only a genre's name is searched for)",
     "playback:control": "Play the station you picked",
     "playback:read": "Keep the list of songs your stations played",
-    "network:*": "Read a station's playlist file (.pls or .m3u) when you add one by its address"
+    "network:*": "Read a station's playlist file (.pls or .m3u) when you add one by its address",
+    "library:write": "Save a playlist you make from what your stations played (it changes nothing else in your library)"
   },
   "viewHeader": {
     "subtitle": "Internet radio stations"
@@ -60,6 +62,14 @@
         "limit": 20,
         "defaultVisible": true,
         "description": "Stations picked from your library's genres, your favorites and what's popular near you."
+      },
+      {
+        "id": "playlists",
+        "title": "Radio Playlists",
+        "displayKind": "playlist-cards",
+        "limit": 20,
+        "defaultVisible": true,
+        "description": "The songs your favorite and most listened stations played lately."
       }
     ],
     "searchProviders": [
@@ -73,7 +83,7 @@
       }
     ],
     "assistant": {
-      "instructions": "Internet radio stations (live streams from the Radio Browser directory, plus the user's own). A station is not a song: it has no length, plays until stopped, and what the playing one is on now comes from get_status (isLive, streamTitle, song). Stations from these tools carry onAir (artist and title) when the station is known to be playing a song now. Find stations with find_stations (name, genre, country, or similarTo a station); what the most played stations are playing right now with on_air_now (filter by song, artist, station name or genre); stations by a song or an artist they play now or played this week with find_stations_playing (it covers about 500 of the most played stations, so an empty answer means none of those); a station's playlist (what it played in the last 7 days, newest first) with station_playlist; the user's own with list_stations (favorites in the user's order with their notes, recently played, the one playing, and mostListened: the stations they listened to longest on this device, with listenedMinutes, listens and minutesThisMonth — use it for \"my most played station\"), and picks from their library's genres with suggest_stations. Stations are named back by id. edit_favorite renames a favorite, sets its note, or moves it (the first favorites lead the Favorite Radios shelf on Home); play_station, set_favorite and edit_favorite change the app, so they need Settings → AI control → \"Plugin actions\"; without it, play a station through catalog_search (provider \"live-radio:stations\" by station name, or \"live-radio:airplay\" by a song or artist — the user's own stations come first in the first) and catalog_play. songs_heard lists songs the stations played; to play one of those songs, use the queue tools by title and artist, not play_station.",
+      "instructions": "Internet radio stations (live streams from the Radio Browser directory, plus the user's own). A station is not a song: it has no length, plays until stopped, and what the playing one is on now comes from get_status (isLive, streamTitle, song). Stations from these tools carry onAir (artist and title) when the station is known to be playing a song now. Find stations with find_stations (name, genre, country, or similarTo a station); what the most played stations are playing right now with on_air_now (filter by song, artist, station name or genre); stations by a song or an artist they play now or played this week with find_stations_playing (it covers about 500 of the most played stations, so an empty answer means none of those); a station's playlist (what it played in the last 7 days, newest first) with station_playlist; the user's own with list_stations (favorites in the user's order with their notes, recently played, the one playing, and mostListened: the stations they listened to longest on this device, with listenedMinutes, listens and minutesThisMonth — use it for \"my most played station\"), and picks from their library's genres with suggest_stations. Stations are named back by id. edit_favorite renames a favorite, sets its note, or moves it (the first favorites lead the Favorite Radios shelf on Home); play_station, set_favorite and edit_favorite change the app, so they need Settings → AI control → \"Plugin actions\"; without it, play a station through catalog_search (provider \"live-radio:stations\" by station name, or \"live-radio:airplay\" by a song or artist — the user's own stations come first in the first) and catalog_play. songs_heard lists songs the stations played; to play one of those songs, use the queue tools by title and artist, not play_station. To make a playlist from the user's stations, take the stations from list_stations (favorites or mostListened) and read each one's songs with station_playlist, then pick from those: skip repeats, and skip rows whose artist is the station itself (slogans).",
       "tools": [
         {
           "name": "find_stations",
@@ -81,7 +91,7 @@
           "categories": [
             "catalog"
           ],
-          "description": "Search the Radio Browser station directory. Combine query (station name), genre (a tag such as \"jazz\"), country (ISO code) and order, or pass similarTo (a station id) for stations sharing its tags. Results are working streams only.",
+          "description": "Search the Radio Browser station directory. Combine query (station name), genre (a tag such as \"jazz\"), country (ISO code), region, language, minBitrateKbps and order, or pass similarTo (a station id) for stations sharing its tags. Results are working streams only.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -96,6 +106,18 @@
               "country": {
                 "type": "string",
                 "description": "Two-letter ISO 3166-1 code, e.g. \"GR\""
+              },
+              "region": {
+                "type": "string",
+                "description": "A state or region of that country, by its local name: \"Bayern\" (not \"Bavaria\"), \"California\". Needs country"
+              },
+              "language": {
+                "type": "string",
+                "description": "The language spoken, by its English name in full, e.g. \"greek\". Many stations don't say theirs, so country can find more"
+              },
+              "minBitrateKbps": {
+                "type": "number",
+                "description": "Only stations of at least this bitrate, e.g. 192. Stations with no known bitrate are left out"
               },
               "order": {
                 "type": "string",
