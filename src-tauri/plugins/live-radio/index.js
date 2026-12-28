@@ -13,7 +13,7 @@ var DEFAULT_SERVER = "de1.api.radio-browser.info";
 var SERVER_LIST_URL = "https://all.api.radio-browser.info/json/servers";
 // Radio Browser asks every client for "AppName/version". scripts/bump.sh keeps
 // VERSION in step with manifest.json, and a test checks it.
-var VERSION = "0.11.1";
+var VERSION = "0.12.0";
 var USER_AGENT = "Vibo-LiveRadio/" + VERSION;
 var TIMEOUT_MS = 12000;
 var PAGE = 60;
@@ -695,6 +695,29 @@ function songQueryOk(query) {
   return trim(query).replace(/[\s!-\/:-@\[-`{-~]/g, "").length >= 2;
 }
 
+// How Vibo splits a credit into artists (its splitArtistCredit): never "and"
+// or "+", which sit inside band names.
+var CREDIT_SEPARATORS = /\s*(?:,|;|\/|&|\s(?:feat\.?|ft\.?|featuring|with|vs\.?|x)\s)\s*/i;
+
+/** The first artist a credit names that is long enough to search
+ *  ("Goat, MC Yallah" → "Goat", "X, Clean Bandit" → "Clean Bandit"); the
+ *  whole credit when it names one, "" for none. */
+function firstCreditedArtist(credit) {
+  var whole = trim(credit);
+  if (!whole) return "";
+  var parts = whole.split(CREDIT_SEPARATORS).map(trim).filter(songQueryOk);
+  return parts.length ? parts[0] : whole;
+}
+
+/** The artist a menu target names: a track's first credited artist, or an
+ *  artist page's name whole (it is one artist: "AC/DC", "Earth, Wind & Fire").
+ *  "" when there is none worth searching for. */
+function artistOfTarget(target) {
+  if (!target) return "";
+  var artist = target.kind === "artist" ? trim(target.artistName || target.title) : firstCreditedArtist(target.artistName);
+  return songQueryOk(artist) ? artist : "";
+}
+
 /** `kind` is "now" (on air now) or "plays" (played this week). `q` matches the
  *  artist and the title; every word has to. */
 function songSearchPath(kind, query, limit) {
@@ -1052,12 +1075,33 @@ var usedAt = 0;
 // The playing station's own word on what it plays (its stream titles), which
 // is newer than anything the API knows: { url, song }.
 var streamNow = null;
+// The radio service's verdicts on stream titles (`/json/classify`), by station
+// and title: { song, at }. `titleChain` takes titles one at a time.
+var titleVerdicts = {};
+var VERDICT_TTL_MS = 10 * 60 * 1000;
+var MAX_VERDICTS = 200;
+var titleChain = Promise.resolve();
+// Titles queued and not yet taken, and the session they belong to (a
+// deactivate drops what is still queued).
+var titlesWaiting = 0;
+var titleGen = 0;
+// When the radio service may be asked about titles again (after a refusal or
+// an outage), and when each station's title was last asked about.
+var classifyPausedUntil = 0;
+var classifyAskedAt = {};
+var CLASSIFY_PAUSE_MS = 60 * 1000;
+var CLASSIFY_PAUSE_MISSING_MS = 30 * 60 * 1000;
+var CLASSIFY_GAP_MS = 15 * 1000;
 // The station whose playlist is open, drawn over the tab it was opened from
 // (any tab closes it). `before` is where the next page starts; `followed` is
 // false for a station the radio service keeps no history for, which then
 // shows only what is on air (`now`).
 var playlist = { station: null, plays: [], more: false, before: null, loading: false, error: null, followed: true, now: null, seq: 0 };
 var MENU_PLAYLIST = "menu-playlist";
+// Vibo's track and artist menus: "Radios playing this artist", declared in
+// manifest.json (the label can't name the artist: a menu is built without
+// asking the plugin).
+var MENU_ARTIST = "radios-playing-artist";
 // The Create playlist page, drawn over whatever opened it. `source` is
 // "favorites", "month", "all" (most listened) or "station" (`station`);
 // `readings` holds what each station's history gave, by directory id, so
@@ -1524,6 +1568,17 @@ async function fetchAir() {
   }
   air.loading = false;
   render();
+}
+
+/** Opens the On air tab searching `query` (a song or an artist), with the
+ *  box showing it. */
+function openOnAir(query) {
+  air.query = query;
+  air.genre = "";
+  air.shown = AIR_PAGE;
+  air.inputKey++;
+  openTab("onair");
+  scheduleFound(0);
 }
 
 /** Asks which stations play the On air filter now or played it this week,
@@ -2871,23 +2926,104 @@ function openTab(next) {
 // Host hooks
 // ---------------------------------------------------------------------------
 
+/** What `/json/classify` says a stream title is: the song it names, null for
+ *  "not a song" (an ad, a show's name, a jingle, a title the station repeats),
+ *  or undefined when the answer says nothing usable. */
+function classifiedSong(answer) {
+  if (!answer || typeof answer.is_song !== "boolean") return undefined;
+  if (!answer.is_song) return null;
+  var artist = trim(answer.artist), title = trim(answer.title);
+  return artist && title ? { artistName: artist, title: title } : undefined;
+}
+
+/** The name the radio service may be sent for a station: the directory's, for
+ *  a station listed there. Never a name the user typed, and nothing for a
+ *  station of their own (its name may be its private server's address). */
+function directoryName(station) {
+  if (!station || !station.uuid) return "";
+  return trim(station.ownName ? listedNames[station.uuid] : station.name);
+}
+
+/** The radio service's word on a stream title, or undefined when it isn't
+ *  asked or can't answer: the host's guess stands then. A known answer is kept
+ *  VERDICT_TTL_MS (the repetition rule can change it within the hour). Asked
+ *  only when `ask` (the newest title waiting), at most once per station every
+ *  CLASSIFY_GAP_MS, and not while a refusal or an outage pauses it: a busy
+ *  service answered with more requests bans the whole address. */
+async function titleVerdict(change, url, text, ask) {
+  var station = isHttp(url) ? stationByUrl({ url: url, name: trim(change.station.title) }) : null;
+  var uuid = station && station.uuid;
+  var key = (uuid || url || trim(change.station.title).toLowerCase()) + "\n" + text.replace(/\s+/g, " ");
+  var now = Date.now();
+  var hit = titleVerdicts[key];
+  if (hit && now - hit.at < VERDICT_TTL_MS) return hit.song;
+  var stationKey = uuid || url;
+  if (!ask || !api || now < classifyPausedUntil || now - (classifyAskedAt[stationKey] || 0) < CLASSIFY_GAP_MS) return undefined;
+  classifyAskedAt[stationKey] = now;
+  var name = directoryName(station);
+  var song;
+  try {
+    song = classifiedSong(await radio("/json/classify?title=" + encodeURIComponent(text)
+      + (uuid ? "&uuid=" + encodeURIComponent(uuid) : "") + (name ? "&name=" + encodeURIComponent(name) : "")));
+  } catch (e) {
+    // An older service has no such question: don't ask again for a while.
+    classifyPausedUntil = Date.now() + (e && e.status === 404 ? CLASSIFY_PAUSE_MISSING_MS : CLASSIFY_PAUSE_MS);
+    console.error("Live Radio: couldn't ask the radio service whether a stream title is a song (asking again in a while):", e);
+    return undefined;
+  }
+  if (song === undefined) return undefined;
+  delete titleVerdicts[key];
+  titleVerdicts[key] = { song: song, at: now };
+  var keys = Object.keys(titleVerdicts);
+  for (var i = 0; i < keys.length - MAX_VERDICTS; i++) delete titleVerdicts[keys[i]];
+  return song;
+}
+
+/** A stream title, taken in the order they came, since the heard list must
+ *  keep it. Only the newest waiting is asked about: a backlog (Vibo Mobile
+ *  handing over a screen-off hour) keeps the host's guess for the rest. */
 function onStreamTitle(change) {
-  if (!change || !change.station) return;
+  if (!change || !change.station) return titleChain;
+  var gen = titleGen;
+  var heardNow = Date.now();
+  titlesWaiting++;
+  titleChain = titleChain.then(function () {
+    if (gen !== titleGen) return;
+    titlesWaiting--;
+    return takeStreamTitle(change, gen, heardNow, titlesWaiting === 0);
+  }).catch(function (e) {
+    console.error("Live Radio: couldn't take a stream title:", e);
+  });
+  return titleChain;
+}
+
+async function takeStreamTitle(change, gen, heardNow, newest) {
   var url = trim(change.station.path);
-  var song = change.song && trim(change.song.artistName) && trim(change.song.title)
-    ? { artist: trim(change.song.artistName), title: trim(change.song.title), at: Date.now() } : null;
+  var text = trim(change.text);
+  var guess = change.song && trim(change.song.artistName) && trim(change.song.title)
+    ? { artistName: trim(change.song.artistName), title: trim(change.song.title) } : null;
+  var verdict = text ? await titleVerdict(change, url, text, newest) : undefined;
+  if (!api || gen !== titleGen) return;
+  // Tell Vibo, so the Now Playing view, likes and lookups agree (≥ 1.0.128 host).
+  if (verdict !== undefined && isHttp(url) && typeof api.playback.setStreamSong === "function") {
+    Promise.resolve(api.playback.setStreamSong({ stationUrl: url, text: change.text, song: verdict })).catch(function (e) {
+      console.error("Live Radio: couldn't tell Vibo what the stream title is:", e);
+    });
+  }
+  var named = verdict !== undefined ? verdict : guess;
+  var song = named ? { artist: named.artistName, title: named.title, at: heardNow } : null;
   var before = streamNow;
   streamNow = isHttp(url) ? { url: url, song: song } : null;
-  if (!change.song) {
+  if (!named) {
     // A jingle or a show: the station is no longer on the song it was.
     if (before && before.song) render();
     return;
   }
   var next = addHeard(heard, {
-    title: change.song.title,
-    artist: change.song.artistName,
+    title: named.title,
+    artist: named.artistName,
     station: change.station.title,
-    at: heardAt(change, Date.now())
+    at: heardAt(change, heardNow)
   });
   if (next === heard) {
     if (streamNow && (!before || !before.song || before.url !== streamNow.url)) render();
@@ -2953,13 +3089,7 @@ function registerActions() {
     if (AIR_SHOWS.indexOf(show) >= 0) { air.show = show; air.shown = AIR_PAGE; render(); }
   });
   on("open-onair", function (d) {
-    var query = trim(d && (d.query || (d.data && d.data.query)));
-    air.query = query;
-    air.genre = "";
-    air.shown = AIR_PAGE;
-    air.inputKey++;
-    openTab("onair");
-    scheduleFound(0);
+    openOnAir(trim(d && (d.query || (d.data && d.data.query))));
   });
   on("similar", withStation(showSimilar));
   on("playlist", withStation(openPlaylist));
@@ -3446,6 +3576,13 @@ async function activate(hostApi) {
       openEdit(station);
       if (api.ui && typeof api.ui.navigateToView === "function") api.ui.navigateToView(VIEW);
     });
+    api.contextMenu.onAction(MENU_ARTIST, function (target) {
+      var artist = artistOfTarget(target);
+      if (!artist) return;
+      used();
+      openOnAir(artist);
+      if (api.ui && typeof api.ui.navigateToView === "function") api.ui.navigateToView(VIEW);
+    });
     api.contextMenu.onAction(MENU_PLAYLIST, function (target) {
       used();
       showPlaylistOf(stationFromTarget(target)).catch(function (e) {
@@ -3570,6 +3707,9 @@ function deactivate() {
   if (onAirTimer) clearTimeout(onAirTimer);
   onAirTimer = null;
   pendingOnAir = null;
+  titleGen++;
+  titlesWaiting = 0;
+  titleChain = Promise.resolve();
   api = null;
 }
 
@@ -3605,6 +3745,8 @@ return {
   _describeMatch: describeMatch,
   _formatAgo: formatAgo,
   _songQueryOk: songQueryOk,
+  _firstCreditedArtist: firstCreditedArtist,
+  _artistOfTarget: artistOfTarget,
   _songSearchPath: songSearchPath,
   _sortFavorites: sortFavorites,
   _placeAt: placeAt,
