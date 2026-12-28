@@ -4109,7 +4109,13 @@ function App() {
     const stopSync = subscribe<{ collectionId?: number }>("sync-complete", (event) => {
       check(event.payload.collectionId ?? null).catch(console.error);
     });
-    return combineUnlisten(stopScan, stopSync);
+    // A failed sync can still have brought tracks in (some albums couldn't be
+    // read), so an empty section is filled. No collection id: it counts as seen
+    // only once it has synced completely.
+    const stopError = subscribe("sync-error", () => {
+      check(null).catch(console.error);
+    });
+    return combineUnlisten(stopScan, stopSync, stopError);
   }, [appRestoring]);
 
   usePersistMirror("eqEnabled", playback.eqEnabled, restoredRef);

@@ -5,6 +5,10 @@ use crate::db::Database;
 use crate::placeholder_names::{real_album_title, real_artist_name};
 use crate::subsonic::SubsonicClient;
 
+/// Sync a Subsonic collection; resolves with how many tracks were removed.
+/// When some albums couldn't be read, what did arrive is kept and indexed,
+/// nothing is removed, and the sync is an error, so auto-update tries again
+/// within a day instead of after the collection's whole interval.
 pub fn sync_collection(
     db: &Arc<Database>,
     client: &SubsonicClient,
@@ -178,6 +182,9 @@ pub fn sync_collection(
     // Seed tracks.liked for freshly-synced rows that were liked before they
     // existed in the library (durable entity_likes is the source of truth).
     let _ = db.reconcile_track_likes_from_entity_likes();
+    if fetch_failures > 0 {
+        return Err(format!("{} of {} albums couldn't be read", fetch_failures, total));
+    }
     db.update_collection_synced(collection_id, start.elapsed().as_secs_f64())
         .map_err(|e| e.to_string())?;
 
@@ -190,8 +197,12 @@ mod tests {
     use std::io::{BufRead, BufReader, Write};
 
     /// A Subsonic server on a local socket answering `getAlbumList2` and
-    /// `getAlbum` from fixed JSON, the way Navidrome files untagged music.
-    fn fake_server() -> String {
+    /// `getAlbum` from fixed JSON, the way Navidrome files untagged music. It
+    /// lists `album_ids` and can serve `a1` and `a2`; any other id is an album
+    /// that can't be read.
+    fn fake_server(album_ids: &[&str]) -> String {
+        let listed: Vec<String> = album_ids.iter().map(|id| format!(r#"{{"id":"{id}"}}"#)).collect();
+        let list = format!(r#","albumList2":{{"album":[{}]}}"#, listed.join(","));
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         std::thread::spawn(move || {
@@ -207,9 +218,9 @@ mod tests {
                 while reader.read_line(&mut h).map(|n| n > 2).unwrap_or(false) {
                     h.clear();
                 }
-                // The fields beside `"status":"ok"` in the response.
+                // The fields beside `"status"` in the response.
                 let payload = if line.contains("getAlbumList2.view") && line.contains("offset=0") {
-                    r#","albumList2":{"album":[{"id":"a1"},{"id":"a2"}]}"#
+                    list.as_str()
                 } else if line.contains("getAlbumList2.view") {
                     r#","albumList2":{"album":[]}"#
                 } else if line.contains("id=a1") {
@@ -221,9 +232,10 @@ mod tests {
                     r#","album":{"id":"a2","name":"Real Record","artist":"[Unknown Artist]",
                         "song":[{"id":"s2","title":"Nameless","artist":"[Unknown Artist]"}]}"#
                 } else {
-                    ""
+                    r#","error":{"code":70,"message":"Album not found"}"#
                 };
-                let json = format!(r#"{{"subsonic-response":{{"status":"ok"{payload}}}}}"#);
+                let status = if payload.contains(r#""error""#) { "failed" } else { "ok" };
+                let json = format!(r#"{{"subsonic-response":{{"status":"{status}"{payload}}}}}"#);
                 let _ = write!(
                     stream,
                     "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -238,7 +250,7 @@ mod tests {
     #[test]
     fn test_placeholder_album_and_artist_sync_as_no_tag() {
         let db = Arc::new(Database::new_in_memory().unwrap());
-        let base = fake_server();
+        let base = fake_server(&["a1", "a2"]);
         let cid = db
             .add_collection("subsonic", "Navidrome", None, Some(&base), Some("u"), Some("p"), None, Some("plaintext"))
             .unwrap()
@@ -263,5 +275,24 @@ mod tests {
 
         assert!(db.find_album_by_name("[Unknown Album]", None).unwrap().is_none(), "the old row is pruned");
         assert!(db.find_artist_by_name("[Unknown Artist]").unwrap().is_none());
+    }
+
+    #[test]
+    fn test_a_sync_missing_albums_is_an_error_that_keeps_what_arrived() {
+        let db = Arc::new(Database::new_in_memory().unwrap());
+        let base = fake_server(&["a1", "gone", "a2"]);
+        let cid = db
+            .add_collection("subsonic", "Navidrome", None, Some(&base), Some("u"), Some("p"), None, Some("plaintext"))
+            .unwrap()
+            .id;
+        // A track of the album that can't be read this time.
+        db.upsert_track("s9", "Earlier", None, None, None, None, None, None, None, Some(cid), None).unwrap();
+
+        let client = SubsonicClient::from_stored(&base, "u", "p", None, "plaintext");
+        let err = sync_collection(&db, &client, cid, |_, _| {}).unwrap_err();
+
+        assert_eq!(err, "1 of 3 albums couldn't be read");
+        assert_eq!(db.get_tracks_for_collection(cid).unwrap().len(), 3, "two arrived, nothing pruned");
+        assert!(db.get_collection_by_id(cid).unwrap().last_synced_at.is_none(), "not recorded as a sync");
     }
 }

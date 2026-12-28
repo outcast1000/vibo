@@ -105,6 +105,17 @@ export function formatDurationCoarse(secs: number): string {
   return `${mins}m ${remainSecs}s`;
 }
 
+/** A collection's auto-update interval. "long" is the Edit Collection option
+ *  ("15 minutes", "24 hours", "7 days"), "short" follows "Auto-update every"
+ *  on the Collections page ("15m", "24h", "7 days"). Whole days past 24 hours
+ *  read as days in both. */
+export function formatUpdateInterval(mins: number, style: "long" | "short"): string {
+  const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
+  if (mins > 1440 && mins % 1440 === 0) return count(mins / 1440, "day");
+  if (mins < 60) return style === "short" ? `${mins}m` : count(mins, "minute");
+  return style === "short" ? `${mins / 60}h` : count(mins / 60, "hour");
+}
+
 export function parseSubsonicUrl(raw: string): { serverUrl: string; username: string; password: string } | null {
   try {
     // Replace subsonic:// with https:// so URL parser can handle it

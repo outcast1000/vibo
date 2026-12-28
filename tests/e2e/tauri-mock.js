@@ -546,8 +546,10 @@ window.__TAURI_INTERNALS__.invoke = async function (cmd, args) {
       return null;
     case 'record_play':
       return null;
+    // A spec that needs real pictures sets __E2E_IMAGES__ = { album, artist }
+    // to data: URIs (convertFileSrc above turns any file path into 1x1).
     case 'get_entity_image':
-      return null;
+      return window.__E2E_IMAGES__?.[args.kind] ?? null;
     case 'get_entity_image_by_name':
       return null;
     case 'find_track_by_metadata': {

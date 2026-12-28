@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Collection } from "../types";
-import { collectionKindLabel, formatDurationCoarse } from "../utils";
+import { collectionKindLabel, formatDurationCoarse, formatUpdateInterval } from "../utils";
 import type { ServerConnectionEdit } from "../hooks/useCollectionActions";
 import { isMediaServerKind } from "../queueEntry";
 import { SERVER_URL_HINT } from "./AddServerModal";
@@ -21,15 +21,8 @@ interface EditCollectionModalProps {
   onClose: () => void;
 }
 
-const INTERVAL_OPTIONS = [
-  { value: 15, label: "15 minutes" },
-  { value: 30, label: "30 minutes" },
-  { value: 60, label: "1 hour" },
-  { value: 180, label: "3 hours" },
-  { value: 360, label: "6 hours" },
-  { value: 720, label: "12 hours" },
-  { value: 1440, label: "24 hours" },
-];
+/** Update Frequency choices, in minutes: 15 minutes to 24 hours, then 3, 7 and 30 days. */
+const INTERVAL_OPTIONS = [15, 30, 60, 180, 360, 720, 1440, 4320, 10080, 43200];
 
 const stripTrailingSlash = (s: string) => s.replace(/\/+$/, "");
 
@@ -213,8 +206,8 @@ export function EditCollectionModal({ collection, onSave, onClose }: EditCollect
               className="ds-select"
               style={{ width: "100%" }}
             >
-              {INTERVAL_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>{opt.label}</option>
+              {INTERVAL_OPTIONS.map((mins) => (
+                <option key={mins} value={mins}>{formatUpdateInterval(mins, "long")}</option>
               ))}
             </select>
           </div>
