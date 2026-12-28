@@ -1,6 +1,18 @@
 import { describe, it, expect } from "vitest";
-import { toPlaylistTrackPayload } from "../utils/playlistPayload";
+import { countSavedByName, toPlaylistTrackPayload } from "../utils/playlistPayload";
 import type { QueueTrack } from "../types";
+
+describe("countSavedByName", () => {
+  const row = (source: string | null) => ({
+    title: "S", artist_name: null, album_name: null, duration_secs: null, source, image_url: null,
+  });
+
+  it("counts rows without a source, leaving out the ones skipped as duplicates", () => {
+    const rows = [row(null), row("file:///a.mp3"), row(null)];
+    expect(countSavedByName(rows)).toBe(2);
+    expect(countSavedByName(rows, [0, 1])).toBe(1);
+  });
+});
 
 describe("toPlaylistTrackPayload", () => {
   it("maps a full QueueTrack to the backend payload shape", () => {

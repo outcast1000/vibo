@@ -328,9 +328,10 @@ const obj = (properties, required = []) => ({ type: "object", properties, requir
 // and the caller ends up sending the text "null" instead — which wrote an
 // album literally named "null" into nine files.
 const nullable = (prop) => ({ ...prop, type: [prop.type, "null"] });
-// A queue play/add entry: a library row, or a song by name that the app's
-// stream resolvers find at play time (its library copy wins when it has one).
-const queueTracksArg = {
+// A list of songs to play, queue or save: each a library row, or a song by name
+// that the app's stream resolvers find at play time (its library copy wins when
+// it has one).
+const tracksArg = (description) => ({
   type: "array",
   items: obj({
     trackId: num("A library track id — or leave it out and name the song"),
@@ -339,9 +340,14 @@ const queueTracksArg = {
     albumTitle: str("Album"),
     durationSecs: num("Length in seconds, when known"),
   }),
-  description:
-    "Tracks in order, instead of trackIds: each {trackId} or {title, artistName?, albumTitle?, durationSecs?}, freely mixed. A named song with a library copy plays that copy; one without is queued metadata-only and found by the app's stream resolvers (Settings → Providers) at play time — tens of seconds; the response counts these as `external`.",
-};
+  description: `Tracks in order, instead of trackIds: each {trackId} or {title, artistName?, albumTitle?, durationSecs?}, freely mixed. ${description}`,
+});
+const queueTracksArg = tracksArg(
+  "A named song with a library copy plays that copy; one without is queued metadata-only and found by the app's stream resolvers (Settings → Providers) at play time — tens of seconds; the response counts these as `external`.",
+);
+const playlistTracksArg = tracksArg(
+  "A named song with a library copy is saved as that copy; one without is saved by name and found by the app's stream resolvers (Settings → Providers) whenever it is played; the response counts these as `external`.",
+);
 
 export const TOOLS = [
   {
@@ -585,7 +591,7 @@ export const TOOLS = [
     readOnly: false,
     categories: ["playlists"],
     description:
-      "Create or edit a USER playlist (system/auto playlists are refused): create, add_tracks (library track ids), remove_tracks / reorder (playlist ROW ids from browse kind=playlist_tracks — reorder takes the full permutation), rename.",
+      "Create or edit a USER playlist (system/auto playlists are refused): create / add_tracks (library ids, or `tracks`, which may also name songs that aren't in the library; add_tracks skips and counts songs the playlist already has unless allowDuplicates), remove_tracks / reorder (playlist ROW ids from browse kind=playlist_tracks — reorder takes the full permutation), rename.",
     inputSchema: obj(
       {
         action: en(["create", "add_tracks", "remove_tracks", "reorder", "rename"], "What to do"),
@@ -593,21 +599,22 @@ export const TOOLS = [
         name: str("Playlist name (create / rename)"),
         description: str("Playlist description (create / rename)"),
         trackIds: numArr("Library track ids (create / add_tracks)"),
+        tracks: { ...playlistTracksArg, description: `create / add_tracks: ${playlistTracksArg.description}` },
         playlistTrackIds: numArr("Playlist ROW ids (remove_tracks)"),
         orderedIds: numArr("Full permutation of ROW ids (reorder)"),
         allowDuplicates: bool("add_tracks: add tracks the playlist already has"),
       },
       ["action"],
     ),
-    run: ({ action, playlistId, name, description, trackIds, playlistTrackIds, orderedIds, allowDuplicates }, ctx) => {
+    run: ({ action, playlistId, name, description, trackIds, tracks, playlistTrackIds, orderedIds, allowDuplicates }, ctx) => {
       if (action !== "create") need({ playlistId }, ["playlistId"], `action=${action}`);
       switch (action) {
         case "create":
           need({ name }, ["name"], "action=create");
-          return ctx.request("POST", "/v1/playlists", { name, description, trackIds });
+          return ctx.request("POST", "/v1/playlists", { name, description, trackIds, tracks });
         case "add_tracks":
-          need({ trackIds }, ["trackIds"], "action=add_tracks");
-          return ctx.request("POST", `/v1/playlists/${playlistId}/tracks`, { trackIds, allowDuplicates });
+          needTracks({ trackIds, tracks }, "action=add_tracks");
+          return ctx.request("POST", `/v1/playlists/${playlistId}/tracks`, { trackIds, tracks, allowDuplicates });
         case "remove_tracks":
           need({ playlistTrackIds }, ["playlistTrackIds"], "action=remove_tracks");
           return ctx.request("DELETE", `/v1/playlists/${playlistId}/tracks`, { playlistTrackIds });

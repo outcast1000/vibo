@@ -224,8 +224,8 @@ fn download_playlist_track_images(
 }
 
 /// Append tracks to a user playlist. With `allow_duplicates` false, entries
-/// already in the playlist are skipped (exact source match, falling back to
-/// title+artist) and reported — counts plus which payload indices — so the
+/// already in the playlist are skipped (exact source match, or title+artist
+/// when either side was saved by name) and reported — counts plus which payload indices — so the
 /// caller can warn and re-send just those with `allow_duplicates: true` once
 /// the user confirms.
 #[tauri::command]

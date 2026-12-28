@@ -309,7 +309,8 @@ pub fn describe(route: &str, path: &str, req: &Value, names: &Names) -> Option<S
         "/v1/radio" => titled(req, "title").or_else(tracks)?,
         "/v1/playlists" => {
             let name = str_of(req, "name").map(quote).unwrap_or_default();
-            match as_i64_list(&req["trackIds"]).len() {
+            let named = req["tracks"].as_array().map_or(0, Vec::len);
+            match as_i64_list(&req["trackIds"]).len() + named {
                 0 => format!("New playlist {}", name),
                 n => format!("New playlist {} with {}", name, plural(n, "track", "tracks")),
             }
@@ -577,6 +578,18 @@ mod tests {
         assert_eq!(d.as_deref(), Some("playlist “Late night”: remove 2 rows"));
         let d = describe("/v1/playlists/{id}", "/v1/playlists/3", &json!({"name":"Winter"}), &n);
         assert_eq!(d.as_deref(), Some("playlist “Late night” → “Winter”"));
+    }
+
+    #[test]
+    fn test_playlist_writes_count_songs_given_by_name() {
+        let n = Names { tracks: HashMap::new(), playlist: Some("Late night".into()) };
+        let tracks = json!([{"trackId":7},{"title":"So What","artistName":"Miles Davis"}]);
+        let new = |req: Value| describe("/v1/playlists", "/v1/playlists", &req, &n).unwrap();
+        assert_eq!(new(json!({"name":"Mix","tracks":tracks})), "New playlist “Mix” with 2 tracks");
+        assert_eq!(new(json!({"name":"Mix","trackIds":[1]})), "New playlist “Mix” with 1 track");
+        assert_eq!(new(json!({"name":"Mix"})), "New playlist “Mix”");
+        let d = describe("/v1/playlists/{id}/tracks", "/v1/playlists/3/tracks", &json!({"tracks":tracks}), &n);
+        assert_eq!(d.as_deref(), Some("playlist “Late night”: add “So What” – Miles Davis +1 more"));
     }
 
     #[test]

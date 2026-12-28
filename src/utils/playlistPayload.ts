@@ -22,3 +22,10 @@ export function toPlaylistTrackPayload(t: QueueTrack | Track): PlaylistTrackPayl
     image_url: t.image_url ?? null,
   };
 }
+
+/** How many of these were saved by name alone (no source, so a stream resolver
+ *  has to find them at play time), leaving out the skipped payload indices. */
+export function countSavedByName(tracks: PlaylistTrackPayload[], skippedIndices: number[] = []): number {
+  const skipped = new Set(skippedIndices);
+  return tracks.filter((t, i) => t.source === null && !skipped.has(i)).length;
+}

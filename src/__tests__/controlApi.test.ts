@@ -9,7 +9,6 @@ import {
   validateIndices,
   asNumberArray,
   asStringArray,
-  orderTracksByIds,
   parseQueueItems,
   MAX_QUEUE_ITEMS,
   serializeQueue,
@@ -33,7 +32,7 @@ import {
   parseAssistantSkin,
   resolveDeletableSkin,
 } from "../utils/controlApi";
-import type { QueueTrack, Track } from "../types";
+import type { QueueTrack } from "../types";
 import type { PluginManifestContributes } from "../types/plugin";
 
 function qt(overrides: Partial<QueueTrack> = {}): QueueTrack {
@@ -145,14 +144,6 @@ describe("parseQueueItems", () => {
     const at = Array.from({ length: MAX_QUEUE_ITEMS }, (_, i) => ({ trackId: i }));
     expect(parseQueueItems(at)).toHaveLength(MAX_QUEUE_ITEMS);
     expect(parseQueueItems([...at, { trackId: -1 }])).toMatch(/at most/);
-  });
-});
-
-describe("orderTracksByIds", () => {
-  it("reorders to the request order and drops unresolved ids", () => {
-    const tracks = [{ id: 1 }, { id: 2 }, { id: 3 }] as Track[];
-    const ordered = orderTracksByIds(tracks, [3, 99, 1]);
-    expect(ordered.map((t) => t.id)).toEqual([3, 1]);
   });
 });
 
