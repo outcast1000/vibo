@@ -63,8 +63,9 @@
 .fs-seek-bar .station-timeline {
   left: 76px;
   right: 52px;
-  border-radius: 4px;
   background: rgba(var(--overlay-inverse), 0.5);
+  /* Carries the wash to the bar's ends, which clip it. */
+  box-shadow: 0 0 0 80px rgba(var(--overlay-inverse), 0.5);
 }
 .fs-seek-bar .station-block-label {
   text-shadow: 0 0 4px rgba(var(--overlay-inverse), 0.8);
