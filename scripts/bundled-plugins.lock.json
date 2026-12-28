@@ -3,11 +3,11 @@
     "lastfm": {
       "repo": "outcast1000/viboplr-lastfm",
       "asset": "lastfm.zip",
-      "version": "1.12.0",
+      "version": "1.12.1",
       "files": {
-        "manifest.json": "de6a4f6deabf640fd4b24364874e0ac653c05b62d05e5bc42b4b8a43b785e9a8",
-        "index.js": "e3dff9abc4768826e97ade72cb2b33e68c47f9fb123fb8ab4046ab5c1f1d4c37",
-        "signature.sig": "6dafca19f4936c7aa099dcd585cd41cde6eee73963a4eeb5b8932cc1d5cb6694"
+        "manifest.json": "3ad3ed5f40c577dfad62930c7995795c0bbfd2e4707064830832c1844ea0db66",
+        "index.js": "c9baedeb2f600daf8fc70346e791f46bcbf5dd3a80d4b263e8d5f1a60d7129bb",
+        "signature.sig": "d2b5014dc68254dc5a321764ecca01b2b217e7ed55ac379a2cabe90ce61d4a62"
       }
     },
     "live-radio": {
