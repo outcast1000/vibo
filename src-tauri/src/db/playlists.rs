@@ -253,9 +253,11 @@ impl Database {
 
     /// Append tracks to a user playlist. With `allow_duplicates` false,
     /// entries the playlist already contains are skipped — a duplicate is an
-    /// exact `source` match when the incoming track has one, else a
-    /// case-insensitive title+artist match; the caller warns and can re-append
-    /// the skipped ones with `allow_duplicates` true once the user confirms.
+    /// title+artist match (case and accents ignored) when either side has no
+    /// `source` — a song saved by name is the same song as its library copy —
+    /// else an exact `source` match, so two files of one song can both be
+    /// added. The caller warns and can re-append the skipped ones with
+    /// `allow_duplicates` true once the user confirms.
     /// Returns `(input index, inserted row id)` pairs — the index says which
     /// payload each row came from, so the caller's image-download step can't
     /// pair an image with the wrong row when a skipped duplicate interleaves —
@@ -271,9 +273,12 @@ impl Database {
         let tx = conn.transaction()?;
 
         let norm = |title: &str, artist: Option<&str>| {
-            format!("{}\u{1}{}", title.to_lowercase(), artist.unwrap_or("").to_lowercase())
+            let fold = |s: &str| strip_diacritics(&s.to_lowercase());
+            format!("{}\u{1}{}", fold(title), fold(artist.unwrap_or("")))
         };
-        let (mut sources, mut names) = (
+        // `names` holds every row, `by_name` only those saved without a source.
+        let (mut sources, mut names, mut by_name) = (
+            std::collections::HashSet::new(),
             std::collections::HashSet::new(),
             std::collections::HashSet::new(),
         );
@@ -286,10 +291,12 @@ impl Database {
             })?;
             for r in rows {
                 let (source, title, artist) = r?;
-                if let Some(s) = source {
-                    sources.insert(s);
+                let name = norm(&title, artist.as_deref());
+                match source {
+                    Some(s) => { sources.insert(s); }
+                    None => { by_name.insert(name.clone()); }
                 }
-                names.insert(norm(&title, artist.as_deref()));
+                names.insert(name);
             }
         }
 
@@ -307,9 +314,10 @@ impl Database {
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             )?;
             for (i, (title, artist, album, duration, source, image)) in tracks.iter().enumerate() {
+                let name = norm(title, *artist);
                 let dup = !allow_duplicates && match source {
-                    Some(s) => sources.contains(*s),
-                    None => names.contains(&norm(title, *artist)),
+                    Some(s) => sources.contains(*s) || by_name.contains(&name),
+                    None => names.contains(&name),
                 };
                 if dup {
                     skipped += 1;
@@ -318,10 +326,11 @@ impl Database {
                 stmt.execute(params![playlist_id, next, title, artist, album, duration, source, image])?;
                 inserted.push((i, tx.last_insert_rowid()));
                 next += 1;
-                if let Some(s) = source {
-                    sources.insert((*s).to_string());
+                match source {
+                    Some(s) => { sources.insert((*s).to_string()); }
+                    None => { by_name.insert(name.clone()); }
                 }
-                names.insert(norm(title, *artist));
+                names.insert(name);
             }
         }
         if !inserted.is_empty() {

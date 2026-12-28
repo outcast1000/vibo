@@ -2026,6 +2026,34 @@ fn test_append_dedups_within_one_batch() {
 }
 
 #[test]
+fn test_append_matches_songs_saved_by_name() {
+    let db = test_db();
+    let id = db.save_playlist("Mix", None, None, None, None).unwrap();
+    db.save_playlist_tracks(id, &[
+        ("Jóga", Some("Björk"), None, None, None, None),
+        ("Hunter", Some("Björk"), None, None, Some("file:///hunter.mp3"), None),
+    ]).unwrap();
+
+    let (inserted, skipped) = db.append_playlist_tracks(id, &[
+        ("Joga", Some("bjork"), None, None, None, None),                         // accents ignored
+        ("Joga", Some("Bjork"), None, None, Some("file:///joga.mp3"), None),      // the library copy of a by-name row
+        ("Hunter", Some("Bjork"), None, None, None, None),                        // by name, the file is already there
+        ("Hunter", Some("Björk"), None, None, Some("file:///hunter-live.mp3"), None), // another file of the same song
+        ("Joga", Some("Someone Else"), None, None, None, None),                   // another artist's song
+    ], false).unwrap();
+
+    assert_eq!(skipped, 3);
+    assert_eq!(inserted.iter().map(|(i, _)| *i).collect::<Vec<_>>(), vec![3, 4]);
+
+    // Within one batch too: a by-name row just added covers its library copy.
+    let (inserted, skipped) = db.append_playlist_tracks(id, &[
+        ("Army of Me", Some("Björk"), None, None, None, None),
+        ("Army of Me", Some("Björk"), None, None, Some("file:///army.mp3"), None),
+    ], false).unwrap();
+    assert_eq!((inserted.len(), skipped), (1, 1));
+}
+
+#[test]
 fn test_append_allow_duplicates_inserts_everything() {
     // The "add anyway" confirmation path: the same song can be added twice.
     let db = test_db();
