@@ -140,7 +140,7 @@ How the queue advances through tracks across all three modes. The per-mode index
 
 **Invariants:**
 - `queueIndex` always points to the currently playing track's position in the `queue` array, regardless of mode. It is the single source of truth for "what's playing."
-- `playNext` and `playPrevious` always read from refs (`queueRef`, `queueIndexRef`, `queueModeRef`, etc.), never from stale closure state. New code that accesses queue state inside event handlers or callbacks must follow this pattern.
+- `playNext` and `playPrevious` always read from refs (`queueRef`, `queueIndexRef`, `queueModeRef`, etc.), never from stale closure state. New code that accesses queue state inside event handlers or callbacks must follow this pattern. They also move `queueIndexRef` themselves, together with `setQueueIndex` (`stepTo`): a track can fail and be auto-skipped before React commits the new index, and a step from the old one replayed the failed track until the skip limit opened the error modal. Pinned by `useQueueStep.test.tsx`.
 - `peekNext()` mirrors `nextIndex`: it returns the same-mode next track (current track in Repeat One, wrapped in Repeat All), or `null` only when Normal is at the end or the queue is empty. Callers must handle `null`.
 - `advanceIndex()` moves the index without triggering playback — used for preload/gapless. It follows the same `nextIndex` logic as `playNext`.
 - `handlePlay(track, source)` receives `"user"` or `"auto"` — auto-continue and gapless preload use `"auto"`, user clicks use `"user"`. This distinction matters for scrobble logic downstream.
