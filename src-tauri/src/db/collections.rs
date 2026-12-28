@@ -392,6 +392,8 @@ impl Database {
     /// built from `co.url` at query time (`PATH_EXPR`) — so they follow the new
     /// URL with no rewrite. Stored locations elsewhere do not; see
     /// `rewrite_playlist_source_prefix`.
+    ///
+    /// Clears a sync error like `clear_collection_sync_error`, sync time included.
     pub fn update_collection_connection(
         &self,
         collection_id: i64,
@@ -403,7 +405,7 @@ impl Database {
     ) -> SqlResult<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "UPDATE collections SET url = ?2, username = ?3, password_token = ?4, salt = ?5, auth_method = ?6, last_sync_error = NULL WHERE id = ?1",
+            "UPDATE collections SET url = ?2, username = ?3, password_token = ?4, salt = ?5, auth_method = ?6, last_synced_at = CASE WHEN last_sync_error IS NULL THEN last_synced_at END, last_sync_error = NULL WHERE id = ?1",
             params![collection_id, url, username, password_token, salt, auth_method],
         )?;
         Ok(())
@@ -450,10 +452,14 @@ impl Database {
         Ok(())
     }
 
+    /// The server answers again, but nothing was synced. `last_synced_at` then
+    /// holds the failed attempt's time, so it goes too: kept, it would read as
+    /// a sync that worked and hold the next auto-update back a full interval.
+    /// Without an error the time is a real sync's and stays.
     pub fn clear_collection_sync_error(&self, collection_id: i64) -> SqlResult<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "UPDATE collections SET last_sync_error = NULL WHERE id = ?1",
+            "UPDATE collections SET last_synced_at = CASE WHEN last_sync_error IS NULL THEN last_synced_at END, last_sync_error = NULL WHERE id = ?1",
             params![collection_id],
         )?;
         Ok(())
