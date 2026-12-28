@@ -500,7 +500,7 @@ function App() {
   // Generate seek-preview storyboards for local videos (persisted; default on). Off
   // stops the ffmpeg pass — including one already running — and leaves already-cached
   // sheets and source-published ones (YouTube et al.) working, since neither costs
-  // anything to produce. See docs/seek-preview-spec.md.
+  // anything to produce. See dev-docs/specs/seek-preview-spec.md.
   const [videoStoryboards, setVideoStoryboards] = usePersistedSetting("videoStoryboards", true, restoredRef);
   const handleToggleSubtitles = useCallback(() => {
     setVideoSubtitlesOn((on) => !on); // persistence: usePersistedSetting

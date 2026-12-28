@@ -29,7 +29,7 @@ interface VideoFrameCardProps {
  * The resting image is the track's own extracted frame, kept at full resolution
  * because this is a large surface. Cycling reads tiles from the storyboard instead —
  * lower resolution, but only ever seen in motion, and it avoids extracting a second
- * set of large frames purely for an animation (see docs/seek-preview-spec.md).
+ * set of large frames purely for an animation (see dev-docs/specs/seek-preview-spec.md).
  */
 export function VideoFrameCard({ poster, board, alt, className, onFrameClick }: VideoFrameCardProps) {
   const [activeIndex, setActiveIndex] = useState(0);

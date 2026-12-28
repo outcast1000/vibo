@@ -5,7 +5,7 @@
 // (scripts/lib/shorts.mjs → SHORTS), then turns the recording into a 9:16
 // video: a virtual camera follows the element each beat names, captions are
 // burned in, an end card is appended. Scenarios per persona are in
-// docs/brainstorms/2026-10-24-youtube-shorts-scenarios-requirements.md.
+// dev-docs/specs/youtube-shorts-scenarios.md.
 //
 // Rules it inherits from the site capture (capture-site-media.mjs), for the
 // same reasons: record from the demo library, never a real profile (`--demo`,

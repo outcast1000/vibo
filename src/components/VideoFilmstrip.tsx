@@ -71,7 +71,7 @@ function LoadingStrip({
  *
  * Reads tiles out of the sprite sheet the seek bar already uses rather than keeping
  * its own set of extracted frames — so it gets far more moments to choose from at no
- * extra extraction cost (see docs/seek-preview-spec.md).
+ * extra extraction cost (see dev-docs/specs/seek-preview-spec.md).
  */
 export function VideoFilmstrip({ storyboard, onFrameClick }: VideoFilmstripProps) {
   const { board, status } = storyboard;

@@ -1,6 +1,6 @@
 // Seek-preview storyboards: one sprite sheet per video, holding many small
 // thumbnails in a grid. The seek bar shows a single tile by offsetting the sheet
-// (see `docs/seek-preview-spec.md`).
+// (see `dev-docs/specs/seek-preview-spec.md`).
 //
 // Distinct from `video_frames.rs`, which produces a few LARGE, curated frames
 // (queue art, hero background). This produces many small, literal frames — a seek

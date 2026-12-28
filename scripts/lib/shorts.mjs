@@ -1,6 +1,6 @@
 // YouTube Shorts made from the running app — the pure half of
 // `scripts/make-short.mjs` (`npm run short`). Scenarios per persona are in
-// docs/brainstorms/2026-10-24-youtube-shorts-scenarios-requirements.md.
+// dev-docs/specs/youtube-shorts-scenarios.md.
 //
 // How a short is made: the whole window is recorded at full resolution while
 // timed **beats** drive the app (scene steps from captureRunner.mjs —

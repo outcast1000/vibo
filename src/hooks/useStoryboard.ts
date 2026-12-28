@@ -65,7 +65,7 @@ let nextRequestId = 0;
 /**
  * Resolves the seek-preview storyboard for the currently playing video track.
  *
- * Two producers, one shape (see docs/seek-preview-spec.md):
+ * Two producers, one shape (see dev-docs/specs/seek-preview-spec.md):
  * - Plugin schemes ask the owning plugin, which returns the source's own published
  *   storyboard (YouTube ships sprite sheets, so nothing is decoded or re-streamed).
  * - `file://` runs one local ffmpeg pass, cache-read first then generate on a miss.

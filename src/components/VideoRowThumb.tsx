@@ -112,7 +112,7 @@ export function VideoRowThumb({ trackId, trackPath, alt, artistName, className }
   const showShimmer = entry.status === "loading";
   // The resting image is always the track's own large frame — sharp at card size.
   // Cycling swaps in storyboard tiles, which are lower resolution but only ever seen
-  // in motion (see docs/seek-preview-spec.md).
+  // in motion (see dev-docs/specs/seek-preview-spec.md).
   const poster = entry.status === "ready" ? entry.frames[0] ?? null : null;
   const cyclingTile = frameIndex > 0 && tiles[frameIndex] != null ? tiles[frameIndex] : null;
   const showIcon = entry.status === "idle" || entry.status === "unavailable";

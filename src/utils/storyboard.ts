@@ -1,7 +1,7 @@
 // Seek-preview storyboards: a sprite sheet of small thumbnails laid out row-major.
 // Consumers show one tile by offsetting the sheet behind a box — no canvas, so nothing
 // reads pixels and cross-origin sheets never taint anything.
-// See docs/seek-preview-spec.md.
+// See dev-docs/specs/seek-preview-spec.md.
 
 /** Mirrors the Rust `storyboard::Storyboard` (camelCase over IPC). */
 export interface Storyboard {
