@@ -39,7 +39,7 @@ export type ResolveTrack = (
 
 /**
  * A resolved decision about how (and whether) one track can be downloaded.
- * `null` means "no downloader owns this source" → hide the button.
+ * `null` means "no downloader owns this source" → no Download row.
  *
  * `resolve` already knows WHICH track — the source URI or the metadata is
  * closed over here — so the download modal never re-derives it. That is the
@@ -75,7 +75,7 @@ type PlanTrack = Pick<QueueTrack, "title" | "artist_name" | "album_title" | "dur
 
 /**
  * The single source of truth mapping a winning playback source → its downloader.
- * Drives BOTH the now-playing download button's visibility (plan != null) and the
+ * Drives BOTH the player bar menu's Download row (plan != null) and the
  * provider the download modal opens with. Pure + exhaustively unit-tested.
  *
  * Rules (see the matrix in the plugins/download review):

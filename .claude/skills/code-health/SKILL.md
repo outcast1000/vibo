@@ -68,7 +68,7 @@ Run all six passes. Collect findings into one prioritized report at the end.
   `rg -l 'showNativeMenu' src/components | xargs rg --files-without-match 'menuItems|buildContextMenuSpecs|buildAndShowNativeMenu|onTrackContextMenu'`
   (Not `rg -L`, which means "follow symlinks".) Many hits are fine: TrackList and QueuePanel pop a local menu but get their track menu from an `onContextMenu` prop wired in App. Follow the prop. Also check track lists that have no `onContextMenu` at all.
 - **Scrobble threshold:** the script flags copies of `shouldScrobble`'s maths (`duration * 0.5`, `240`). Also look for a second "has this play counted yet" check outside `usePlayback.crossScrobbleThreshold`.
-- **Download:** the host offers a download only from the now-playing button via `decideDownload`. Flag any new host "Download…" menu entry, `decideMetadataDownload`, or per-provider "Download from X".
+- **Download:** the host offers a download only from the player bar menu's Download row via `decideDownload`. Flag any other host "Download…" menu entry, `decideMetadataDownload`, or per-provider "Download from X".
 - **Edit Track Info / Tags:** new metadata editors must reuse `EditTrackMetadataModal`, and new tag editors must reuse `TagEditor`.
 - **Track matching:** JS-side title/artist comparisons for library lookups instead of `find_track_by_metadata`.
 - **Startup:** writes to the `view` / `selected*` store keys for restore-on-start.

@@ -520,8 +520,8 @@ export function nativeResolverName(
 /**
  * Where the bytes a track is playing actually come from — the "effective source"
  * of the *winning* playback-resolution entry, regardless of the track's original
- * scheme. This is the single thing that drives the now-playing download button
- * (visibility + which downloader) and the source label. See `decideDownload`.
+ * scheme. This is the single thing that drives the player bar menu's Download
+ * row (visibility + which downloader) and the source label. See `decideDownload`.
  *
  * - `local`      — a file on disk (file://). Nothing to download.
  * - `subsonic`   — a Subsonic/Navidrome server stream. Downloads via the built-in provider.

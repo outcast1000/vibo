@@ -21,6 +21,10 @@ export interface SongMenuDeps {
   dispatch: (pluginId: string, actionId: string, target: PluginContextMenuTarget) => void;
   /** Rows for where the song plays from, after Get lyrics. */
   sourceSpecs?: MenuItemSpec[];
+  /** Download the copy that is playing, from where it plays (`decideDownload`).
+   *  Only the player bar passes it, and only for the playing track: `source`
+   *  names where the copy comes from ("Subsonic", "yt-dlp", "web address"). */
+  download?: { source: string; run: () => void };
 }
 
 /**
@@ -28,7 +32,9 @@ export interface SongMenuDeps {
  * playing, or on the air) and a live station's timeline (a song heard
  * earlier): Rating, radio, full album, lyrics, then the plugins' track items
  * (Universal Track Actions) — shared actions (Download, …) beside the host's
- * own, the rest in a section at the bottom.
+ * own, the rest in a section at the bottom. The playing copy's download joins
+ * the plugins' downloads under one row ("Download ▸ This copy (Subsonic) /
+ * yt-dlp"), or stands alone as "Download (Subsonic)".
  */
 export function buildSongMenuSpecs(song: QueueTrack, d: SongMenuDeps): MenuItemSpec[] {
   const specs: MenuItemSpec[] = [
@@ -54,6 +60,14 @@ export function buildSongMenuSpecs(song: QueueTrack, d: SongMenuDeps): MenuItemS
   }
   specs.push(buildGetFromProvidersSpec("Get lyrics", d.lyricsProviders, d.getLyrics));
   if (d.sourceSpecs) specs.push(...d.sourceSpecs);
+  if (d.download) {
+    const download = mergeHostAction(
+      { action: "download", text: `Download (${d.download.source})`, leaf: `This copy (${d.download.source})`, run: d.download.run },
+      pluginItems, target, d.dispatch,
+    );
+    specs.push(download.spec);
+    pluginItems = download.rest;
+  }
   const { shared, plain } = splitSharedActions(pluginItems);
   specs.push(...buildPluginMenuSpecs(shared, target, d.dispatch));
   const pluginSpecs = buildPluginMenuSpecs(plain, target, d.dispatch);

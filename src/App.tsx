@@ -66,7 +66,7 @@ import { useEngineComponent } from "./hooks/useEngineComponent";
 import { getPlaybackPosition, subscribePlaybackPosition } from "./playback/positionStore";
 import { useStreamResolution } from "./hooks/useStreamResolution";
 import { useDownloadOrchestration } from "./hooks/useDownloadOrchestration";
-import { decideDownload } from "./utils/downloadPlan";
+import { BUILTIN_DIRECT_PROVIDER_ID, decideDownload } from "./utils/downloadPlan";
 import { pluginDownloadModal, downloadModalProviderId, type PluginDownloadTrack } from "./utils/downloadModalState";
 import { useQueue } from "./hooks/useQueue";
 import type { PlaylistContext } from "./hooks/useQueue";
@@ -2691,11 +2691,11 @@ function App() {
   });
 
   // Download-orchestration engine: the provider list and the download modal.
-  // The host's only download trigger is the now-playing button (below), which
-  // downloads from the source the track is playing from. There is no host
-  // context-menu download — a provider that wants a menu presence contributes
-  // its own item, and plugin views open the modal themselves via
-  // requestAction("download-tracks").
+  // The host's only download trigger is the player bar's right-click menu
+  // (its Download row), which downloads the playing track from the source it is
+  // playing from. No other menu has a host download — a provider that wants a
+  // menu presence contributes its own item, and plugin views open the modal
+  // themselves via requestAction("download-tracks").
   const {
     downloadModal,
     setDownloadModal,
@@ -2703,8 +2703,8 @@ function App() {
     openDownloadForCurrentTrack,
   } = useDownloadOrchestration({ plugins });
 
-  // The single decision for the now-playing download button: whether it shows
-  // (plan != null) and which downloader it opens — derived from the winning
+  // The single decision for the player bar menu's Download row: whether it
+  // shows (plan != null) and which downloader it opens — derived from the winning
   // playback source's EffectiveSource. See `decideDownload` / the matrix.
   const downloadPlan = useMemo(
     () => (playback.currentTrack && resolvedSource
@@ -4505,7 +4505,7 @@ function App() {
 
   // UI verbs for the control API (ui.navigate / ui.action / ui.get). Each one
   // goes through the handler a click reaches — library navigation, the queue
-  // toggle, the bar's download button — so a navigated page is the page a
+  // toggle, the bar menu's download — so a navigated page is the page a
   // person would have opened. Validation lives in utils/uiControl.ts.
   const uiNavigate = async (target: NavigateTarget) => {
     switch (target.kind) {
@@ -5730,6 +5730,7 @@ function App() {
     durationSecs: number | null;
     onDisliked?: (state: number | null) => void;
     sourceSpecs?: MenuItemSpec[];
+    download?: { source: string; run: () => void };
   }): MenuItemSpec[] => {
     const specs = buildSongMenuSpecs(t, {
       rating: trackLikeStore.lookup(t.title, t.artist_name),
@@ -5742,6 +5743,7 @@ function App() {
       menuItems: plugins.menuItems,
       dispatch: plugins.dispatchContextMenuAction,
       sourceSpecs: opts.sourceSpecs,
+      download: opts.download,
     });
     refreshGetMenuProviders();
     return specs;
@@ -5846,12 +5848,6 @@ function App() {
     // The source panel's Open folder: the file the track is actually playing
     // from, through the one track reveal (its failure dialog included).
     onShowSourceInFolder: (path: string) => { void contextMenuActions.showTrackInFolder({ path }); },
-    // Defined unconditionally; the call site gates PRESENCE on currentTrack +
-    // downloadPlan, so the bar still hides its download button.
-    onDownloadTrack: () => {
-      const t = playback.currentTrack;
-      if (t && downloadPlan) openDownloadForCurrentTrack(t, downloadPlan);
-    },
     onContextMenu: (e: React.MouseEvent) => {
       // React bubbles events out of portals: a right-click in the bar's own
       // popovers (the EQ panel, the source panel) or on a text field keeps the
@@ -5892,10 +5888,21 @@ function App() {
           const externalUrl = src.externalUrl;
           if (externalUrl && src.externalLabel) sourceSpecs.push({ kind: "item", text: src.externalLabel, action: () => { openUrl(externalUrl).catch((err) => console.error("Failed to open the source page:", err)); } });
         }
+        // The playing copy's download, from where it plays (decideDownload).
+        // Only for the track itself: the song on a station's air is not the
+        // copy playing, and the plan is null for a live stream anyway.
+        const plan = downloadPlan;
+        const download = plan && playing && t === playing
+          ? {
+              source: plan.providerId === BUILTIN_DIRECT_PROVIDER_ID ? "web address" : plan.providerName,
+              run: () => openDownloadForCurrentTrack(playing, plan),
+            }
+          : undefined;
         specs.push(...songMenuSpecs(t, {
           durationSecs: playback.durationSecs || t.duration_secs,
           onDisliked: (state) => skipIfDisliked(t, state),
           sourceSpecs,
+          download,
         }));
         specs.push({ kind: "separator" });
       }
@@ -7892,7 +7899,6 @@ function App() {
         miniSearch={npBarMiniSearch}
         getAlbumImage={albumImageCache.getImage}
         getArtistImage={artistImageCache.getImage}
-        onDownloadTrack={playback.currentTrack && downloadPlan ? npBar.onDownloadTrack : undefined}
         bitPerfect={bitPerfect.control}
         playerBarPins={playerBarPins}
         onPlayerBarPinsChange={npBar.onPlayerBarPinsChange}

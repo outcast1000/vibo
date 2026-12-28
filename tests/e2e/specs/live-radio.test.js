@@ -39,9 +39,9 @@ test('a live station plays as a station, not as a song', async ({ page }) => {
   await expect(bar.locator('.now-seek-track canvas')).toHaveCount(0);
   await page.evaluate(() => { window.__E2E_LIVE_WAVE__ = { rms: [0.2, 0.5, 0.3], headSecs: 3.4 }; });
   await expect(bar.locator('.now-seek-track canvas')).toHaveCount(1);
-  // No song named yet, so nothing to rate; and never a download.
+  // No song named yet, so nothing to rate. (Never a download either:
+  // decideDownload returns no plan for a live stream — liveStream.test.tsx.)
   await expect(bar.locator('.now-like-col button')).toHaveCount(0);
-  await expect(bar.locator('.now-download-btn')).toHaveCount(0);
 
   await page.evaluate(() => window.__TEST_ENGINE__.emit('engine-icy-title', { trackKey: window.__TEST_ENGINE__.current.trackKey, title: 'Air - Alpha Beta Gaga' }));
   await expect(bar.locator('.now-artist-album')).toContainText('Air - Alpha Beta Gaga');
