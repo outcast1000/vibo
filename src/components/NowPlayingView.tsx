@@ -15,7 +15,6 @@ import {
   SLIDESHOW_START,
   NOW_PLAYING_PHOTO_INTERVAL_MS,
   NOW_PLAYING_SLIDE_INTERVAL_MS,
-  kenBurnsMove,
   type PhotoSlide,
   type SlidePosition,
 } from "../utils/nowPlayingArt";
@@ -24,6 +23,7 @@ import { isReducedMotion } from "../utils/reducedMotion";
 import { usePlaybackPosition } from "../playback/positionStore";
 import { useIdleVisibility } from "../hooks/useIdleVisibility";
 import { TrackArtFallback } from "./TrackArtFallback";
+import { NowPlayingSlideImage } from "./NowPlayingSlideImage";
 import { NowPlayingAbout } from "./NowPlayingAbout";
 import type { NowPlayingAboutData } from "../hooks/useNowPlayingAbout";
 import { CueOverlay } from "./CueOverlay";
@@ -662,15 +662,13 @@ export function NowPlayingView({
           // Filling the view, the slide itself is the surface: sharp, cropped
           // to cover, with the photo crop and error hook the framed art uses.
           // Each picture also gets a slow camera move (zoom in / out, pan) —
-          // see `.np-fill-img` in the CSS.
+          // see `.np-fill-img` in the CSS — unless it is too small to cover
+          // the view, when it sits still over its own blurred copy.
           render={(src) => fill ? (
-            <img
-              className={
-                "np-fill-img np-fill-img--kb-" + kenBurnsMove(src) +
-                (photoSrcs.has(src) ? " np-fill-img--photo" : "")
-              }
+            <NowPlayingSlideImage
               src={src}
-              alt=""
+              layout="fill"
+              photo={photoSrcs.has(src)}
               onError={photoSrcs.has(src) ? () => markPhotoFailed(src) : undefined}
             />
           ) : (
@@ -693,10 +691,13 @@ export function NowPlayingView({
                 className="np-xfade--art"
                 // The photo crop and the error hook are per image, so an
                 // outgoing cover keeps its framing while a photo fades in.
-                render={(src) => photoSrcs.has(src) ? (
-                  <img className="np-art np-art--photo" src={src} alt="" onError={() => markPhotoFailed(src)} />
-                ) : (
-                  <img className="np-art" src={src} alt="" />
+                render={(src) => (
+                  <NowPlayingSlideImage
+                    src={src}
+                    layout="framed"
+                    photo={photoSrcs.has(src)}
+                    onError={photoSrcs.has(src) ? () => markPhotoFailed(src) : undefined}
+                  />
                 )}
               />
             </div>

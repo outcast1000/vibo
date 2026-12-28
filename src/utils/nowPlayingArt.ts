@@ -29,6 +29,33 @@ export function kenBurnsMove(src: string): KenBurnsMove {
   return KEN_BURNS_MOVES[Math.abs(h) % KEN_BURNS_MOVES.length];
 }
 
+/** No slide is drawn at more than this many times its natural size, in CSS
+    pixels (issue #151): past it a small cover is only a blur. The slow camera
+    move's own 1.12 is on top, so a picture that just covers looks as it did. */
+export const NOW_PLAYING_MAX_UPSCALE = 4;
+
+export interface PixelSize {
+  width: number;
+  height: number;
+}
+
+/**
+ * Whether the limit stops a picture short of covering its box. Each axis is
+ * capped on its own and the picture cropped to cover what is left, so it falls
+ * short as soon as either axis does.
+ */
+export function isSlideCapped(natural: PixelSize, box: PixelSize): boolean {
+  return natural.width * NOW_PLAYING_MAX_UPSCALE < box.width
+    || natural.height * NOW_PLAYING_MAX_UPSCALE < box.height;
+}
+
+/** An SVG has no meaningful pixel size, so the limit doesn't apply to it. Read
+    off the source: a resolved URL (query / hash included) or a data URI. */
+export function isVectorImage(src: string): boolean {
+  if (/^data:/i.test(src)) return /^data:image\/svg\+xml/i.test(src);
+  return /\.svg$/i.test(src.split(/[?#]/, 1)[0]);
+}
+
 /** How long each slide holds before the Now Playing surface rotates to the
     next one (issue #135). A constant, not a setting — tune here if feedback
     asks for a different pace. */
