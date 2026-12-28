@@ -55,7 +55,7 @@ import { store } from "../store";
 import { getPlaybackPosition } from "../playback/positionStore";
 import { editTrackTags, writeFileMetadata, type FileMetadataEdit, type TagOpsDeps } from "../utils/tagOps";
 import { trackToQueueTrack, playlistTrackToQueueTrack, pluginTrackToQueueTrack, nextQueueKey, type PlaylistTrackRow } from "../queueEntry";
-import { toPlaylistTrackPayload } from "../utils/playlistPayload";
+import { countSavedByName, toPlaylistTrackPayload } from "../utils/playlistPayload";
 import { cueCountBucket, cueErrorField, cueText, cueWriteSong, sameCueSong, splitSheetMeta, type CueSheetRow, type CueSheetTrack } from "../utils/cueSheet";
 import { saveCueSheet, type CueOpsDeps } from "../utils/cueOps";
 import { announceCueSheet } from "../utils/cueEvents";
@@ -375,7 +375,7 @@ async function resolveTracks(payload: Record<string, unknown>): Promise<Track[]>
   return ordered;
 }
 
-/** Resolve a queue play/add request to queue entries, in request order.
+/** Resolve a queue play/add or playlist create/append request to queue entries, in request order.
  *  Library ids batch through `get_tracks_by_ids` (missing ids are dropped,
  *  as before); a song named by metadata takes its library copy when there is
  *  one (`playableByName`, the same lookup a `viboplr://play` link
@@ -1938,8 +1938,8 @@ export function useControlApi(deps: ControlApiDeps) {
 
       case "playlists.create": {
         const name = optionalString(payload.name) ?? bad("playlists need a name");
-        const tracks = payload.trackIds !== undefined
-          ? (await resolveTracks(payload)).map(toPlaylistTrackPayload)
+        const tracks = payload.trackIds !== undefined || payload.tracks !== undefined
+          ? (await resolveQueueItems(payload)).tracks.map(toPlaylistTrackPayload)
           : [];
         const playlistId = await invoke<number>("save_playlist_record", {
           name,
@@ -1949,7 +1949,7 @@ export function useControlApi(deps: ControlApiDeps) {
           metadata: null,
           tracks,
         });
-        return { playlistId, added: tracks.length };
+        return { playlistId, added: tracks.length, external: countSavedByName(tracks) };
       }
 
       case "playlists.play": {
@@ -1996,12 +1996,13 @@ export function useControlApi(deps: ControlApiDeps) {
       case "playlists.append": {
         const playlistId = payload.playlistId as number;
         await assertUserPlaylist(playlistId);
-        const tracks = (await resolveTracks(payload)).map(toPlaylistTrackPayload);
-        return await invoke("append_playlist_tracks", {
+        const tracks = (await resolveQueueItems(payload)).tracks.map(toPlaylistTrackPayload);
+        const result = await invoke<{ added: number; skipped: number; skipped_indices: number[] }>("append_playlist_tracks", {
           playlistId,
           tracks,
           allowDuplicates: payload.allowDuplicates === true,
         });
+        return { ...result, external: countSavedByName(tracks, result.skipped_indices) };
       }
 
       case "playlists.removeTracks": {
