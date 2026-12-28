@@ -3,10 +3,11 @@
 // checks are what make "never edit the copy" enforceable: a hand edit fails the
 // lock hashes AND the signature, so a fix has to go through the plugin's repo.
 import { describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 // @ts-expect-error — plain .mjs dev script, no type declarations
-import { checkBundledCopy, compareVersions, parseLatestTag, updateUrlFor } from "../../scripts/lib/bundledPlugins.mjs";
+import { BUNDLED_FILES, checkBundledCopy, compareVersions, parseLatestTag, updateUrlFor } from "../../scripts/lib/bundledPlugins.mjs";
 // @ts-expect-error — plain .mjs dev script, no type declarations
 import { verifyDir } from "../../scripts/plugin-signing.mjs";
 
@@ -24,6 +25,15 @@ describe.each(Object.entries(lock.plugins))("bundled plugin %s", (id, entry) => 
 
   it("carries a signature by the trusted plugin key", () => {
     expect(verifyDir(dir)).toBe(true);
+  });
+
+  // Asked of Git rather than of the files, so a missing `-text` line in
+  // .gitattributes fails on Linux CI too: there the files are never converted,
+  // while the Windows release build would ship them as CRLF (issue #162).
+  it("is kept byte-exact by Git on a Windows checkout", () => {
+    const paths = (BUNDLED_FILES as string[]).map((name) => `src-tauri/plugins/${id}/${name}`);
+    const out = execFileSync("git", ["check-attr", "text", "--", ...paths], { encoding: "utf8" });
+    expect(out.trim().split(/\r?\n/)).toEqual(paths.map((p) => `${p}: text: unset`));
   });
 
   it("declares the updateUrl that lets newer releases reach users", () => {
