@@ -770,17 +770,6 @@ pub fn record_frontend_startup_timings(entries: Vec<crate::timing::TimingEntry>)
     log::info!("Startup[fe]: frontend work total \u{2014} {:.1}ms", total);
 }
 
-/// Determines if a collection is due for an auto-update based on its settings and last sync time.
-///
-/// Returns true if:
-/// - The collection is enabled and has auto_update enabled
-/// - The collection kind is "local" or "subsonic"
-/// - Either the collection has never been synced (last_synced_at is None)
-///   OR the configured interval has elapsed since the last sync
-///
-/// Note: Error backoff is handled naturally through last_synced_at updates.
-/// When a sync fails, update_collection_sync_error sets last_synced_at to the current time,
-/// so the full interval must elapse before the next retry.
 #[tauri::command]
 pub fn set_cursor_tracker(state: State<'_, AppState>, active: bool) {
     state.cursor_tracker_active.store(active, Ordering::Relaxed);

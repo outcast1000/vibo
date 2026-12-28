@@ -3349,6 +3349,48 @@ fn test_sync_error_updates_last_synced_at() {
     assert_eq!(after.last_sync_error.as_deref(), Some("connection refused"));
 }
 
+/// Clearing an error without syncing drops the failed attempt's time, so
+/// auto-update runs soon; a real sync's time is kept.
+#[test]
+fn test_clearing_sync_error_drops_only_a_failed_attempts_time() {
+    let db = test_db();
+    let id = db.add_collection("subsonic", "Test", None, Some("http://example.com"), Some("user"), Some("pass"), None, None).unwrap().id;
+    let clears: [&dyn Fn(); 2] = [
+        &|| db.clear_collection_sync_error(id).unwrap(),
+        &|| db.update_collection_connection(id, "http://example.com", "user", "pass", None, "plaintext").unwrap(),
+    ];
+    for clear in clears {
+        db.update_collection_synced(id, 1.0).unwrap();
+        clear();
+        assert!(db.get_collection_by_id(id).unwrap().last_synced_at.is_some());
+
+        db.update_collection_sync_error(id, "offline").unwrap();
+        clear();
+        let after = db.get_collection_by_id(id).unwrap();
+        assert!(after.last_synced_at.is_none());
+        assert!(after.last_sync_error.is_none());
+    }
+}
+
+/// The scheduler counts from the saved sync time, so a long interval carries
+/// over restarts.
+#[test]
+fn test_auto_update_interval_and_sync_time_survive_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let (id, synced_at) = {
+        let db = Database::new(dir.path()).unwrap();
+        let id = db.add_collection("local", "Music", Some("/music"), None, None, None, None, None).unwrap().id;
+        db.update_collection(id, "Music", true, 7 * 1440, true).unwrap();
+        db.update_collection_synced(id, 1.0).unwrap();
+        (id, db.get_collection_by_id(id).unwrap().last_synced_at.unwrap())
+    };
+    let col = Database::new(dir.path()).unwrap().get_collection_by_id(id).unwrap();
+    assert_eq!(col.auto_update_interval_mins, 7 * 1440);
+    assert_eq!(col.last_synced_at, Some(synced_at));
+    assert!(!crate::commands::is_collection_due_for_auto_update(&col, synced_at + 6 * 86400));
+    assert!(crate::commands::is_collection_due_for_auto_update(&col, synced_at + 7 * 86400));
+}
+
 #[test]
 fn test_get_top_artists_for_tag_orders_by_count() {
     let db = test_db();

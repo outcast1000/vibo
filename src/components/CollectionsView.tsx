@@ -1,6 +1,6 @@
 import type { Collection, CollectionStats } from "../types";
 import type { ResyncProgress, ResyncComplete } from "../hooks/useEventListeners";
-import { collectionKindLabel, formatDurationCoarse, formatFileSize, formatRelativeTime } from "../utils";
+import { collectionKindLabel, formatDurationCoarse, formatFileSize, formatRelativeTime, formatUpdateInterval } from "../utils";
 import { fractionWidth, resyncFraction, resyncModeLabel, resyncStatusText } from "../utils/resyncProgress";
 import { isMediaServerKind } from "../queueEntry";
 import "./CollectionsView.css";
@@ -153,7 +153,7 @@ export function CollectionsView({
                     </span>
                   )}
                   {c.auto_update && (
-                    <span className="collections-view-detail">Auto-update every {c.auto_update_interval_mins < 60 ? `${c.auto_update_interval_mins}m` : `${c.auto_update_interval_mins / 60}h`}</span>
+                    <span className="collections-view-detail">Auto-update every {formatUpdateInterval(c.auto_update_interval_mins, "short")}</span>
                   )}
                 </div>
                 {(resyncProgress?.collectionId === c.id || resyncComplete?.collectionId === c.id) && (

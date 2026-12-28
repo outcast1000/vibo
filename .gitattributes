@@ -2,7 +2,8 @@
 # core.autocrlf=true (the default there, GitHub's Windows runners included)
 # would rewrite them to CRLF, so they would no longer match their lock hashes
 # or signatures: bundledPlugins.test.ts and pluginSigningScript.test.ts fail,
-# and the Windows installer would ship a Last.fm copy that differs from its
+# and the Windows installer would ship a plugin copy that differs from its
 # release. Keep them exactly as committed.
 src-tauri/plugins/lastfm/** -text
+src-tauri/plugins/live-radio/** -text
 src-tauri/tests/fixtures/plugin-signing/** -text

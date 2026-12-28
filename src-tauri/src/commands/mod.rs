@@ -1231,29 +1231,18 @@ fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path) -> std::io::
     Ok(())
 }
 
+/// Longest wait before a failed auto-update is tried again, however long the
+/// collection's interval is.
+const MAX_FAILED_SYNC_RETRY_SECS: i64 = 24 * 60 * 60;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+/// Whether the scheduler should update a collection now: it is enabled with
+/// auto-update on, of a kind that can sync, and either has no sync time or its
+/// interval has passed since the last attempt.
+///
+/// A failed sync also stamps `last_synced_at` (`update_collection_sync_error`),
+/// so a failure waits like a success does, but never longer than
+/// `MAX_FAILED_SYNC_RETRY_SECS`: a server that was briefly offline must not
+/// leave a 30-day collection stale for a month.
 pub fn is_collection_due_for_auto_update(collection: &Collection, now_secs: i64) -> bool {
     if !collection.enabled || !collection.auto_update {
         return false;
@@ -1261,7 +1250,10 @@ pub fn is_collection_due_for_auto_update(collection: &Collection, now_secs: i64)
     if !matches!(collection.kind.as_str(), "local" | "subsonic" | "jellyfin" | "manifest") {
         return false;
     }
-    let interval_secs = collection.auto_update_interval_mins * 60;
+    let mut interval_secs = collection.auto_update_interval_mins * 60;
+    if collection.last_sync_error.is_some() {
+        interval_secs = interval_secs.min(MAX_FAILED_SYNC_RETRY_SECS);
+    }
     match collection.last_synced_at {
         None => true,
         Some(last) => (now_secs - last) >= interval_secs,
@@ -1689,6 +1681,29 @@ mod tests").next().unwrap();
         assert!(!is_collection_due_for_auto_update(&col, 2800));
         // At time 4600 (60 min later): interval elapsed, should retry despite error
         assert!(is_collection_due_for_auto_update(&col, 4600));
+    }
+
+    #[test]
+    fn test_auto_update_seven_days() {
+        const DAY: i64 = 86400;
+        let col = make_collection(true, 7 * 1440, Some(1000), None);
+        assert!(!is_collection_due_for_auto_update(&col, 1000 + 6 * DAY));
+        assert!(!is_collection_due_for_auto_update(&col, 1000 + 7 * DAY - 1));
+        assert!(is_collection_due_for_auto_update(&col, 1000 + 7 * DAY));
+    }
+
+    #[test]
+    fn test_auto_update_error_retries_within_a_day() {
+        const DAY: i64 = 86400;
+        let failed = |mins| make_collection(true, mins, Some(1000), Some("offline".to_string()));
+        // 30 days: retried after 24 hours, not before.
+        assert!(!is_collection_due_for_auto_update(&failed(30 * 1440), 1000 + DAY - 1));
+        assert!(is_collection_due_for_auto_update(&failed(30 * 1440), 1000 + DAY));
+        // 24 hours or less: the interval itself.
+        assert!(!is_collection_due_for_auto_update(&failed(1440), 1000 + DAY - 1));
+        assert!(is_collection_due_for_auto_update(&failed(1440), 1000 + DAY));
+        assert!(!is_collection_due_for_auto_update(&failed(180), 1000 + 3 * 3600 - 1));
+        assert!(is_collection_due_for_auto_update(&failed(180), 1000 + 3 * 3600));
     }
 
     #[test]
