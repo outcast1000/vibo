@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { formatDuration, formatMinSec, isVideoTrack, collectionKindLabel, parseSubsonicUrl, shouldScrobble } from "../utils";
+import { formatDuration, formatMinSec, isVideoTrack, collectionKindLabel, formatUpdateInterval, parseSubsonicUrl, shouldScrobble } from "../utils";
 import type { Track } from "../types";
 
 function makeTrack(overrides: Partial<Track> = {}): Track {
@@ -182,5 +182,25 @@ describe("shouldScrobble", () => {
   it("returns true for exactly 30s track at 50%", () => {
     expect(shouldScrobble(15, 30)).toBe(true);
     expect(shouldScrobble(14, 30)).toBe(false);
+  });
+});
+
+describe("formatUpdateInterval", () => {
+  it.each([
+    [15, "15 minutes", "15m"],
+    [30, "30 minutes", "30m"],
+    [60, "1 hour", "1h"],
+    [180, "3 hours", "3h"],
+    [1440, "24 hours", "24h"],
+    [4320, "3 days", "3 days"],
+    [10080, "7 days", "7 days"],
+    [43200, "30 days", "30 days"],
+  ])("%i minutes reads %s / %s", (mins, long, short) => {
+    expect(formatUpdateInterval(mins, "long")).toBe(long);
+    expect(formatUpdateInterval(mins, "short")).toBe(short);
+  });
+
+  it("keeps hours past a day that aren't whole days", () => {
+    expect(formatUpdateInterval(2160, "short")).toBe("36h");
   });
 });
