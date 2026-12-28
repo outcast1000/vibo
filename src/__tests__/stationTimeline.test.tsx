@@ -4,8 +4,8 @@ import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-li
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 import {
-  FIRST_TITLE_GRACE_SECS, TIMELINE_SECS, entrySpan, followStation, hearSeconds, hearTitle, heardBetween,
-  openTimeline, setStationTitle, useStationTimeline, type StationTimeline as Timeline,
+  TITLE_GRACE_SECS, TIMELINE_SECS, entrySpan, followStation, hearSeconds, hearTitle, heardBetween,
+  openTimeline, setStationTitle, useStationTimeline, withdrawTitle, type StationTimeline as Timeline,
 } from "../utils/stationTimeline";
 import { StationTimeline, StationTimelineBubble, describeHeard } from "../components/StationTimeline";
 import { SeekLadder } from "../components/SeekSurface";
@@ -44,10 +44,31 @@ describe("the timeline", () => {
   });
 
   it("starts the first block at tune-in, unless the title came late", () => {
-    const soon = title(hearSeconds(openTimeline(T0), FIRST_TITLE_GRACE_SECS), "Air - One", T0 + 30_000);
+    const soon = title(hearSeconds(openTimeline(T0), TITLE_GRACE_SECS), "Air - One", T0 + 30_000);
     expect(soon.entries[0]).toMatchObject({ from: 0, startedAt: T0 });
+    // Tuned in long after the station was cued: counted back from what was heard.
+    const cued = title(hearSeconds(openTimeline(T0), 2), "Air - One", T0 + 9_000_000);
+    expect(cued.entries[0].startedAt).toBe(T0 + 9_000_000 - 2000);
     const late = title(hearSeconds(openTimeline(T0), 100), "Air - One", T0 + 100_000);
     expect(late.entries[0]).toMatchObject({ from: 100, startedAt: T0 + 100_000 });
+  });
+
+  it("stops a block while the station names nothing, and leaves the break blank", () => {
+    let t = hearSeconds(title(openTimeline(T0), "Air - One"), 180);
+    t = hearSeconds(withdrawTitle(t), 300);
+    expect(t.entries[0].to).toBe(180);
+    t = hearSeconds(title(t, "Moby - Two"), 10);
+    expect(t.entries.map((e) => [e.from, e.to])).toEqual([[0, 180], [480, 490]]);
+    // The same song after a long break is a new play of it.
+    t = hearSeconds(withdrawTitle(t), 300);
+    expect(texts(title(t, "Moby - Two"))).toEqual(["Air - One", "Moby - Two", "Moby - Two"]);
+  });
+
+  it("bridges the blank a reconnect leaves", () => {
+    let t = hearSeconds(title(openTimeline(T0), "Air - One"), 50);
+    t = title(hearSeconds(withdrawTitle(t), 4), "Air - One");
+    expect(t.entries).toHaveLength(1);
+    expect(hearSeconds(t, 6).entries[0].to).toBe(60);
   });
 
   it("marks text that isn't a song", () => {
@@ -78,23 +99,33 @@ describe("the store", () => {
 
   it("keeps one block through a pause and reconnect, and starts empty after leaving", () => {
     const { result } = renderHook(() => useStationTimeline());
-    act(() => { stop = followStation(STATION); setStationTitle("Air - One"); });
+    act(() => { stop = followStation(); setStationTitle("Air - One", STATION); });
     play(10, 20);
-    play(0);
-    act(() => setStationTitle("Air - One"));
+    act(() => setStationTitle(null, STATION));
+    play(0, 2);
+    act(() => setStationTitle("Air - One", STATION));
     play(5);
     expect(result.current?.entries).toHaveLength(1);
     expect(result.current?.heard).toBe(25);
 
     act(() => stop());
     expect(result.current).toBeNull();
-    act(() => { stop = followStation(STATION); });
+    act(() => { stop = followStation(); });
     expect(result.current?.entries).toEqual([]);
+  });
+
+  it("keeps the songs heard when the station is renamed", () => {
+    const { result } = renderHook(() => useStationTimeline());
+    act(() => { stop = followStation(); setStationTitle("Air - One", STATION); });
+    play(10);
+    act(() => setStationTitle("Air - One", "Groove FM"));
+    expect(result.current?.entries).toHaveLength(1);
+    expect(result.current?.heard).toBe(10);
   });
 
   it("publishes once a second, not on every position report", () => {
     const { result } = renderHook(() => useStationTimeline());
-    act(() => { stop = followStation(STATION); setStationTitle("Air - One"); });
+    act(() => { stop = followStation(); setStationTitle("Air - One", STATION); });
     play(1);
     const first = result.current;
     play(1.25, 1.5, 1.75);
@@ -108,14 +139,14 @@ describe("the store", () => {
     const { container } = render(
       <SeekLadder storyboard={null} waveformPeaks={null} positionSecs={0} durationSecs={0} hoverPct={null} bufferedPct={null} live onStationSongMenu={onSong} />,
     );
-    act(() => { stop = followStation(STATION); });
+    act(() => { stop = followStation(); });
     expect(container.querySelector(".station-timeline")).toBeNull();
-    act(() => setStationTitle("Air - One"));
+    act(() => setStationTitle("Air - One", STATION));
     expect(container.querySelectorAll(".station-block--song")).toHaveLength(1);
   });
 
   it("describes the hovered block", () => {
-    act(() => { stop = followStation(STATION); setStationTitle("Air - One"); });
+    act(() => { stop = followStation(); setStationTitle("Air - One", STATION); });
     play(50, 72);
     const { result } = renderHook(() => useStationTimeline());
     const entry = result.current!.entries[0];
@@ -153,6 +184,16 @@ describe("the blocks", () => {
     fireEvent.contextMenu(screen.getByText("The Morning Show"));
     expect(onSongMenu).not.toHaveBeenCalled();
     expect(bar).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports the block under the pointer, and nothing over the empty part", () => {
+    const onHover = vi.fn();
+    const { container } = render(<StationTimeline timeline={timeline()} onHover={onHover} />);
+    fireEvent.mouseMove(screen.getByText("The Morning Show"), { clientX: 30 });
+    expect(onHover).toHaveBeenCalledTimes(1);
+    expect(onHover.mock.calls[0][0]).not.toBeNull();
+    fireEvent.mouseMove(container.querySelector(".station-timeline")!);
+    expect(onHover).toHaveBeenLastCalledWith(null, 0);
   });
 
   it("labels only blocks wide enough to read", () => {

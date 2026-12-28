@@ -50,11 +50,17 @@ interface StationTimelineProps {
  * muted block, whose right-click falls through to the bar's own menu.
  */
 export function StationTimeline({ timeline, onSongMenu, onHover }: StationTimelineProps) {
-  const current = timeline.entries[timeline.entries.length - 1];
+  const current = timeline.onAir ? timeline.entries[timeline.entries.length - 1] : undefined;
   return (
-    <div className="station-timeline" onMouseLeave={() => onHover?.(null, 0)}>
+    <div
+      className="station-timeline"
+      onMouseLeave={() => onHover?.(null, 0)}
+      // The empty part of the bar: off every block, so nothing to describe.
+      onMouseMove={(e) => { if (e.target === e.currentTarget) onHover?.(null, 0); }}
+    >
       {timeline.entries.map((entry) => {
         const { left, width } = entrySpan(entry, timeline.heard);
+        if (width === 0 && entry !== current) return null; // slid off the left
         const shared = {
           style: { left: `${left * 100}%`, width: `${width * 100}%` },
           onMouseMove: (e: React.MouseEvent) => onHover?.(entry.id, e.clientX),

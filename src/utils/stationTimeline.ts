@@ -19,9 +19,10 @@ import { parseStreamSong, type StreamSong } from "./liveStream";
 /** How much listening the bar covers, in seconds (owner decision, 2026-12-28). */
 export const TIMELINE_SECS = 15 * 60;
 
-/** A station's first title that arrives within this many heard seconds names
- *  what was playing since tuning in; a later one leaves the time before blank. */
-export const FIRST_TITLE_GRACE_SECS = 30;
+/** How many heard seconds without a title still belong to the title that ends
+ *  them: the first one names what was playing since tuning in, and the same one
+ *  coming back never left. A longer silence stays blank. */
+export const TITLE_GRACE_SECS = 30;
 
 /** A bigger jump between two position reports is not listening: a stream whose
  *  clock starts somewhere else, or rebased itself. */
@@ -39,7 +40,7 @@ export interface TimelineEntry {
   song: StreamSong | null;
   /** When it started, wall clock (ms). */
   startedAt: number;
-  /** Heard seconds since tuning in. The last entry's `to` is always "now". */
+  /** Heard seconds since tuning in. The entry on the air ends at "now". */
   from: number;
   to: number;
 }
@@ -48,49 +49,58 @@ export interface StationTimeline {
   /** Seconds heard since tuning in: the bar's right edge. */
   heard: number;
   entries: readonly TimelineEntry[];
-  /** When the user tuned in, wall clock (ms). */
-  tunedInAt: number;
+  /** Whether the last entry is on the air now, and so growing. */
+  onAir: boolean;
   nextId: number;
 }
 
 /** Ids count up from the tune-in time, so a block hovered on one station can
  *  never be mistaken for one of the next station's. */
 export function openTimeline(now: number): StationTimeline {
-  return { heard: 0, entries: [], tunedInAt: now, nextId: now };
+  return { heard: 0, entries: [], onAir: false, nextId: now };
 }
 
-/** `secs` more heard: the current entry grows, and what slid off is dropped. */
+/** `secs` more heard: the entry on the air grows, and what slid off is
+ *  dropped (the last is kept: its title may come back). */
 export function hearSeconds(t: StationTimeline, secs: number): StationTimeline {
   if (!(secs > 0)) return t;
   const heard = t.heard + secs;
   const last = t.entries.length - 1;
   const entries = t.entries
-    .map((e, i) => (i === last ? { ...e, to: heard } : e))
+    .map((e, i) => (i === last && t.onAir ? { ...e, to: heard } : e))
     .filter((e, i) => i === last || e.to > heard - TIMELINE_SECS);
   return { ...t, heard, entries };
 }
 
+/** The station names nothing now: an ad break, talk, or a connection that
+ *  hasn't said yet. The entry stops growing until a title arrives. */
+export function withdrawTitle(t: StationTimeline): StationTimeline {
+  return t.onAir ? { ...t, onAir: false } : t;
+}
+
 /** What the station says is on the air now. The title already showing continues
- *  its entry, which is how a pause or a reconnect keeps one song one block. */
+ *  its entry, and so does one that comes back after a short silence — which is
+ *  how a pause or a reconnect keeps one song one block. */
 export function hearTitle(t: StationTimeline, text: string, stationName: string | null, now: number): StationTimeline {
-  const current = t.entries[t.entries.length - 1];
-  if (current?.text === text) return t;
-  const kept = current && current.to - current.from < MIN_ENTRY_SECS ? t.entries.slice(0, -1) : t.entries;
+  const resume = (entries: readonly TimelineEntry[]): StationTimeline => ({
+    ...t, onAir: true, entries: entries.map((e, i) => (i === entries.length - 1 ? { ...e, to: t.heard } : e)),
+  });
+  const continues = (e: TimelineEntry | undefined) => e?.text === text && t.heard - e.to <= TITLE_GRACE_SECS;
+  const last = t.entries[t.entries.length - 1];
+  if (continues(last)) return t.onAir ? t : resume(t.entries);
+  const kept = last && last.to - last.from < MIN_ENTRY_SECS ? t.entries.slice(0, -1) : t.entries;
   // Back to the song before the flicker: it never stopped.
-  const before = kept[kept.length - 1];
-  if (before && kept !== t.entries && before.text === text) {
-    return { ...t, entries: [...kept.slice(0, -1), { ...before, to: t.heard }] };
-  }
-  const sinceTuningIn = kept.length === 0 && t.heard <= FIRST_TITLE_GRACE_SECS;
+  if (kept !== t.entries && continues(kept[kept.length - 1])) return resume(kept);
+  const sinceTuningIn = kept.length === 0 && t.heard <= TITLE_GRACE_SECS;
   const entry: TimelineEntry = {
     id: t.nextId,
     text,
     song: parseStreamSong(text, stationName),
-    startedAt: sinceTuningIn ? t.tunedInAt : now,
+    startedAt: sinceTuningIn ? now - t.heard * 1000 : now,
     from: sinceTuningIn ? 0 : t.heard,
     to: t.heard,
   };
-  return { ...t, entries: [...kept, entry], nextId: t.nextId + 1 };
+  return { ...t, onAir: true, entries: [...kept, entry], nextId: t.nextId + 1 };
 }
 
 /** Seconds listened between two position reports of the same station. A new
@@ -113,7 +123,7 @@ export function entrySpan(entry: TimelineEntry, heard: number): { left: number; 
 
 type Listener = () => void;
 
-let live: { name: string | null; timeline: StationTimeline } | null = null;
+let live: { timeline: StationTimeline } | null = null;
 let published: StationTimeline | null = null;
 const listeners = new Set<Listener>();
 
@@ -138,8 +148,8 @@ export function useStationTimeline(): StationTimeline | null {
 
 /** Tune in: an empty timeline that grows while the station is heard. Returns
  *  the stop, which clears it — a pause doesn't stop it, another entry does. */
-export function followStation(stationName: string | null): () => void {
-  const mine = { name: stationName, timeline: openTimeline(Date.now()) };
+export function followStation(): () => void {
+  const mine = { timeline: openTimeline(Date.now()) };
   live = mine;
   publish();
   let last = getPlaybackPosition();
@@ -162,9 +172,10 @@ export function followStation(stationName: string | null): () => void {
   };
 }
 
-/** The followed station's title changed. Ignored when none is followed. */
-export function setStationTitle(text: string): void {
+/** What the followed station says is on the air, null while it says nothing.
+ *  Ignored when none is followed. */
+export function setStationTitle(text: string | null, stationName: string | null): void {
   if (!live) return;
-  live.timeline = hearTitle(live.timeline, text, live.name, Date.now());
+  live.timeline = text ? hearTitle(live.timeline, text, stationName, Date.now()) : withdrawTitle(live.timeline);
   publish();
 }

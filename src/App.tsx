@@ -1017,11 +1017,14 @@ function App() {
   const liveName = livePlaying ? playback.currentTrack?.title ?? null : null;
   useEffect(() => {
     if (!liveKey) return;
-    return followStation(liveName);
-  }, [liveKey, liveName]);
+    return followStation();
+  }, [liveKey]);
+  // The engine's own title, not the remembered `streamTitle`: a station that
+  // stops naming a song (an ad break) must stop its block, and the timeline
+  // itself bridges the blank a pause or a reconnect leaves.
   useEffect(() => {
-    if (liveKey && streamTitle) setStationTitle(streamTitle);
-  }, [liveKey, liveName, streamTitle]);
+    if (liveKey) setStationTitle(playback.icyTitle, liveName);
+  }, [liveKey, liveName, playback.icyTitle]);
   // Until the station names one, it shows the last two minutes heard, read from the
   // engine's capture once a second while it plays (waveform/liveWaveform.ts).
   // Held in its own store, so a new second re-renders the bars, not the app;
@@ -5936,6 +5939,8 @@ function App() {
             .catch((e) => console.error("Failed to play a song heard on the station:", e));
         } },
         { kind: "item", text: "Track Details", action: () => {
+          // The page would open behind the fullscreen surface.
+          if (audioFullscreen || playback.nativeFullscreen) toggleFullscreenForTrack();
           library.navigateToTrackByName(song.title, song.artistName)
             .catch((e) => console.error("Failed to open a song heard on the station:", e));
         } },
