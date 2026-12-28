@@ -499,18 +499,14 @@
   font-size: var(--fs-xs);
 }
 
-/* For long lists, scroll inside the list itself rather than the whole panel —
-   keeps the detail header, search box, and any other hoisted controls fixed.
-   The vh-based calc accounts for caption bar + plugin toolbar + tabs + detail
-   header + search box; tweak if the surrounding chrome changes. */
-.ptr-rows-cv {
-  max-height: calc(100vh - 280px);
-  overflow-y: auto;
-}
-
 /* Let the browser skip layout/paint for off-screen rows. `contain-intrinsic-size`
    reserves the right amount of space so the scrollbar stays accurate without
-   forcing layout of every row up-front. */
+   forcing layout of every row up-front. The rows scroll with the view — never
+   make `.ptr-rows-cv` a scroller of its own (it once had a max-height +
+   overflow): crossing 100 rows on "Show more" then swapped the view's scroller
+   for a fresh inner one at row 0, and the list jumped to the top. Hoisted
+   controls (search box, tabs, toolbars) already stay put outside the view's
+   scroller. */
 .ptr-rows-cv > .ptr-row {
   content-visibility: auto;
   contain-intrinsic-size: auto 60px;
