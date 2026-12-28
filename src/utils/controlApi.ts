@@ -8,7 +8,6 @@
 // payload fields, index ranges, like-state values — and shapes the responses.
 
 import type { QueueTrack, QueueMode } from "../types";
-import type { Track } from "../types";
 import type { BitPerfectState, DevicePin, EngineOutput } from "./bitPerfect";
 import type {
   GalleryPluginEntry, HomeShelfDisplayKind, HomeShelfItem, PluginAssistantTool,
@@ -79,13 +78,6 @@ export function asNumberArray(value: unknown): number[] | null {
 export function asStringArray(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.filter((v): v is string => typeof v === "string" && v.length > 0);
-}
-
-/** `get_tracks_by_ids` does not promise request order — reorder its result to
- *  the caller's id order, dropping ids that resolved to nothing. */
-export function orderTracksByIds(tracks: Track[], ids: number[]): Track[] {
-  const byId = new Map(tracks.map((t) => [t.id, t]));
-  return ids.map((id) => byId.get(id)).filter((t): t is Track => t !== undefined);
 }
 
 /** One entry of a queue play/add request: a library row, or a song named by
