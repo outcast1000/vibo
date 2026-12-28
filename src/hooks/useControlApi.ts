@@ -86,11 +86,11 @@ import {
   validateIndices,
   asNumberArray,
   asStringArray,
-  orderTracksByIds,
   serializeQueue,
   serializeStatus,
   parsePlayWait,
   parseQueueItems,
+  type QueueItemRequest,
   playbackLanded,
   type BitPerfectStatusInput,
   type ControlApiRequest,
@@ -365,56 +365,51 @@ function cueOpsDeps(d: ControlApiDeps): CueOpsDeps {
   };
 }
 
-/** Resolve request trackIds to library tracks, preserving request order. */
-async function resolveTracks(payload: Record<string, unknown>): Promise<Track[]> {
-  const ids = asNumberArray(payload.trackIds);
-  if (!ids) bad("trackIds must be a non-empty array of numbers");
-  const tracks = await invoke<Track[]>("get_tracks_by_ids", { ids });
-  const ordered = orderTracksByIds(tracks, ids);
-  if (ordered.length === 0) bad("no library tracks found for the given trackIds");
-  return ordered;
-}
-
-/** Resolve a queue play/add or playlist create/append request to queue entries, in request order.
- *  Library ids batch through `get_tracks_by_ids` (missing ids are dropped,
- *  as before); a song named by metadata takes its library copy when there is
- *  one (`playableByName`, the same lookup a `viboplr://play` link
- *  makes) and otherwise goes in metadata-only, for the stream resolvers to
- *  find at play time. `external` counts those — they take a lookup to start. */
-async function resolveQueueItems(
+/** Resolve a queue play/add or playlist create/append request to queue entries,
+ *  in request order. Library ids batch through `get_tracks_by_ids`; a song named
+ *  by metadata takes its library copy when there is one (`playableByName`, the
+ *  same lookup a `viboplr://play` link makes) and otherwise goes in
+ *  metadata-only, for the stream resolvers to find at play time. `external`
+ *  counts those — they take a lookup to start. An id with no row is dropped, so
+ *  `indices` gives each entry's place in the request and `notFound` counts the
+ *  dropped ones. `strict`: a failed lookup fails the request (see
+ *  `playableByName`). */
+export async function resolveQueueItems(
   payload: Record<string, unknown>,
-): Promise<{ tracks: QueueTrack[]; external: number }> {
+  { strict = false }: { strict?: boolean } = {},
+): Promise<{ tracks: QueueTrack[]; external: number; indices: number[]; notFound: number }> {
   if (payload.trackIds !== undefined && payload.tracks !== undefined) bad("send trackIds or tracks, not both");
+  if (payload.trackIds === undefined && payload.tracks === undefined) bad("trackIds or tracks is required");
+  let items: QueueItemRequest[];
   if (payload.tracks === undefined) {
-    if (payload.trackIds === undefined) bad("trackIds or tracks is required");
-    // Library ids alone: the original shape, through the shared id path.
-    return { tracks: (await resolveTracks(payload)).map(trackToQueueTrack), external: 0 };
+    const ids = asNumberArray(payload.trackIds) ?? bad("trackIds must be a non-empty array of numbers");
+    items = ids.map((trackId) => ({ kind: "library", trackId }));
+  } else {
+    const parsed = parseQueueItems(payload.tracks);
+    items = typeof parsed === "string" ? bad(parsed) : parsed;
   }
-  const items = parseQueueItems(payload.tracks);
-  if (typeof items === "string") bad(items);
   const ids = items.flatMap((it) => (it.kind === "library" ? [it.trackId] : []));
   const rows = ids.length > 0 ? await invoke<Track[]>("get_tracks_by_ids", { ids }) : [];
   const byId = new Map(rows.map((t) => [t.id, t]));
   // All lookups at once: a long list asked one by one could outlast the bridge.
   const matches = await Promise.all(items.map((it) => it.kind === "metadata"
-    ? playableByName(it.title, it.artistName, it)
+    ? playableByName(it.title, it.artistName, it, strict)
     : null));
   let external = 0;
   const tracks: QueueTrack[] = [];
+  const indices: number[] = [];
   for (const [i, it] of items.entries()) {
-    if (it.kind === "library") {
-      const row = byId.get(it.trackId);
-      if (row) tracks.push(trackToQueueTrack(row));
-      continue;
-    }
     const match = matches[i];
-    if (!match) continue;
-    if (!match.inLibrary) external++;
-    tracks.push(match.track);
+    const row = it.kind === "library" ? byId.get(it.trackId) : undefined;
+    const track = match ? match.track : row && trackToQueueTrack(row);
+    if (!track) continue;
+    if (match && !match.inLibrary) external++;
+    tracks.push(track);
+    indices.push(i);
   }
   // Only an id can fail to resolve, so an empty result means every entry was one.
   if (tracks.length === 0) bad("none of the given tracks resolved — no library track has any of those trackIds");
-  return { tracks, external };
+  return { tracks, external, indices, notFound: items.length - tracks.length };
 }
 
 /** Build an InfoEntity from verb payload fields, resolving the library id
@@ -1938,9 +1933,10 @@ export function useControlApi(deps: ControlApiDeps) {
 
       case "playlists.create": {
         const name = optionalString(payload.name) ?? bad("playlists need a name");
-        const tracks = payload.trackIds !== undefined || payload.tracks !== undefined
-          ? (await resolveQueueItems(payload)).tracks.map(toPlaylistTrackPayload)
-          : [];
+        const resolved = payload.trackIds !== undefined || payload.tracks !== undefined
+          ? await resolveQueueItems(payload, { strict: true })
+          : { tracks: [], notFound: 0 };
+        const tracks = resolved.tracks.map(toPlaylistTrackPayload);
         const playlistId = await invoke<number>("save_playlist_record", {
           name,
           source: "control-api",
@@ -1949,7 +1945,7 @@ export function useControlApi(deps: ControlApiDeps) {
           metadata: null,
           tracks,
         });
-        return { playlistId, added: tracks.length, external: countSavedByName(tracks) };
+        return { playlistId, added: tracks.length, external: countSavedByName(tracks), notFound: resolved.notFound };
       }
 
       case "playlists.play": {
@@ -1996,13 +1992,20 @@ export function useControlApi(deps: ControlApiDeps) {
       case "playlists.append": {
         const playlistId = payload.playlistId as number;
         await assertUserPlaylist(playlistId);
-        const tracks = (await resolveQueueItems(payload)).tracks.map(toPlaylistTrackPayload);
+        const resolved = await resolveQueueItems(payload, { strict: true });
+        const tracks = resolved.tracks.map(toPlaylistTrackPayload);
         const result = await invoke<{ added: number; skipped: number; skipped_indices: number[] }>("append_playlist_tracks", {
           playlistId,
           tracks,
           allowDuplicates: payload.allowDuplicates === true,
         });
-        return { ...result, external: countSavedByName(tracks, result.skipped_indices) };
+        return {
+          ...result,
+          // Places in the request, not in what was left after dropping unknown ids.
+          skipped_indices: result.skipped_indices.map((i) => resolved.indices[i]),
+          external: countSavedByName(tracks, result.skipped_indices),
+          notFound: resolved.notFound,
+        };
       }
 
       case "playlists.removeTracks": {

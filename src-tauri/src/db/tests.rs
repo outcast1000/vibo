@@ -2045,6 +2045,14 @@ fn test_append_matches_songs_saved_by_name() {
     assert_eq!(skipped, 3);
     assert_eq!(inserted.iter().map(|(i, _)| *i).collect::<Vec<_>>(), vec![3, 4]);
 
+    // Apostrophes and "&"/"and" as loosely as the library lookup.
+    let (_, skipped) = db.append_playlist_tracks(id, &[
+        ("Can't Stop", Some("Echo & the Bunnymen"), None, None, None, None),
+        ("Can\u{2019}t Stop", Some("Echo And The Bunnymen"), None, None, Some("file:///stop.mp3"), None),
+        ("Can`t Stop", Some("Echo and the Bunnymen"), None, None, None, None),
+    ], false).unwrap();
+    assert_eq!(skipped, 2);
+
     // Within one batch too: a by-name row just added covers its library copy.
     let (inserted, skipped) = db.append_playlist_tracks(id, &[
         ("Army of Me", Some("Björk"), None, None, None, None),

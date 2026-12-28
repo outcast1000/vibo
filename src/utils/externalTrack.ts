@@ -30,17 +30,21 @@ export function buildExternalQueueTrack(
  *
  * The one implementation of "library copy wins, else play by name" — app links
  * (`viboplr://play`) and the control API go through it. A failed lookup is
- * logged and treated as no copy: the song still plays by name.
+ * logged and treated as no copy: the song still plays by name. `strict` throws
+ * instead, for a caller that saves the answer (a playlist row): an owned song
+ * must not be stored as one the library lacks.
  */
 export async function playableByName(
   title: string,
   artistName?: string | null,
   extra: { albumTitle?: string | null; durationSecs?: number | null } = {},
+  strict = false,
 ): Promise<{ track: QueueTrack; inLibrary: boolean }> {
   const row = await invoke<Track | null>("find_track_by_metadata", {
     title, artistName: artistName ?? null, albumName: extra.albumTitle ?? null,
   }).catch((e) => {
     console.error("Failed to look up a named track in the library:", e);
+    if (strict) throw new Error(`Couldn't check the library for "${title}": ${e instanceof Error ? e.message : String(e)}`);
     return null;
   });
   return row

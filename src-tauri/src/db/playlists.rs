@@ -253,7 +253,7 @@ impl Database {
 
     /// Append tracks to a user playlist. With `allow_duplicates` false,
     /// entries the playlist already contains are skipped — a duplicate is an
-    /// title+artist match (case and accents ignored) when either side has no
+    /// title+artist match (spelled as `match_variants` allows) when either side has no
     /// `source` — a song saved by name is the same song as its library copy —
     /// else an exact `source` match, so two files of one song can both be
     /// added. The caller warns and can re-append the skipped ones with
@@ -273,7 +273,9 @@ impl Database {
         let tx = conn.transaction()?;
 
         let norm = |title: &str, artist: Option<&str>| {
-            let fold = |s: &str| strip_diacritics(&s.to_lowercase());
+            // One fixed pick of the spellings a library lookup accepts, so the
+            // two agree on what is the same song.
+            let fold = |s: &str| match_variants(s).into_iter().min().unwrap_or_default();
             format!("{}\u{1}{}", fold(title), fold(artist.unwrap_or("")))
         };
         // `names` holds every row, `by_name` only those saved without a source.

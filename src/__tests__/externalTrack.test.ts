@@ -1,5 +1,8 @@
-import { describe, it, expect } from "vitest";
-import { buildExternalQueueTrack } from "../utils/externalTrack";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import { buildExternalQueueTrack, playableByName } from "../utils/externalTrack";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 describe("buildExternalQueueTrack", () => {
   it("builds a metadata-only queue track with no path", () => {
@@ -23,5 +26,22 @@ describe("buildExternalQueueTrack", () => {
 
   it("mints a unique key per call", () => {
     expect(buildExternalQueueTrack("A", "B").key).not.toBe(buildExternalQueueTrack("A", "B").key);
+  });
+});
+
+describe("playableByName", () => {
+  beforeEach(() => { vi.spyOn(console, "error").mockImplementation(() => {}); });
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it("plays by name when the library lookup fails", async () => {
+    vi.mocked(invoke).mockRejectedValueOnce("db locked");
+    const { track, inLibrary } = await playableByName("Hunter", "Björk");
+    expect(inLibrary).toBe(false);
+    expect(track.path).toBeNull();
+  });
+
+  it("fails instead when strict, so a saved row can't misreport an owned song", async () => {
+    vi.mocked(invoke).mockRejectedValueOnce("db locked");
+    await expect(playableByName("Hunter", "Björk", {}, true)).rejects.toThrow(/Hunter.*db locked/);
   });
 });
