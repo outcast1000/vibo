@@ -4822,6 +4822,10 @@ function App() {
   useAssignRef(playbackAutoSkipRef, (track: QueueTrack, error: string) => {
     console.error(`Skipped "${track.title}" after playback failure:`, error);
     notify(`Couldn't play "${track.title}" — skipping to the next track`, { kind: "warning" });
+    // The failed track is current from here, though React hasn't committed it
+    // yet: at the end of the queue, auto-continue picks for this track and
+    // drops the pick when the current one has changed meanwhile.
+    currentTrackRef.current = track;
     handleNext("auto");
   });
 

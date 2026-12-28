@@ -618,13 +618,21 @@ export function useQueue(
     return { added: tracks.length, skippedDuplicates };
   }
 
+  // Moves the ref with the state: a track can fail and be auto-skipped before
+  // React commits the new index, and the next step must start from the track
+  // that failed, not replay it.
+  function stepTo(index: number) {
+    queueIndexRef.current = index;
+    setQueueIndex(index);
+  }
+
   function playNext(source: "user" | "auto" = "user"): boolean {
     const q = queueRef.current;
     const idx = queueIndexRef.current;
     const mode = queueModeRef.current;
     const next = nextIndex(mode, idx, q.length);
     if (next === null) return false;
-    setQueueIndex(next);
+    stepTo(next);
     handlePlay(q[next], source);
     return true;
   }
@@ -635,7 +643,7 @@ export function useQueue(
     const mode = queueModeRef.current;
     const prev = prevIndex(mode, idx, q.length);
     if (prev === null) return;
-    setQueueIndex(prev);
+    stepTo(prev);
     handlePlay(q[prev]);
   }
 

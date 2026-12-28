@@ -128,8 +128,10 @@ test('sort is per-playlist: it sticks on reopen, and clearing it re-enables reor
   await openMyMix(page);
   expect(await rowTitles(page)).toEqual(['PL Four', 'PL One', 'PL Three', 'PL Two']);
 
-  // Clear the sort → natural order → a reorder drag lands again.
-  await page.locator('.playlist-detail-toolbar .sort-bar-toggle').click();
+  // Clear the sort → natural order → a reorder drag lands again. The sort bar
+  // is still open from before: toggling it here would close it, and Clear could
+  // only be clicked while it was still animating shut.
+  await expect(page.locator('.playlist-detail-toolbar .sort-bar-toggle')).toHaveAttribute('title', 'Hide sort bar');
   await page.locator('.playlists-view .sort-btn-clear').click();
   await page.waitForTimeout(200);
   expect(await rowTitles(page)).toEqual(['PL One', 'PL Two', 'PL Three', 'PL Four']);
