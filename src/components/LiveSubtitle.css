@@ -1,0 +1,11 @@
+/* The line under a live station's title (LiveSubtitle.tsx), on the docked bar,
+   the mini player, the fullscreen bar and the playing station's queue row.
+   Muted while it describes no song (an ad, a jingle, a show's name). Opacity,
+   not a colour: the same line sits on skin surfaces and over video frames. */
+.live-subtitle--muted {
+  opacity: 0.7;
+}
+
+.live-subtitle-reconnecting {
+  font-style: italic;
+}

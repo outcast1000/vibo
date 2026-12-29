@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { resyncFraction, resyncModeLabel, resyncShortText, resyncStatusText } from "../utils/resyncProgress";
+import { displayedResyncProgress, resyncFraction, resyncModeLabel, resyncShortText, resyncStatusText } from "../utils/resyncProgress";
 
 describe("resyncProgress", () => {
   it("counting has no fraction and says how many files were found", () => {
@@ -50,5 +50,33 @@ describe("resyncProgress", () => {
     expect(resyncShortText({ kind: "scan", scanned: 0, total: 0, counting: true, folders: 3 })).toBe("0 found");
     expect(resyncShortText({ kind: "scan", scanned: 1000, total: 4000 })).toBe("25%");
     expect(resyncShortText({ kind: "sync", scanned: 0, total: 0 })).toBe("Preparing…");
+  });
+});
+
+describe("displayedResyncProgress", () => {
+  const pending = { collectionId: 7, collectionName: "Navidrome", kind: "sync" as const };
+
+  it("shows the resync just asked for as connecting until the backend reports", () => {
+    const shown = displayedResyncProgress(null, pending);
+    expect(shown).toMatchObject({ collectionId: 7, collectionName: "Navidrome", connecting: true });
+    expect(resyncFraction(shown!)).toBeNull();
+    expect(resyncModeLabel(shown!)).toBe("Sync");
+    expect(resyncStatusText(shown!)).toBe("Connecting…");
+    expect(resyncShortText(shown!)).toBe("Connecting…");
+  });
+
+  it("a local scan is starting, not connecting", () => {
+    const shown = displayedResyncProgress(null, { collectionId: 1, collectionName: "Music", kind: "scan", mode: "full" });
+    expect(resyncModeLabel(shown!)).toBe("Full rescan");
+    expect(resyncStatusText(shown!)).toBe("Starting…");
+  });
+
+  it("the backend's own progress wins once it arrives", () => {
+    const progress = { collectionId: 7, collectionName: "Navidrome", kind: "sync" as const, scanned: 3, total: 10 };
+    expect(displayedResyncProgress(progress, pending)).toBe(progress);
+  });
+
+  it("shows nothing when nothing was asked for and nothing reports", () => {
+    expect(displayedResyncProgress(null, null)).toBeNull();
   });
 });

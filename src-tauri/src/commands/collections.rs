@@ -692,30 +692,22 @@ pub async fn update_server_connection(
     .await
 }
 
+/// Async because the start isn't free: the collection read, and for Jellyfin
+/// building the client — which can probe the server for up to 5s. A sync
+/// command would run all of that on the main thread.
 #[tauri::command]
-pub fn resync_collection(
+pub async fn resync_collection(
     app: AppHandle,
     state: State<'_, AppState>,
     collection_id: i64,
     full: Option<bool>,
 ) -> Result<(), String> {
-    let collection = state
-        .db
-        .get_collection_by_id(collection_id)
-        .map_err(|e| e.to_string())?;
-
-    if !matches!(collection.kind.as_str(), "local" | "subsonic" | "jellyfin" | "manifest") {
-        return Err(format!("Resync not supported for '{}' collections", collection.kind));
-    }
-
-    run_collection_resync(
-        state.db.clone(),
-        app,
-        collection,
-        state.resyncing_collections.clone(),
-        full.unwrap_or(false),
-    );
-    Ok(())
+    let resyncing = state.resyncing_collections.clone();
+    with_db(&state, move |db| -> Result<(), String> {
+        let collection = db.get_collection_by_id(collection_id).map_err(|e| e.to_string())?;
+        run_collection_resync(db.clone(), app, collection, resyncing, full.unwrap_or(false))
+    })
+    .await
 }
 
 // --- Connection test commands ---

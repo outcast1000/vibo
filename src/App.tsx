@@ -29,6 +29,7 @@ import { subscribeTrackEvents } from "./trackEvents";
 import { track as trackTelemetry, setTelemetryEnabled as syncTelemetryEnabled, sourceClass, telemetryPath, trackScreen, pluginTelemetryTab, declaredTelemetryTabs } from "./telemetry";
 import { contextToExportMetadata, contextFromMixtapeMetadata, playlistContextTitle } from "./mainPlaylist";
 import { collectionAlert } from "./utils/collectionAlert";
+import { displayedResyncProgress } from "./utils/resyncProgress";
 import { type RecentPlaySession } from "./utils/recentPlays";
 import { useLatestPlay, type LatestPlayDeps } from "./hooks/useLatestPlay";
 import { resolveImageSrc, stripImageVersion } from "./utils/resolveImageUrl";
@@ -48,7 +49,7 @@ import { useUiContext } from "./hooks/useUiContext";
 import { isEqPanelOpen, setEqPanelOpen } from "./utils/uiRemote";
 import { getHeroEffectModeSnapshot, setHeroEffectMode } from "./heroEffectMode";
 import { type StreamResolver, createLibraryStreamResolver } from "./streamResolvers";
-import { isLiveTrack, liveNowPlayingDisplay, parseStreamSong, playingSong, rememberStreamTitle, stationSongTrack, type RememberedStreamTitle, type StreamSong } from "./utils/liveStream";
+import { isLiveTrack, liveNowPlayingDisplay, liveQueueLine, parseStreamSong, playingSong, rememberStreamTitle, stationSongTrack, type RememberedStreamTitle, type StreamSong } from "./utils/liveStream";
 import { followLiveWaveform, setLiveWaveformStation } from "./waveform/liveWaveform";
 import { followStation, setStationTitle } from "./utils/stationTimeline";
 import { forgetStationLibrary } from "./utils/stationLibrary";
@@ -1311,10 +1312,12 @@ function App() {
     invokeInfoFetch: plugins.invokeInfoFetch,
     pluginNames: plugins.pluginNames,
     // The cycler renders in the mini player, and in the full bar when the
-    // user has it there — but not while a fullscreen covers the bar or a
-    // radio stream's ICY title takes its slot. See the hook's doc.
-    cyclerVisible: mini.miniMode
-      || (nowPlayingInfoInBar && !audioFullscreen && !playback.nativeFullscreen && !streamTitle),
+    // user has it there — but not while a fullscreen covers the bar, nor while
+    // a live station plays (its line is fixed — liveStationLines), nor in the
+    // full bar while a plain web stream's title takes its slot. See the
+    // hook's doc.
+    cyclerVisible: !livePlaying && (mini.miniMode
+      || (nowPlayingInfoInBar && !audioFullscreen && !playback.nativeFullscreen && !streamTitle)),
     lyricsOffsetSecs,
     playerDurationSecs: playback.durationSecs,
   });
@@ -2468,7 +2471,16 @@ function App() {
     },
     collections: library.collections,
     onLibraryChanged: notifyLibraryChanged,
+    // The one result slot goes, whichever collection it was for — like the
+    // backend's first progress event does — or another collection's error
+    // would show on this run's row and in the caption bar until then.
+    onResyncStarting: () => setResyncComplete(null),
+    onResyncFailed: (collectionId, collectionName, error) =>
+      setResyncComplete({ collectionId, collectionName, newTracks: 0, removedTracks: 0, error }),
   });
+  // What every progress surface shows: the backend's progress, or — from the
+  // click until its first event — the resync just asked for, as "Connecting…".
+  const displayedResync = displayedResyncProgress(resyncProgress, collectionActions.resyncingCollection);
 
   const tagImageCache = useImageCache("tag");
 
@@ -3165,7 +3177,7 @@ function App() {
     loadLibrary: library.loadLibrary,
     loadTracks: library.loadTracks,
     onResyncDone: collectionActions.clearResyncingState,
-    resyncingCollectionName: collectionActions.resyncingCollection?.name ?? null,
+    resyncingCollectionName: collectionActions.resyncingCollection?.collectionName ?? null,
     setResyncProgress,
     setResyncComplete,
     onBulkEditComplete: () => setSearchBulkEditKey(k => k + 1),
@@ -6058,6 +6070,7 @@ function App() {
     onToggleDislike: () => { if (songPlaying) likeActions.handleToggleDislike(songPlaying); },
     likeTrack: songPlaying,
     icyTitle: streamTitle,
+    liveReconnecting: playback.liveReconnecting,
     showQueue: !queueCollapsed,
     onToggleQueue: handleToggleQueueCollapsed,
     hasSubtitles: !!videoSyncedLyricLines,
@@ -6078,12 +6091,16 @@ function App() {
     onStationSongLike: npBar.onStationSongLike,
   };
 
-  // While a station plays, the info line (mini player included) is the song on
-  // the air and nothing else — the items describe library tracks.
-  const livePlayingInfo = useMemo(
-    () => (livePlaying ? [{ id: "live:title", segments: [{ text: streamTitle ?? "Live" }] }] : null),
-    [livePlaying, streamTitle],
-  );
+  // The playing station's queue row says what is on the air under its name
+  // (utils/liveStream.ts). The bars and the mini player draw their own live
+  // lines from `songPlaying` + `streamTitle` (liveStationLines).
+  // Keyed to the playing entry: while another station is picked and still
+  // connecting, the queue index has moved but this still describes the old one.
+  const liveOnAirKey = livePlaying ? playback.currentTrack?.key ?? null : null;
+  const liveOnAir = useMemo(() => {
+    const line = liveOnAirKey ? liveQueueLine(songPlaying, streamTitle) : null;
+    return liveOnAirKey && line ? { key: liveOnAirKey, line } : null;
+  }, [liveOnAirKey, songPlaying, streamTitle]);
 
   // Object prop for the bar's mini-search panel — memoized on its value
   // members (state, stable between changes) with pinned callback identities,
@@ -6149,7 +6166,7 @@ function App() {
           library.clearDetailSelection();
         }}
         updateBadge={updateBadgeFor(updater.updateState)}
-        collectionAlertLabel={collectionAlert(library.collections)}
+        collectionAlertLabel={collectionAlert(library.collections, displayedResync?.collectionId ?? null)}
         extensionUpdateCount={extensionsHook.updateCount}
         pluginNavItems={plugins.sidebarItems}
         badgeMap={mergedBadgeMap}
@@ -6289,7 +6306,7 @@ function App() {
         // Showcase hides the sync indicator too: it names the collection being
         // synced (a server's URL, typically) and is exactly the transient
         // chrome a scripted capture must not pick up.
-        resyncProgress={showcase ? null : resyncProgress}
+        resyncProgress={showcase ? null : displayedResync}
         resyncComplete={showcase ? null : resyncComplete}
         onNavigateToCollections={() => {
           library.setView("collections");
@@ -6479,7 +6496,7 @@ function App() {
             onboardingProfile={onboardingProfile}
             pluginViews={pluginViewList}
             onOpenPluginView={handleOpenPluginView}
-            indexing={resyncProgress}
+            indexing={displayedResync}
             onAddFolder={handleAddFolder}
             onConnectServer={() => setShowAddServer(true)}
             onBrowseExtensions={() => library.setView("extensions")}
@@ -6669,7 +6686,7 @@ function App() {
               onDismissAlbumArtistHint={dismissAlbumArtistHint}
               checkingConnectionId={collectionActions.checkingConnectionId}
               connectionResult={collectionActions.connectionResult}
-              resyncProgress={resyncProgress}
+              resyncProgress={displayedResync}
               resyncComplete={resyncComplete}
               onEdit={(c) => collectionActions.setEditingCollection(c)}
               onRemove={(c) => collectionActions.setRemoveCollectionConfirm(c)}
@@ -7210,6 +7227,7 @@ function App() {
           debugMode={debugMode}
           mainPlaylistDir={mainPlaylistDir}
           thumbInfo={queueHook.thumbInfo}
+          liveOnAir={liveOnAir}
           resolvingByKey={resolvingByKey}
           loadingPlay={queueHook.loadingPlay}
           playbackWaiting={queueHook.playbackWaiting}
@@ -7270,7 +7288,7 @@ function App() {
                 return [];
               })
             }
-            resyncProgress={resyncProgress}
+            resyncProgress={displayedResync}
             initialProfile={onboardingProfile}
             onClose={handleOnboardingClose}
           />
@@ -7857,6 +7875,7 @@ function App() {
         durationSecs={playback.durationSecs}
         scrobbled={playback.scrobbled}
         icyTitle={streamTitle}
+        liveReconnecting={playback.liveReconnecting}
         likeTrack={songPlaying}
         trackRank={trackRank}
         volume={controlsVolume}
@@ -7920,7 +7939,7 @@ function App() {
         onContextMenu={npBar.onContextMenu}
         onStationSongMenu={npBar.onStationSongMenu}
         onStationSongLike={npBar.onStationSongLike}
-        nowPlayingInfo={livePlayingInfo ?? nowPlayingInfoResolved}
+        nowPlayingInfo={nowPlayingInfoResolved}
         nowPlayingInfoInBar={nowPlayingInfoInBar}
         miniSearch={npBarMiniSearch}
         getAlbumImage={albumImageCache.getImage}

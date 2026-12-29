@@ -65,6 +65,41 @@ describe("usePlayback: live streams", () => {
     expect(result.current.loadingTrack).toBeNull();
   });
 
+  it("says it is reconnecting from a drop until the stream makes progress again", async () => {
+    const { result } = mount();
+    await act(async () => { await result.current.handlePlay(station); });
+    await emit("engine-position", { positionSecs: 60, durationSecs: null });
+    expect(result.current.liveReconnecting).toBe(false);
+    await emit("engine-ended", {});
+    await wait(10);
+    // The replay is open but hasn't been heard yet.
+    expect(mocked.play).toHaveBeenCalledTimes(2);
+    expect(result.current.liveReconnecting).toBe(true);
+    await emit("engine-position", { positionSecs: 1, durationSecs: null });
+    expect(result.current.liveReconnecting).toBe(false);
+  });
+
+  it("stops saying so on Stop, Pause, another play, or giving up", async () => {
+    const other: QueueTrack = { ...station, key: "q:2", path: "https://x.example/a.mp3", title: "Song", is_live: undefined };
+    for (const step of ["stop", "pause", "play", "give up"] as const) {
+      const { result, unmount } = mount();
+      await act(async () => { await result.current.handlePlay(station); });
+      await emit("engine-error", { code: 1, message: "loading failed" });
+      expect(result.current.liveReconnecting).toBe(true);
+      if (step === "stop") act(() => { result.current.handleStop(); });
+      else if (step === "pause") act(() => { result.current.handlePause(); });
+      else if (step === "play") await act(async () => { await result.current.handlePlay(other); });
+      else {
+        for (let i = 0; i < 3; i++) {
+          await wait(40000);
+          await emit("engine-error", { code: 1, message: "loading failed" });
+        }
+      }
+      expect(result.current.liveReconnecting, step).toBe(false);
+      unmount();
+    }
+  });
+
   it("gives up on a station that never plays, with an error and no queue advance", async () => {
     const { result, ended } = mount();
     await act(async () => { await result.current.handlePlay(station); });
