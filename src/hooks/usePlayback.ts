@@ -1110,7 +1110,10 @@ export function usePlayback(
       const stage: TrackFailureStage = handedToEngine
         ? "playback"
         : message === ENGINE_UNAVAILABLE_ERROR ? "engine" : "resolve";
-      surfacePlaybackFailure(message, track, lastPlaySrcRef.current, stage);
+      // Only a source the engine was handed describes this failure: before
+      // that, `lastPlaySrcRef` still holds the PREVIOUS track's URL, and probing
+      // it would blame this track's resolve failure on another server.
+      surfacePlaybackFailure(message, track, handedToEngine ? lastPlaySrcRef.current : null, stage);
     } finally {
       if (pendingPlayRef.current?.generation === generation) pendingPlayRef.current = null;
       // Kept while a live reconnect is being waited for.

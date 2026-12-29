@@ -114,6 +114,27 @@ describe("describePlaybackFailure", () => {
       .toBe("Couldn’t make a secure connection to the server “music.example”");
   });
 
+  it("never blames the source for an audio-output failure", () => {
+    for (const network of [
+      { kind: "http", status: 403 },
+      { kind: "proxyBlocked", vendor: "Zscaler" },
+      { kind: "dns" },
+      { kind: "offline" },
+    ] as const) {
+      expect(describePlaybackFailure(AUDIO_OUTPUT_PLAYBACK_ERROR, true, network, src)).toBe(AUDIO_OUTPUT_PLAYBACK_ERROR);
+    }
+  });
+
+  it("keeps a format failure unless the network explains it (offline, unreachable, a proxy's page)", () => {
+    expect(describePlaybackFailure(FORMAT_PLAYBACK_ERROR, true, { kind: "http", status: 403 }, src)).toBe(FORMAT_PLAYBACK_ERROR);
+    expect(describePlaybackFailure(SUBSONIC_FORMAT_PLAYBACK_ERROR, true, { kind: "timeout" }, src))
+      .toBe(SUBSONIC_FORMAT_PLAYBACK_ERROR);
+    expect(describePlaybackFailure(FORMAT_PLAYBACK_ERROR, true, { kind: "proxyBlocked", vendor: null }, src))
+      .toBe(PROXY_BLOCKED_PLAYBACK_ERROR);
+    expect(describePlaybackFailure(FORMAT_PLAYBACK_ERROR, true, { kind: "offline" }, src)).toBe(OFFLINE_PLAYBACK_ERROR);
+    expect(describePlaybackFailure(FORMAT_PLAYBACK_ERROR, true, { kind: "unreachable" }, src)).toBe(UNREACHABLE_PLAYBACK_ERROR);
+  });
+
   it("goes without a host when the source isn't a URL", () => {
     expect(describePlaybackFailure(base, true, { kind: "refused" }, null)).toBe("The server refused the connection");
     expect(describePlaybackFailure(base, true, { kind: "dns" }, "not a url"))

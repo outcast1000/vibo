@@ -11,14 +11,66 @@
 //! module. The stream itself is never read: a live station answers a range
 //! request with an endless 200, and its headers are all that is needed.
 //!
-//! The request is made the way mpv's FFmpeg makes it, so it meets the same
-//! network: no system proxy, only the `http_proxy` / `no_proxy` environment
-//! variables (FFmpeg reads nothing else), redirects followed.
+//! The request is made the way mpv makes it, so it meets the same network and
+//! the same server: no system proxy, only the `http_proxy` / `no_proxy`
+//! environment variables (FFmpeg reads nothing else), redirects followed, and
+//! the request headers the engine was given for that URL — with mpv's own
+//! `User-Agent: libmpv` when they name none. A signed stream bound to its
+//! resolver's User-Agent answers a bare request with 403, which would blame
+//! the source for what is really a content failure.
+//!
+//! **Only a URL the engine was given can be probed** ([`remember_engine_source`],
+//! called by `engine_play` / `engine_preload`). The answer is exactly what CORS
+//! hides from the webview — a status, or "refused" vs "no such host" — so an
+//! open probe would let any script in the webview, a plugin's included, map
+//! hosts and ports on the local network.
 
 use serde::Serialize;
+use std::collections::{HashMap, VecDeque};
 use std::io::Read;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
+
+/// How many of the engine's recent http sources stay probeable. A failure is
+/// probed right after it happens; this covers a play, its preload and a few
+/// retries with fresh URLs.
+const REMEMBERED_SOURCES: usize = 16;
+
+/// mpv's `user-agent` default in libmpv: what the engine sends when the
+/// resolver named none.
+const MPV_USER_AGENT: &str = "libmpv";
+
+struct GivenSource {
+    url: String,
+    headers: Option<HashMap<String, String>>,
+}
+
+fn given_sources() -> &'static Mutex<VecDeque<GivenSource>> {
+    static GIVEN: OnceLock<Mutex<VecDeque<GivenSource>>> = OnceLock::new();
+    GIVEN.get_or_init(|| Mutex::new(VecDeque::with_capacity(REMEMBERED_SOURCES)))
+}
+
+/// Record an http(s) URL handed to the engine, with the request headers it was
+/// given, so a failure on it can be probed the way mpv asked. Anything else
+/// (a file, a mixtape slice) is ignored.
+pub fn remember_engine_source(url: &str, headers: Option<&HashMap<String, String>>) {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return;
+    }
+    let mut given = given_sources().lock().unwrap_or_else(|e| e.into_inner());
+    given.retain(|g| g.url != url);
+    given.push_back(GivenSource { url: url.to_string(), headers: headers.cloned() });
+    while given.len() > REMEMBERED_SOURCES {
+        given.pop_front();
+    }
+}
+
+/// The headers the engine was given for `url` — `None` when the engine was
+/// never given it.
+fn given_headers(url: &str) -> Option<Option<HashMap<String, String>>> {
+    let given = given_sources().lock().unwrap_or_else(|e| e.into_inner());
+    given.iter().rev().find(|g| g.url == url).map(|g| g.headers.clone())
+}
 
 /// What the source's network answered.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -49,8 +101,8 @@ pub enum StreamProbe {
 }
 
 /// Products whose name in a response means the answer is the proxy's own
-/// page, not the source's. Matched in lowercased header values and (for the
-/// distinctive ones) in a short HTML body. The first spelling is shown.
+/// page, not the source's. Matched in the lowercased `Server` header and (for
+/// the distinctive ones) in a short HTML body. The first spelling is shown.
 const PROXY_VENDORS: &[(&str, &[&str], bool)] = &[
     // (shown name, spellings, also matched in the body)
     ("Zscaler", &["zscaler"], true),
@@ -62,8 +114,8 @@ const PROXY_VENDORS: &[(&str, &[&str], bool)] = &[
     ("Palo Alto Networks", &["palo alto networks", "pan-os"], true),
     ("Sophos", &["sophos"], true),
     ("Barracuda", &["barracuda"], true),
-    // A Squid cache names itself in Server / Via; its name in a page proves
-    // nothing (a page can be about anything called squid).
+    // A Squid cache names itself in `Server` on its own pages; its name in a
+    // page proves nothing (a page can be about anything called squid).
     ("Squid", &["squid"], false),
 ];
 
@@ -79,17 +131,23 @@ fn vendor_in(text: &str, in_body: bool) -> Option<&'static str> {
         .map(|(name, _, _)| *name)
 }
 
-/// The proxy a response's headers name: in `Server` / `Via`, or in the name or
-/// value of a vendor's own `X-…` header (`X-Zscaler-Transaction-Id`).
+/// Headers only a proxy's *own* error carries (not ones it adds to every
+/// answer it relays).
+const PROXY_ERROR_HEADERS: &[(&str, &str)] = &[("x-squid-error", "Squid")];
+
+/// The proxy a response's headers say produced it: its `Server` header, or an
+/// error header only that proxy's own pages carry (`X-Squid-Error`).
+///
+/// Never `Via`, nor a vendor's other `X-…` headers: a forward proxy adds those
+/// to every answer it relays (`Via: 1.1 proxy (squid/5.7)`, `X-BlueCoat-Via`),
+/// so a full station's 403 or a dead one's 404 would read as a firewall block.
 fn vendor_in_headers(headers: &[(String, String)]) -> Option<&'static str> {
     headers.iter().find_map(|(name, value)| {
         let name = name.to_ascii_lowercase();
-        if name == "server" || name == "via" {
+        if name == "server" {
             vendor_in(&value.to_ascii_lowercase(), false)
-        } else if name.starts_with("x-") {
-            vendor_in(&name, false)
         } else {
-            None
+            PROXY_ERROR_HEADERS.iter().find(|(h, _)| *h == name).map(|(_, vendor)| *vendor)
         }
     })
 }
@@ -227,17 +285,44 @@ fn describe(probe: &StreamProbe) -> String {
     }
 }
 
-/// Ask `url` (http or https) what is wrong. Blocking: up to ~6 s.
+/// The probe's request: the engine's headers for the source (CR/LF-bearing
+/// values dropped, as `http_headers` does for mpv), mpv's User-Agent when they
+/// name none, and a two-byte range.
+fn request(
+    client: &reqwest::blocking::Client,
+    url: reqwest::Url,
+    headers: Option<&HashMap<String, String>>,
+) -> reqwest::blocking::RequestBuilder {
+    let mut req = client.get(url).header(reqwest::header::RANGE, "bytes=0-1");
+    let mut has_agent = false;
+    for (name, value) in headers.into_iter().flatten() {
+        let (Ok(name), Ok(value)) = (
+            reqwest::header::HeaderName::from_bytes(name.as_bytes()),
+            reqwest::header::HeaderValue::from_str(value),
+        ) else {
+            continue;
+        };
+        has_agent |= name == reqwest::header::USER_AGENT;
+        req = req.header(name, value);
+    }
+    if !has_agent {
+        req = req.header(reqwest::header::USER_AGENT, MPV_USER_AGENT);
+    }
+    req
+}
+
+/// Ask `url` (http or https, one the engine was given) what is wrong. Blocking: up to ~6 s.
 pub fn probe(url: &str) -> Result<StreamProbe, String> {
     let parsed = reqwest::Url::parse(url).map_err(|_| "Not a URL".to_string())?;
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err("Only http and https sources can be probed".into());
     }
+    let headers = given_headers(url).ok_or_else(|| "Not a source the playback engine was given".to_string())?;
     let shown = shown_host(&parsed);
     let Some(client) = client() else {
         return Ok(StreamProbe::Other);
     };
-    let result = match client.get(parsed).header(reqwest::header::RANGE, "bytes=0-1").send() {
+    let result = match request(client, parsed, headers.as_ref()).send() {
         Ok(mut resp) => {
             let status = resp.status().as_u16();
             let headers: Vec<(String, String)> = resp
@@ -290,14 +375,24 @@ mod tests {
     }
 
     #[test]
-    fn a_vendor_header_alone_names_the_proxy() {
-        let headers = h(&[("X-Zscaler-Transaction-Id", "abc"), ("Content-Type", "application/json")]);
-        assert_eq!(
-            classify_response(403, &headers, ""),
-            StreamProbe::ProxyBlocked { vendor: Some("Zscaler".into()) }
-        );
-        let via = h(&[("Via", "1.1 proxy.corp (squid/5.7)")]);
-        assert_eq!(classify_response(403, &via, ""), StreamProbe::ProxyBlocked { vendor: Some("Squid".into()) });
+    fn a_proxy_error_header_names_the_proxy() {
+        let headers = h(&[("X-Squid-Error", "ERR_ACCESS_DENIED 0"), ("Content-Type", "text/plain")]);
+        assert_eq!(classify_response(403, &headers, ""), StreamProbe::ProxyBlocked { vendor: Some("Squid".into()) });
+    }
+
+    #[test]
+    fn a_station_error_relayed_by_a_proxy_is_the_station() {
+        // A forward proxy stamps every answer it passes on. The station's own
+        // 403 (full) or 404 (gone) must keep its status, not become a block.
+        let relayed = h(&[
+            ("Content-Type", "text/html"),
+            ("Server", "Icecast 2.4.4"),
+            ("Via", "1.1 proxy.corp (squid/5.7)"),
+            ("X-BlueCoat-Via", "abc123"),
+            ("X-Zscaler-Transaction-Id", "xyz"),
+        ]);
+        assert_eq!(classify_response(403, &relayed, "<b>Too many clients</b>"), StreamProbe::Http { status: 403 });
+        assert_eq!(classify_response(404, &relayed, ""), StreamProbe::Http { status: 404 });
     }
 
     #[test]
@@ -390,12 +485,45 @@ mod tests {
         assert_eq!(shown_host(&plain), "s3.yesstreaming.net:80");
     }
 
+    #[test]
+    fn only_a_source_the_engine_was_given_can_be_probed() {
+        let url = "http://probe-test.invalid/never-given";
+        assert!(probe(url).unwrap_err().contains("engine"), "no request is made for it");
+        assert!(given_headers(url).is_none());
+        let headers: HashMap<String, String> = [("User-Agent".to_string(), "Resolver/1.0".to_string())].into();
+        remember_engine_source("http://probe-test.invalid/given", Some(&headers));
+        assert_eq!(given_headers("http://probe-test.invalid/given"), Some(Some(headers)));
+        // Files and slices are never remembered.
+        remember_engine_source("/music/a.flac", None);
+        assert!(given_headers("/music/a.flac").is_none());
+    }
+
+    #[test]
+    fn the_request_carries_the_engines_headers_or_mpvs_agent() {
+        let client = reqwest::blocking::Client::new();
+        let url = reqwest::Url::parse("https://cdn.example/stream").unwrap();
+        let bound: HashMap<String, String> = [
+            ("User-Agent".to_string(), "Resolver/1.0".to_string()),
+            ("Referer".to_string(), "https://site.example/".to_string()),
+            ("X-Bad".to_string(), "a\r\nInjected: yes".to_string()),
+        ]
+        .into();
+        let req = request(&client, url.clone(), Some(&bound)).build().unwrap();
+        assert_eq!(req.headers()["user-agent"], "Resolver/1.0");
+        assert_eq!(req.headers()["referer"], "https://site.example/");
+        assert_eq!(req.headers()["range"], "bytes=0-1");
+        assert!(req.headers().get("x-bad").is_none(), "a CR/LF value is dropped");
+        let bare = request(&client, url, None).build().unwrap();
+        assert_eq!(bare.headers()["user-agent"], MPV_USER_AGENT);
+    }
+
     /// Probe a real source from this machine:
     /// `STREAM_PROBE_URL=http://… cargo test --lib probe_a_real_url -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn probe_a_real_url() {
         let url = std::env::var("STREAM_PROBE_URL").expect("set STREAM_PROBE_URL");
+        remember_engine_source(&url, None);
         println!("{:?}", probe(&url));
     }
 

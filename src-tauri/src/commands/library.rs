@@ -379,8 +379,8 @@ pub async fn local_file_status(
 /// Why a remote source couldn't be opened — a proxy's block, an HTTP error, a
 /// name that doesn't resolve, a timeout (`stream_probe`). Asked after a remote
 /// track fails to play, so the error names the cause instead of "couldn't be
-/// opened". Answers a class only, never the response; the webview could already
-/// reach the same URL with `fetch`, it just couldn't read the answer.
+/// opened". Answers a class only, never the response, and only for a URL the
+/// playback engine was given (the answer is what CORS hides from the webview).
 #[tauri::command]
 pub async fn probe_stream_source(url: String) -> Result<crate::stream_probe::StreamProbe, String> {
     super::run_blocking(move || crate::stream_probe::probe(&url)).await

@@ -112,6 +112,13 @@ export function httpPlaybackError(status: number): string {
 // outranks the engine's diagnosis, since a stream that can't be reached — or
 // that a proxy refused — is reported as a load failure too. `src` is the URL
 // the engine was given; it names the host in the sentence.
+//
+// Only a diagnosis the network could explain is replaced. An audio-output
+// failure is about this machine's device, never the source. A format failure
+// means the source answered with something: only offline / unreachable (as
+// before) or a proxy's own page (a "caution" interstitial is a 200 HTML page,
+// which mpv reads as a bad format) outrank it — a 403 from a later re-request
+// of a one-shot URL does not.
 export function describePlaybackFailure(
   base: string,
   isRemote: boolean,
@@ -119,6 +126,13 @@ export function describePlaybackFailure(
   src?: string | null,
 ): string {
   if (!isRemote) return base;
+  if (base === AUDIO_OUTPUT_PLAYBACK_ERROR) return base;
+  if (isFormatPlaybackError(base)) {
+    if (network.kind === "offline") return OFFLINE_PLAYBACK_ERROR;
+    if (network.kind === "unreachable") return UNREACHABLE_PLAYBACK_ERROR;
+    if (network.kind === "proxyBlocked") return PROXY_BLOCKED_PLAYBACK_ERROR;
+    return base;
+  }
   const host = sourceHost(src);
   const server = host ? `the server “${host}”` : "the server";
   const Server = host ? `The server “${host}”` : "The server";
