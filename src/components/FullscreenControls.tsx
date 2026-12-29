@@ -4,7 +4,7 @@ import { formatDuration } from "../utils";
 import { usePlaybackPosition } from "../playback/positionStore";
 import { useIdleVisibility } from "../hooks/useIdleVisibility";
 import { SeekLadder, SeekHoverBubble, SeekMarkers, seekHoverAt, hasFilmstrip, type SeekHover } from "./SeekSurface";
-import { StationTimelineBubble, useStationHover, type StationEarlierMenu, type StationSongLike, type StationSongMenu } from "./StationTimeline";
+import { StationTimelineBubble, useStationHover, type StationSongLike, type StationSongMenu } from "./StationTimeline";
 import type { SeekMarker } from "../utils/seekMarkers";
 import { TransportButtons, VolumeControl } from "./TransportControls";
 import type { EqControls } from "./EqButton";
@@ -90,8 +90,6 @@ interface FullscreenControlsProps {
   onStationSongMenu?: StationSongMenu;
   /** A song on a live station's timeline: like or unlike it (its heart). */
   onStationSongLike?: StationSongLike;
-  /** A live station: the menu of the titles that left its timeline. */
-  onStationEarlierMenu?: StationEarlierMenu;
   /**
    * This is a live fullscreen presentation. Both fullscreens are WINDOW
    * fullscreen — the audio / visualizer overlay (see AudioFullscreen) and video
@@ -112,7 +110,7 @@ export function FullscreenControls({
   onPause, onStop, onNext, onPrevious,
   onSeek, onVolume, onMute,
   onToggleLike, onToggleDislike, onToggleFullscreen, showQueue, onToggleQueue, hasSubtitles, subtitlesOn, onToggleSubtitles, onNavigateToArtistByName, onNavigateToAlbumByName,
-  eq, bitPerfect = null, playerBarPins, onPlayerBarPinsChange, resolvedSource = null, onShowSourceInFolder, onContextMenu, onStationSongMenu, onStationSongLike, onStationEarlierMenu,
+  eq, bitPerfect = null, playerBarPins, onPlayerBarPinsChange, resolvedSource = null, onShowSourceInFolder, onContextMenu, onStationSongMenu, onStationSongLike,
   active = false,
 }: FullscreenControlsProps) {
   // Subscribed here (not passed from App) so the ~4 Hz position tick — and the
@@ -205,7 +203,6 @@ export function FullscreenControls({
           live={!!currentTrack?.is_live}
           onStationSongMenu={onStationSongMenu}
           onStationSongLike={onStationSongLike}
-          onStationEarlierMenu={onStationEarlierMenu}
           onStationHover={onStationHover}
         />
         <SeekMarkers markers={seekMarkers} durationSecs={durationSecs} />

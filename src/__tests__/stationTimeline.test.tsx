@@ -7,7 +7,7 @@ import {
   KEEP_ENTRIES, KEEP_SECS, TIMELINE_PX_PER_SEC, TITLE_GRACE_SECS, entrySpan, followStation, layoutTimeline, hearSeconds as hearSecondsAt, hearTitle, heardBetween,
   openTimeline, setStationTitle, useStationTimeline, withdrawTitle, type StationTimeline as Timeline,
 } from "../utils/stationTimeline";
-import { StationTimeline, StationTimelineBubble, describeEarlier, describeHeard } from "../components/StationTimeline";
+import { StationTimeline, StationTimelineBubble, describeHeard } from "../components/StationTimeline";
 import { SeekLadder } from "../components/SeekSurface";
 import { setPlaybackPosition } from "../playback/positionStore";
 import { resetStreamVerdicts, setStreamVerdict } from "../utils/streamVerdicts";
@@ -299,54 +299,78 @@ describe("the earlier chip", () => {
     t = hearSeconds(title(t, "The Morning Show", T0 + 120_000), 60);
     return hearSeconds(title(t, "Moby - Two", T0 + 180_000), 16 * 60);
   };
+  const chip = () => screen.getByLabelText("2 earlier on this station");
+  const panel = () => screen.queryByRole("dialog", { name: "Earlier on this station" });
 
   it("isn't there while everything fits", () => {
-    render(<StationTimeline timeline={hearSeconds(title(openTimeline(T0), "Air - One"), 60)} onEarlierMenu={() => {}} />);
+    render(<StationTimeline timeline={hearSeconds(title(openTimeline(T0), "Air - One"), 60)} onSongMenu={() => {}} />);
     expect(screen.queryByText(/earlier/)).toBeNull();
   });
 
-  it("counts what left the bar and opens its menu, newest first, without reaching the bar", () => {
-    const onEarlierMenu = vi.fn();
-    const bar = vi.fn();
-    render(<div onClick={bar} onContextMenu={bar}><StationTimeline timeline={timeline()} onSongMenu={() => {}} onEarlierMenu={onEarlierMenu} /></div>);
-    const chip = screen.getByLabelText("2 earlier on this station: menu");
-    expect(chip.textContent).toBe("\u2039 2 earlier");
-    fireEvent.click(chip, { detail: 1, clientX: 5, clientY: 6 });
-    fireEvent.contextMenu(chip, { clientX: 7, clientY: 8 });
-    expect(onEarlierMenu.mock.calls.map(([entries, at]) => [entries.map((e: { text: string }) => e.text), at])).toEqual([
-      [["The Morning Show", "Air - One"], { x: 5, y: 6 }],
-      [["The Morning Show", "Air - One"], { x: 7, y: 8 }],
-    ]);
-    expect(bar).not.toHaveBeenCalled();
-    // Their blocks are gone from the bar.
+  it("counts what left the bar, and takes their blocks off it", () => {
+    render(<StationTimeline timeline={timeline()} onSongMenu={() => {}} />);
+    expect(chip().textContent).toBe("\u2039 2 earlier");
     expect(screen.queryByLabelText("Air - One: song menu")).toBeNull();
     expect(screen.queryByText("The Morning Show")).toBeNull();
   });
 
-  it("starts a sliding block's content where it comes into sight, fitting what shows", () => {
-    // Air: 80 px wide, 40 px past the edge — room for its note, not its name.
-    let t = hearSeconds(title(openTimeline(T0), "Air - One"), 120);
-    t = hearSeconds(title(t, "Moby - Two"), 14 * 60);
-    render(<StationTimeline timeline={t} onSongMenu={() => {}} />);
-    const main = screen.getByLabelText("Air - One: song menu") as HTMLElement;
-    expect(main.style.left).toBe("40px");
-    expect(main.querySelector(".station-mark")).not.toBeNull();
-    expect(screen.queryByText("One")).toBeNull();
+  it("opens a list of them, newest first, and closes it by \u00d7, Escape or the chip", () => {
+    const bar = vi.fn();
+    render(<div onClick={bar} onContextMenu={bar}><StationTimeline timeline={timeline()} onSongMenu={() => {}} /></div>);
+    expect(panel()).toBeNull();
+    fireEvent.click(chip(), { detail: 1 });
+    const rows = panel()!.querySelectorAll("li");
+    expect([...rows].map((r) => r.querySelector(".station-earlier-text")!.textContent)).toEqual(["The Morning Show", "OneAir"]);
+    expect(rows[0].querySelector(".station-earlier-heard")!.textContent).toBe("1:00");
+    expect(chip().getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(screen.getByLabelText("Close"));
+    expect(panel()).toBeNull();
+    fireEvent.click(chip(), { detail: 1 });
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(panel()).toBeNull();
+    fireEvent.click(chip(), { detail: 1 });
+    fireEvent.click(chip(), { detail: 1 });
+    expect(panel()).toBeNull();
+    // None of it reached the bar.
+    expect(bar).not.toHaveBeenCalled();
   });
 
-  it("opens on Space, marked handled so the app doesn't pause", () => {
-    const onEarlierMenu = vi.fn();
-    render(<StationTimeline timeline={timeline()} onEarlierMenu={onEarlierMenu} />);
-    expect(fireEvent.keyDown(screen.getByLabelText("2 earlier on this station: menu"), { key: " " })).toBe(false);
-    expect(onEarlierMenu).toHaveBeenCalledTimes(1);
+  it("opens a song's own menu from its row, and nothing from a row that isn't a song", () => {
+    const onSongMenu = vi.fn();
+    const bar = vi.fn();
+    render(<div onContextMenu={bar}><StationTimeline timeline={timeline()} onSongMenu={onSongMenu} /></div>);
+    fireEvent.click(chip(), { detail: 1 });
+    fireEvent.click(screen.getByLabelText("Air - One: song menu"), { detail: 1, clientX: 30, clientY: 40 });
+    fireEvent.contextMenu(screen.getByLabelText("Air - One: song menu"), { clientX: 31, clientY: 41 });
+    const song = { artistName: "Air", title: "One" };
+    expect(onSongMenu.mock.calls).toEqual([[song, { x: 30, y: 40 }], [song, { x: 31, y: 41 }]]);
+    fireEvent.contextMenu(screen.getByText("The Morning Show"));
+    expect(onSongMenu).toHaveBeenCalledTimes(2);
+    expect(bar).not.toHaveBeenCalled();
   });
 
-  it("names each row by when it started, a liked song with a heart", () => {
-    const [air, show] = timeline().entries;
-    const at = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    expect(describeEarlier(air, true)).toBe(`${at(T0)} \u00b7 \u2665 Air \u2013 One`);
-    expect(describeEarlier(air, false)).toBe(`${at(T0)} \u00b7 Air \u2013 One`);
-    expect(describeEarlier(show, false)).toBe(`${at(T0 + 120_000)} \u00b7 The Morning Show`);
+  it("likes from a row's heart", () => {
+    const onSongLike = vi.fn();
+    render(<StationTimeline timeline={timeline()} onSongMenu={() => {}} onSongLike={onSongLike} />);
+    fireEvent.click(chip(), { detail: 1 });
+    fireEvent.click(screen.getByLabelText("Like Air - One"));
+    expect(onSongLike).toHaveBeenCalledWith({ artistName: "Air", title: "One" });
+  });
+
+  it("opens on Space, marked handled so the app doesn't pause, and focuses the first song", () => {
+    render(<StationTimeline timeline={timeline()} onSongMenu={() => {}} />);
+    expect(fireEvent.keyDown(chip(), { key: " " })).toBe(false);
+    expect(panel()).not.toBeNull();
+    expect(document.activeElement).toBe(screen.getByLabelText("Air - One: song menu"));
+  });
+
+  it("keeps the list live as more slides off", () => {
+    const { rerender } = render(<StationTimeline timeline={timeline()} onSongMenu={() => {}} />);
+    fireEvent.click(chip(), { detail: 1 });
+    expect(panel()!.querySelectorAll("li")).toHaveLength(2);
+    rerender(<StationTimeline timeline={hearSeconds(title(timeline(), "Portishead - Roads"), 30 * 60)} onSongMenu={() => {}} />);
+    expect(screen.getByLabelText("3 earlier on this station")).not.toBeNull();
+    expect(panel()!.querySelectorAll("li")).toHaveLength(3);
   });
 });
 
