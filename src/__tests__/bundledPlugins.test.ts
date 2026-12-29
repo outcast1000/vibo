@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 // @ts-expect-error — plain .mjs dev script, no type declarations
-import { BUNDLED_FILES, checkBundledCopy, compareVersions, parseLatestTag, updateUrlFor } from "../../scripts/lib/bundledPlugins.mjs";
+import { BUNDLED_FILES, appMeetsMinVersion, checkBundledCopy, compareVersions, parseLatestTag, updateUrlFor } from "../../scripts/lib/bundledPlugins.mjs";
 // @ts-expect-error — plain .mjs dev script, no type declarations
 import { verifyDir } from "../../scripts/plugin-signing.mjs";
 
@@ -53,5 +53,16 @@ describe("bundled plugin helpers", () => {
     expect(compareVersions("1.7.0", "1.10.0")).toBe(-1);
     expect(compareVersions("1.7.0", "1.7.0")).toBe(0);
     expect(compareVersions("2.0.0", "1.9.9")).toBe(1);
+  });
+
+  it("checks minAppVersion by x.y.z only, like the host", () => {
+    // The false "needs app 1.0.104" on PR #158: a beta main read as older.
+    expect(appMeetsMinVersion("1.0.128-beta.14", "1.0.104")).toBe(true);
+    expect(appMeetsMinVersion("1.0.104", "1.0.104")).toBe(true);
+    expect(appMeetsMinVersion("1.0.104-beta.1", "1.0.104")).toBe(true);
+    expect(appMeetsMinVersion("1.0.103", "1.0.104")).toBe(false);
+    expect(appMeetsMinVersion("1.0.99-beta.3", "1.0.104")).toBe(false);
+    expect(appMeetsMinVersion("1.1.0", "1.0.200")).toBe(true);
+    expect(appMeetsMinVersion("v1.0.104", "1.0.104")).toBe(true);
   });
 });
