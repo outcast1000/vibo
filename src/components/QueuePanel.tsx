@@ -393,9 +393,10 @@ interface QueuePanelProps {
   debugMode?: boolean;
   mainPlaylistDir: string | null;
   thumbInfo: Record<string, ThumbInfo>;
-  /** What the playing live station has on the air, for its row's second
-   *  line (`liveQueueLine`); null when no station plays or it names nothing. */
-  liveOnAir?: LiveQueueLine | null;
+  /** What the playing live station (`key`, the playing entry) has on the
+   *  air, for its row's second line (`liveQueueLine`); null when no station
+   *  plays or it names nothing. */
+  liveOnAir?: { key: string; line: LiveQueueLine } | null;
   /** What each entry's resolver walk is asking right now, keyed by
    *  QueueTrack.key — the row's spinner and "Trying X…" line. */
   resolvingByKey?: Record<string, ResolvingStatus>;
@@ -1215,7 +1216,7 @@ export function QueuePanel({
             onToggleLike={rowToggleLike}
             onToggleDislike={rowToggleDislike}
             onOpenEntity={canOpenEntity ? rowOpenEntity : null}
-            liveLine={i === queueIndex && t.is_live ? liveOnAir : null}
+            liveLine={liveOnAir && t.key === liveOnAir.key ? liveOnAir.line : null}
           />
         ))}
         {queue.length === 0 && !switching && (

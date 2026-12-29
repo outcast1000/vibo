@@ -1094,6 +1094,8 @@ export function usePlayback(
         reconnectLive(track, e instanceof Error ? e.message : String(e));
         return;
       }
+      // Not a reconnect any more: the failure is reported below.
+      setLiveReconnecting(false);
       // A session still open here belongs to the previous track (this one never
       // opened) — it would otherwise keep playing underneath the error modal.
       if (nativeSessionRef.current) {

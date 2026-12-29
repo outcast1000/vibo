@@ -706,7 +706,9 @@ export const NowPlayingBar = memo(function NowPlayingBar({
                       enabled resolving for this track — a static, clickable
                       Artist · Album line. A live station has its own fixed line
                       (`liveStationLines`): "Artist · Station" under a song,
-                      "Live radio · <text>" (muted) or "Live radio" otherwise. */}
+                      "Live radio · <text>" (muted) or "Live radio" otherwise.
+                      A plain web stream not flagged live still shows its
+                      stream title here, as it always did. */}
                   {live ? (
                     <span className="now-artist-album" title={liveSecondLine(live)}>
                       <LiveSubtitle
@@ -716,6 +718,10 @@ export const NowPlayingBar = memo(function NowPlayingBar({
                         linkClassName="now-link"
                         onNavigateToArtistByName={onNavigateToArtistByName}
                       />
+                    </span>
+                  ) : icyTitle ? (
+                    <span className="now-artist-album" title={icyTitle}>
+                      <span className="slide-text-enter" key={icyTitle}>{icyTitle}</span>
                     </span>
                   ) : nowPlayingInfoInBar && nowPlayingInfo.length > 0 ? (
                     <NowPlayingInfoCycler

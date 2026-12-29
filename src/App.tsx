@@ -1311,10 +1311,11 @@ function App() {
     pluginNames: plugins.pluginNames,
     // The cycler renders in the mini player, and in the full bar when the
     // user has it there — but not while a fullscreen covers the bar, nor while
-    // a live station plays (its line is fixed — liveStationLines). See the
+    // a live station plays (its line is fixed — liveStationLines), nor in the
+    // full bar while a plain web stream's title takes its slot. See the
     // hook's doc.
     cyclerVisible: !livePlaying && (mini.miniMode
-      || (nowPlayingInfoInBar && !audioFullscreen && !playback.nativeFullscreen)),
+      || (nowPlayingInfoInBar && !audioFullscreen && !playback.nativeFullscreen && !streamTitle)),
     lyricsOffsetSecs,
     playerDurationSecs: playback.durationSecs,
   });
@@ -6068,10 +6069,13 @@ function App() {
   // The playing station's queue row says what is on the air under its name
   // (utils/liveStream.ts). The bars and the mini player draw their own live
   // lines from `songPlaying` + `streamTitle` (liveStationLines).
-  const liveOnAir = useMemo(
-    () => (livePlaying ? liveQueueLine(songPlaying, streamTitle) : null),
-    [livePlaying, songPlaying, streamTitle],
-  );
+  // Keyed to the playing entry: while another station is picked and still
+  // connecting, the queue index has moved but this still describes the old one.
+  const liveOnAirKey = livePlaying ? playback.currentTrack?.key ?? null : null;
+  const liveOnAir = useMemo(() => {
+    const line = liveOnAirKey ? liveQueueLine(songPlaying, streamTitle) : null;
+    return liveOnAirKey && line ? { key: liveOnAirKey, line } : null;
+  }, [liveOnAirKey, songPlaying, streamTitle]);
 
   // Object prop for the bar's mini-search panel — memoized on its value
   // members (state, stable between changes) with pinned callback identities,
