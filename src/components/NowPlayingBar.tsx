@@ -18,7 +18,7 @@ import type { PlayerBarPins } from "../utils/playerBarPins";
 import { BIT_PERFECT_VOLUME_REASON } from "../utils/bitPerfect";
 import type { EqClipProtection, EqMode } from "../eqPresets";
 import { SeekLadder, SeekHoverBubble, SeekMarkers, seekHoverAt, hasFilmstrip, type SeekHover } from "./SeekSurface";
-import { StationTimelineBubble, useStationHover, type StationSongMenu } from "./StationTimeline";
+import { StationTimelineBubble, useStationHover, type StationSongLike, type StationSongMenu } from "./StationTimeline";
 import type { SeekMarker } from "../utils/seekMarkers";
 import { TransportButtons, VolumeControl } from "./TransportControls";
 import { BufferingChip } from "./BufferingChip";
@@ -189,6 +189,8 @@ interface NowPlayingBarProps {
   onContextMenu: (e: React.MouseEvent) => void;
   /** A song on a live station's timeline: open its menu. */
   onStationSongMenu?: StationSongMenu;
+  /** A song on a live station's timeline: like or unlike it (its heart). */
+  onStationSongLike?: StationSongLike;
   nowPlayingInfo: NowPlayingInfoResolved[];
   /** Full bar: show the cycling info line in place of the static Artist · Album
    *  line (Settings → Playback → Now playing info → Show in player bar). */
@@ -241,6 +243,7 @@ export const NowPlayingBar = memo(function NowPlayingBar({
   playbackError, resolvedSource, onShowSourceInFolder, loadingTrack, loadingPlay = null, playbackWaiting = false, onCancelLoadingPlay, onSkipError, bitPerfect = null, playerBarPins, onPlayerBarPinsChange,
   onContextMenu,
   onStationSongMenu,
+  onStationSongLike,
   nowPlayingInfo,
   nowPlayingInfoInBar,
   miniSearch,
@@ -630,6 +633,7 @@ export const NowPlayingBar = memo(function NowPlayingBar({
               bufferedPct={bufferedPct}
               live={!!currentTrack?.is_live}
               onStationSongMenu={onStationSongMenu}
+              onStationSongLike={onStationSongLike}
               onStationHover={onStationHover}
             />
             <SeekMarkers markers={seekMarkers} durationSecs={durationSecs} />

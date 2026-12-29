@@ -48,9 +48,10 @@ import { useUiContext } from "./hooks/useUiContext";
 import { isEqPanelOpen, setEqPanelOpen } from "./utils/uiRemote";
 import { getHeroEffectModeSnapshot, setHeroEffectMode } from "./heroEffectMode";
 import { type StreamResolver, createLibraryStreamResolver } from "./streamResolvers";
-import { isLiveTrack, liveNowPlayingDisplay, liveQueueLine, parseStreamSong, playingSong, rememberStreamTitle, streamSongTrack, type RememberedStreamTitle, type StreamSong } from "./utils/liveStream";
+import { isLiveTrack, liveNowPlayingDisplay, liveQueueLine, parseStreamSong, playingSong, rememberStreamTitle, stationSongTrack, type RememberedStreamTitle, type StreamSong } from "./utils/liveStream";
 import { followLiveWaveform, setLiveWaveformStation } from "./waveform/liveWaveform";
 import { followStation, setStationTitle } from "./utils/stationTimeline";
+import { forgetStationLibrary } from "./utils/stationLibrary";
 import { useStreamVerdicts } from "./utils/streamVerdicts";
 import type { MenuAnchor } from "./components/StationTimeline";
 import { BUILTIN_PRESETS, presetForGains } from "./eqPresets";
@@ -2010,6 +2011,11 @@ function App() {
     setLibraryRevision(k => k + 1);
     store.set("homeLibraryChangedAt", Date.now()).catch((e) => console.error("Failed to record library change for Home:", e));
   };
+  // A station timeline's "in your library" badges were asked of the library as
+  // it was: a scan or a download may have changed the answer.
+  useEffect(() => {
+    if (libraryRevision > 0) forgetStationLibrary();
+  }, [libraryRevision]);
   // Bumped when plays were deleted from outside the History view (the control
   // API); the view patches its own deletions in place.
   const [historyReloadKey, setHistoryReloadKey] = useState(0);
@@ -5965,8 +5971,12 @@ function App() {
     // may not be), so disliking it skips nothing, and only "Play this song"
     // leaves the station — which stays in the queue, one Previous away.
     onStationSongMenu: (song: StreamSong, at: MenuAnchor) => {
-      const t = streamSongTrack(song, `station-song:${song.artistName}\n${song.title}`);
+      const t = stationSongTrack(song);
+      // The quick like, for blocks too narrow for a heart: never dislikes
+      // (that is Rating ▸ below).
+      const liked = trackLikeStore.lookup(song.title, song.artistName) === 1;
       showNativeMenu(at.x, at.y, [
+        { kind: "item", text: liked ? "Unlike" : "Like", action: () => { void likeActions.handleToggleLike(t); } },
         { kind: "item", text: "Play this song", action: () => {
           playableByName(song.title, song.artistName)
             .then(({ track }) => { queueHook.insertNextAndPlay(track); })
@@ -5981,6 +5991,10 @@ function App() {
         { kind: "separator" },
         ...songMenuSpecs(t, { durationSecs: null }),
       ]);
+    },
+    // A song block's heart on a live station's timeline.
+    onStationSongLike: (song: StreamSong) => {
+      void likeActions.handleToggleLike(stationSongTrack(song));
     },
     onMiniSearchQueryChange: miniSearch.setQuery,
     onMiniSearchKeyDown: miniSearch.handleKeyDown,
@@ -6064,6 +6078,7 @@ function App() {
     // The docked bar's right-click menu (not mini mode here, so no mini rows).
     onContextMenu: npBar.onContextMenu,
     onStationSongMenu: npBar.onStationSongMenu,
+    onStationSongLike: npBar.onStationSongLike,
   };
 
   // The playing station's queue row says what is on the air under its name
@@ -7913,6 +7928,7 @@ function App() {
         onSkipError={npBar.onSkipError}
         onContextMenu={npBar.onContextMenu}
         onStationSongMenu={npBar.onStationSongMenu}
+        onStationSongLike={npBar.onStationSongLike}
         nowPlayingInfo={nowPlayingInfoResolved}
         nowPlayingInfoInBar={nowPlayingInfoInBar}
         miniSearch={npBarMiniSearch}
