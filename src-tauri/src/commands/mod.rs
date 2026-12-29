@@ -293,6 +293,41 @@ pub fn emit_track_added<R: tauri::Runtime>(app: &AppHandle<R>, db: &Database, tr
     }
 }
 
+/// Record a collection sync that failed: its `last_sync_error` (the red dot
+/// and the sidebar alert) and the `sync-error` event. Every sync path —
+/// local scan, Subsonic, Jellyfin, manifest, first sync and resync — goes
+/// through here.
+///
+/// **Not while the app is quitting** (issue #168): a sync still running when
+/// the user quits keeps going until the process ends, and whatever fails in
+/// that window (a request cut off by the teardown) is the quit, not the
+/// server. It is logged as interrupted and nothing is recorded, so the
+/// collection keeps its last real sync time: with auto-update on, the
+/// scheduler runs it when it is next due; with it off, nothing does until the
+/// user resyncs (owner decision: an interrupted sync leaves nothing behind).
+/// A partial Subsonic or Jellyfin sync pruned nothing (it prunes only from a
+/// complete view), so the library is left as it was plus whatever arrived.
+pub(crate) fn record_sync_failure(db: &Database, app: &AppHandle, collection_id: i64, error: &str) {
+    record_sync_failure_with(db, collection_id, error, || {
+        let _ = app.emit("sync-error", serde_json::json!({ "collectionId": collection_id, "error": error }));
+    });
+}
+
+/// `record_sync_failure` with the event as a closure, so the decision is
+/// testable without an `AppHandle`. Returns whether the failure was recorded.
+fn record_sync_failure_with(db: &Database, collection_id: i64, error: &str, emit: impl FnOnce()) -> bool {
+    if crate::quit_handshake::is_quitting() {
+        log::info!("Sync of collection {} interrupted by quit: {}", collection_id, error);
+        return false;
+    }
+    log::error!("Sync failed for collection {}: {}", collection_id, error);
+    if let Err(e) = db.update_collection_sync_error(collection_id, error) {
+        log::error!("Failed to record the sync error of collection {}: {}", collection_id, e);
+    }
+    emit();
+    true
+}
+
 /// `full` (local collections only) bypasses the scanner's mtime fast path so
 /// every file's tags are re-read — the user's "Full rescan". Subsonic/manifest
 /// resyncs already re-fetch everything server-side, so they ignore it.
@@ -348,8 +383,7 @@ pub fn run_collection_resync(
                         // indexing whatever a walk cut short did ingest.
                         let _ = db.rebuild_fts();
                         let _ = db.recompute_counts();
-                        let _ = db.update_collection_sync_error(collection_id, &e);
-                        let _ = app.emit("sync-error", serde_json::json!({ "collectionId": collection_id, "error": e }));
+                        record_sync_failure(&db, &app, collection_id, &e);
                         return;
                     }
                 };
@@ -412,12 +446,7 @@ pub fn run_collection_resync(
                         );
                     }
                     Err(e) => {
-                        log::error!("Resync failed for collection {}: {}", collection_id, e);
-                        let _ = db.update_collection_sync_error(collection_id, &e);
-                        let _ = app.emit(
-                            "sync-error",
-                            serde_json::json!({ "collectionId": collection_id, "error": e }),
-                        );
+                        record_sync_failure(&db, &app, collection_id, &e);
                     }
                 }
             });
@@ -426,8 +455,7 @@ pub fn run_collection_resync(
             let client = match jellyfin_client_for(&db, collection_id) {
                 Ok(c) => c,
                 Err(e) => {
-                    let _ = db.update_collection_sync_error(collection_id, &e);
-                    let _ = app.emit("sync-error", serde_json::json!({ "collectionId": collection_id, "error": e }));
+                    record_sync_failure(&db, &app, collection_id, &e);
                     resyncing.lock().unwrap().remove(&collection_id);
                     return Err(e);
                 }
@@ -475,12 +503,7 @@ pub fn run_collection_resync(
                         );
                     }
                     Err(e) => {
-                        log::error!("Resync failed for manifest collection {}: {}", collection_id, e);
-                        let _ = db.update_collection_sync_error(collection_id, &e);
-                        let _ = app.emit(
-                            "sync-error",
-                            serde_json::json!({ "collectionId": collection_id, "error": e }),
-                        );
+                        record_sync_failure(&db, &app, collection_id, &e);
                     }
                 }
             });
@@ -794,9 +817,7 @@ pub(crate) fn run_jellyfin_sync(
             );
         }
         Err(e) => {
-            log::error!("Sync failed for Jellyfin collection {}: {}", collection_id, e);
-            let _ = db.update_collection_sync_error(collection_id, &e);
-            let _ = app.emit("sync-error", serde_json::json!({ "collectionId": collection_id, "error": e }));
+            record_sync_failure(db, app, collection_id, &e);
         }
     }
 }
@@ -1719,6 +1740,37 @@ mod tests").next().unwrap();
         // Error present but last_synced_at is None (edge case): treat as due
         let col = make_collection(true, 60, None, Some("error".to_string()));
         assert!(is_collection_due_for_auto_update(&col, 1000));
+    }
+}
+
+#[cfg(test)]
+mod sync_failure_tests {
+    use super::*;
+
+    fn sync_error(db: &Database, id: i64) -> Option<String> {
+        db.get_collection_by_id(id).unwrap().last_sync_error
+    }
+
+    /// Issue #168: a sync cut off by quitting the app is not a sync error.
+    /// Both halves in one test, since the flag is process-wide.
+    #[test]
+    fn test_a_failure_while_quitting_is_not_recorded() {
+        let db = Database::new_in_memory().unwrap();
+        let col = db
+            .add_collection("subsonic", "Navidrome", None, Some("https://music.example.com"), Some("u"), Some("t"), Some("s"), Some("token"))
+            .unwrap();
+
+        crate::quit_handshake::set_quitting_for_test(true);
+        let mut emitted = false;
+        let recorded = record_sync_failure_with(&db, col.id, "3 of 500 albums couldn't be read", || emitted = true);
+        crate::quit_handshake::set_quitting_for_test(false);
+        assert!(!recorded && !emitted, "nothing is recorded or announced while quitting");
+        assert_eq!(sync_error(&db, col.id), None);
+        assert_eq!(db.get_collection_by_id(col.id).unwrap().last_synced_at, None, "the last real sync time stays");
+
+        let recorded = record_sync_failure_with(&db, col.id, "connection refused", || emitted = true);
+        assert!(recorded && emitted, "a real failure is recorded and announced");
+        assert_eq!(sync_error(&db, col.id).as_deref(), Some("connection refused"));
     }
 }
 

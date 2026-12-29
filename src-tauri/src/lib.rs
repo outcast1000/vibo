@@ -1482,6 +1482,7 @@ pub fn run() {
                         // session that ends here is indistinguishable from one
                         // that hung or crashed.
                         log::info!("Exit: main window closed");
+                        quit_handshake::mark_quitting();
                         // A plugin service that asked not to outlive Vibo gets
                         // stopped by its plugin first (quit_handshake.rs).
                         if quit_handshake::should_hold(&close_app_dir) {
@@ -1880,6 +1881,7 @@ pub fn run() {
                 // Cmd-Q / the OS (no code) and `AppHandle::exit` (probe quit, a
                 // profile switch): hold it while plugins stop their services.
                 tauri::RunEvent::ExitRequested { api, code, .. } => {
+                    quit_handshake::mark_quitting();
                     if let Some(state) = app.try_state::<AppState>() {
                         if quit_handshake::should_hold(&state.app_dir) {
                             api.prevent_exit();
@@ -1890,6 +1892,7 @@ pub fn run() {
                 }
                 tauri::RunEvent::Exit => {
                     log::info!("Exit: app exit requested");
+                    quit_handshake::mark_quitting();
                     // Courtesy cleanup: without it the discovery file merely goes
                     // stale, which consumers must handle anyway (health probe).
                     if let Some(state) = app.try_state::<AppState>() {

@@ -19,6 +19,7 @@
 //! webview could never run the handlers it is waiting for.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
@@ -34,6 +35,32 @@ struct State {
 
 static STATE: Mutex<State> = Mutex::new(State { in_progress: false, done: false, ready: false });
 static READY: Condvar = Condvar::new();
+
+/// Set by every quit route before anything else happens, so background work
+/// can tell "the app is going away" from a real failure. A sync still running
+/// when the user quits keeps going until the process ends — through the
+/// handshake's wait, the exit hooks and `exit()`'s teardown — and a request
+/// that fails in that window must not be recorded as the collection's sync
+/// error (issue #168). Never cleared except by `reset`.
+static QUITTING: AtomicBool = AtomicBool::new(false);
+
+/// A quit has begun: called first by the window's close button,
+/// `RunEvent::ExitRequested`, `RunEvent::Exit` and `relaunch_app`.
+pub fn mark_quitting() {
+    QUITTING.store(true, Ordering::SeqCst);
+}
+
+/// Has a quit begun? See `QUITTING`.
+pub fn is_quitting() -> bool {
+    QUITTING.load(Ordering::SeqCst)
+}
+
+/// Tests flip the flag directly: `reset` also touches the handshake state
+/// another test is waiting on.
+#[cfg(test)]
+pub fn set_quitting_for_test(on: bool) {
+    QUITTING.store(on, Ordering::SeqCst);
+}
 
 /// Should this quit be held? True while a handshake is under way (a second
 /// request during it is held too) or when one must start; false once it has
@@ -83,8 +110,10 @@ fn wait_for_ready(timeout: Duration) -> bool {
 }
 
 /// The quit the handshake held didn't happen after all (a profile switch whose
-/// new instance failed to start): the next quit asks the plugins again.
+/// new instance failed to start): the next quit asks the plugins again, and
+/// the app is no longer quitting.
 pub fn reset() {
+    QUITTING.store(false, Ordering::SeqCst);
     let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
     state.in_progress = false;
     state.done = false;
