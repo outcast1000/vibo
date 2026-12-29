@@ -51,10 +51,10 @@ import { getHeroEffectModeSnapshot, setHeroEffectMode } from "./heroEffectMode";
 import { type StreamResolver, createLibraryStreamResolver } from "./streamResolvers";
 import { isLiveTrack, liveNowPlayingDisplay, liveQueueLine, parseStreamSong, playingSong, rememberStreamTitle, stationSongTrack, type RememberedStreamTitle, type StreamSong } from "./utils/liveStream";
 import { followLiveWaveform, setLiveWaveformStation } from "./waveform/liveWaveform";
-import { followStation, setStationTitle } from "./utils/stationTimeline";
+import { followStation, setStationTitle, type TimelineEntry } from "./utils/stationTimeline";
 import { forgetStationLibrary } from "./utils/stationLibrary";
 import { useStreamVerdicts } from "./utils/streamVerdicts";
-import type { MenuAnchor } from "./components/StationTimeline";
+import { describeEarlier, type MenuAnchor } from "./components/StationTimeline";
 import { BUILTIN_PRESETS, presetForGains } from "./eqPresets";
 import { getTimingEntries, type TimingEntry } from "./startupTiming";
 import { useRestoreSession } from "./startup/useRestoreSession";
@@ -5771,6 +5771,33 @@ function App() {
     return specs;
   };
 
+  // The menu of a song heard on a live station (its timeline block, or a row of
+  // the timeline's "earlier" menu). It is no longer the one playing (or may
+  // not be), so disliking it skips nothing, and only "Play this song" leaves
+  // the station — which stays in the queue, one Previous away.
+  const stationSongSpecs = (song: StreamSong): MenuItemSpec[] => {
+    const t = stationSongTrack(song);
+    // The quick like, for blocks too narrow for a heart: never dislikes
+    // (that is Rating ▸ below).
+    const liked = trackLikeStore.lookup(song.title, song.artistName) === 1;
+    return [
+      { kind: "item", text: liked ? "Unlike" : "Like", action: () => { void likeActions.handleToggleLike(t); } },
+      { kind: "item", text: "Play this song", action: () => {
+        playableByName(song.title, song.artistName)
+          .then(({ track }) => { queueHook.insertNextAndPlay(track); })
+          .catch((e) => console.error("Failed to play a song heard on the station:", e));
+      } },
+      { kind: "item", text: "Track Details", action: () => {
+        // The page would open behind the fullscreen surface.
+        if (audioFullscreen || playback.nativeFullscreen) toggleFullscreenForTrack();
+        library.navigateToTrackByName(song.title, song.artistName)
+          .catch((e) => console.error("Failed to open a song heard on the station:", e));
+      } },
+      { kind: "separator" },
+      ...songMenuSpecs(t, { durationSecs: null }),
+    ];
+  };
+
   // Every NowPlayingBar callback goes through useStableCallbacks so the memo'd
   // bar (see NowPlayingBar.tsx) isn't re-rendered just because App's frequent
   // renders gave inline closures new identities. The bodies are re-captured
@@ -5977,30 +6004,20 @@ function App() {
       specs.push({ kind: "item", text: "Exit App", action: () => exit(0) });
       showNativeMenu(e.clientX, e.clientY, specs);
     },
-    // A song on a live station's timeline. It is no longer the one playing (or
-    // may not be), so disliking it skips nothing, and only "Play this song"
-    // leaves the station — which stays in the queue, one Previous away.
+    // A song on a live station's timeline.
     onStationSongMenu: (song: StreamSong, at: MenuAnchor) => {
-      const t = stationSongTrack(song);
-      // The quick like, for blocks too narrow for a heart: never dislikes
-      // (that is Rating ▸ below).
-      const liked = trackLikeStore.lookup(song.title, song.artistName) === 1;
-      showNativeMenu(at.x, at.y, [
-        { kind: "item", text: liked ? "Unlike" : "Like", action: () => { void likeActions.handleToggleLike(t); } },
-        { kind: "item", text: "Play this song", action: () => {
-          playableByName(song.title, song.artistName)
-            .then(({ track }) => { queueHook.insertNextAndPlay(track); })
-            .catch((e) => console.error("Failed to play a song heard on the station:", e));
-        } },
-        { kind: "item", text: "Track Details", action: () => {
-          // The page would open behind the fullscreen surface.
-          if (audioFullscreen || playback.nativeFullscreen) toggleFullscreenForTrack();
-          library.navigateToTrackByName(song.title, song.artistName)
-            .catch((e) => console.error("Failed to open a song heard on the station:", e));
-        } },
-        { kind: "separator" },
-        ...songMenuSpecs(t, { durationSecs: null }),
-      ]);
+      showNativeMenu(at.x, at.y, stationSongSpecs(song));
+    },
+    // The titles that left a live station's timeline, newest first: each song
+    // opens the same menu its block did; anything else is a dimmed row.
+    onStationEarlierMenu: (entries: readonly TimelineEntry[], at: MenuAnchor) => {
+      showNativeMenu(at.x, at.y, entries.map((entry): MenuItemSpec => {
+        const liked = !!entry.song && trackLikeStore.lookup(entry.song.title, entry.song.artistName) === 1;
+        const text = describeEarlier(entry, liked);
+        return entry.song
+          ? { kind: "submenu", text, items: stationSongSpecs(entry.song) }
+          : { kind: "item", text, enabled: false, action: () => {} };
+      }));
     },
     // A song block's heart on a live station's timeline.
     onStationSongLike: (song: StreamSong) => {
@@ -6089,6 +6106,7 @@ function App() {
     onContextMenu: npBar.onContextMenu,
     onStationSongMenu: npBar.onStationSongMenu,
     onStationSongLike: npBar.onStationSongLike,
+    onStationEarlierMenu: npBar.onStationEarlierMenu,
   };
 
   // The playing station's queue row says what is on the air under its name
@@ -7939,6 +7957,7 @@ function App() {
         onContextMenu={npBar.onContextMenu}
         onStationSongMenu={npBar.onStationSongMenu}
         onStationSongLike={npBar.onStationSongLike}
+        onStationEarlierMenu={npBar.onStationEarlierMenu}
         nowPlayingInfo={nowPlayingInfoResolved}
         nowPlayingInfoInBar={nowPlayingInfoInBar}
         miniSearch={npBarMiniSearch}

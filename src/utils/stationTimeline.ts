@@ -17,8 +17,18 @@ import { getPlaybackPosition, subscribePlaybackPosition } from "../playback/posi
 import { streamSong, type StreamSong } from "./liveStream";
 import { subscribeStreamVerdicts } from "./streamVerdicts";
 
-/** How much listening the bar covers, in seconds (owner decision, 2026-12-28). */
-export const TIMELINE_SECS = 15 * 60;
+/** The bar's scale: a block is as wide as the time it was heard, at this many
+ *  pixels a second, in every bar — so a wider bar shows more of the past, not
+ *  wider songs (issue #177). 40 px a minute keeps the old look on a ~600 px
+ *  bar, which used to cover 15 minutes whatever its width. */
+export const TIMELINE_PX_PER_SEC = 40 / 60;
+
+/** How long an entry is kept after it ended, in heard seconds, for the
+ *  "earlier" menu (owner decision, 2026-12-29). */
+export const KEEP_SECS = 3 * 60 * 60;
+
+/** The most entries kept, the one on the air included. */
+export const KEEP_ENTRIES = 100;
 
 /** How many heard seconds without a title still belong to the title that ends
  *  them: the first one names what was playing since tuning in, and the same one
@@ -64,15 +74,17 @@ export function openTimeline(now: number): StationTimeline {
   return { heard: 0, entries: [], onAir: false, heardSince: null, nextId: now };
 }
 
-/** `secs` more heard: the entry on the air grows, and what slid off is
- *  dropped (the last is kept: its title may come back). */
+/** `secs` more heard: the entry on the air grows, and what is older than
+ *  `KEEP_SECS` — or past the newest `KEEP_ENTRIES` — is dropped (the last is
+ *  kept: its title may come back). */
 export function hearSeconds(t: StationTimeline, secs: number, now: number): StationTimeline {
   if (!(secs > 0)) return t;
   const heard = t.heard + secs;
   const last = t.entries.length - 1;
   const entries = t.entries
     .map((e, i) => (i === last && t.onAir ? { ...e, to: heard } : e))
-    .filter((e, i) => i === last || e.to > heard - TIMELINE_SECS);
+    .filter((e, i) => i === last || e.to > heard - KEEP_SECS)
+    .slice(-KEEP_ENTRIES);
   return { ...t, heard, entries, heardSince: t.heardSince ?? now - secs * 1000 };
 }
 
@@ -128,13 +140,53 @@ export function heardBetween(previous: number, position: number): number {
   return step > 0 && step <= MAX_POSITION_STEP_SECS ? step : 0;
 }
 
-/** Where an entry sits in the bar, as fractions of its width (0 = left edge,
- *  1 = now). The part that slid off the left is cut, so its label stays put. */
-export function entrySpan(entry: TimelineEntry, heard: number): { left: number; width: number } {
-  const start = heard - TIMELINE_SECS;
-  const left = Math.max(0, (entry.from - start) / TIMELINE_SECS);
-  const right = Math.min(1, (entry.to - start) / TIMELINE_SECS);
-  return { left, width: Math.max(0, right - left) };
+/** Where an entry sits, in pixels: from "now" (the right edge) to its right
+ *  end, and its width. Never cut — a block keeps its width as it slides off the
+ *  left, and the bar clips it. */
+export function entrySpan(entry: TimelineEntry, heard: number): { right: number; width: number } {
+  return {
+    right: (heard - entry.to) * TIMELINE_PX_PER_SEC,
+    width: Math.max(0, entry.to - entry.from) * TIMELINE_PX_PER_SEC,
+  };
+}
+
+/** A block on the bar: its entry, where it sits, and how much of it, from its
+ *  left end, is out of sight — where its label starts. */
+export interface PlacedEntry {
+  entry: TimelineEntry;
+  right: number;
+  width: number;
+  hidden: number;
+}
+
+export interface TimelineLayout {
+  /** The blocks still (partly) in sight, oldest first. */
+  blocks: PlacedEntry[];
+  /** The entries that left the bar, newest first: the "earlier" menu. */
+  earlier: TimelineEntry[];
+  /** The width the blocks have: the bar's, less the chip's when it shows. */
+  room: number;
+}
+
+/**
+ * Lay the timeline out on a bar `barPx` wide. An entry wholly past the left
+ * edge leaves the bar for the "earlier" chip, which then takes `chipPx` from
+ * the bar's left end — so an entry wholly under the chip goes too, and the
+ * label of one half under it starts where the chip ends. The entry on the air
+ * never leaves.
+ */
+export function layoutTimeline(t: StationTimeline, barPx: number, chipPx: number): TimelineLayout {
+  const current = t.onAir ? t.entries[t.entries.length - 1] : undefined;
+  const spans = t.entries.map((entry) => ({ entry, ...entrySpan(entry, t.heard) }));
+  const gone = (room: number) => spans.filter((s) => s.entry !== current && s.right >= room);
+  const room = gone(barPx).length > 0 ? Math.max(0, barPx - chipPx) : barPx;
+  const blocks: PlacedEntry[] = [];
+  const earlier: TimelineEntry[] = [];
+  for (const s of spans) {
+    if (s.entry !== current && s.right >= room) earlier.unshift(s.entry);
+    else blocks.push({ ...s, hidden: Math.min(s.width, Math.max(0, s.right + s.width - room)) });
+  }
+  return { blocks, earlier, room };
 }
 
 // --- the store ---------------------------------------------------------------

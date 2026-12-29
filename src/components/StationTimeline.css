@@ -9,6 +9,52 @@
   cursor: default;
 }
 
+/* Where the blocks live: the bar, less the "earlier" chip when it shows. A
+   block slides off its left end whole and is clipped here, so nothing is drawn
+   under the chip. */
+.station-blocks {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  overflow: hidden;
+}
+
+/* "‹ 12 earlier": the titles that left the bar, behind a native menu. Shaped
+   like a block, so it reads as the strip's own start. */
+.station-earlier {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 0;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background-color: rgba(var(--overlay-base), 0.07);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-fast);
+}
+.station-earlier:hover:not(:disabled) {
+  background-color: rgba(var(--overlay-base), 0.15);
+  color: var(--text-primary);
+}
+.station-earlier:disabled {
+  cursor: default;
+}
+.station-earlier:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .station-block {
   position: absolute;
   top: 3px;
@@ -198,10 +244,17 @@ button.station-block-heart:hover {
   /* Carries the wash to the bar's ends, which clip it. */
   box-shadow: 0 0 0 80px rgba(var(--overlay-inverse), 0.5);
 }
-.fs-seek-bar .station-block {
+.fs-seek-bar .station-block,
+.fs-seek-bar .station-earlier {
   top: 2px;
   bottom: 2px;
   color: rgba(var(--overlay-base), 0.6);
+}
+.fs-seek-bar .station-earlier {
+  text-shadow: 0 0 4px rgba(var(--overlay-inverse), 0.8);
+}
+.fs-seek-bar .station-earlier:hover {
+  color: rgba(var(--overlay-base), 0.92);
 }
 .fs-seek-bar .station-block-main {
   text-shadow: 0 0 4px rgba(var(--overlay-inverse), 0.8);

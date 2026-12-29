@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { useCallback, useEffect, useState, type CSSProperties, type RefObject } from "react";
 import type { StreamSong } from "../utils/liveStream";
-import { entrySpan, useStationTimeline, type StationTimeline as Timeline, type TimelineEntry } from "../utils/stationTimeline";
+import { layoutTimeline, useStationTimeline, type StationTimeline as Timeline, type TimelineEntry } from "../utils/stationTimeline";
 import { FALLBACK_BAR_PX, fitBlockMarks, type BlockMarks } from "../utils/stationBlockMarks";
 import { useSongInLibrary } from "../utils/stationLibrary";
 import { useTrackLike } from "../contexts/TrackLikeContext";
@@ -15,6 +15,9 @@ export interface MenuAnchor {
 }
 
 export type StationSongMenu = (song: StreamSong, anchor: MenuAnchor) => void;
+
+/** Open the menu of the entries that left the bar, newest first. */
+export type StationEarlierMenu = (entries: readonly TimelineEntry[], anchor: MenuAnchor) => void;
 
 /** Like or unlike a song on the timeline (never dislikes). */
 export type StationSongLike = (song: StreamSong) => void;
@@ -40,21 +43,22 @@ export function useStationHover(wrapRef: RefObject<HTMLElement | null>) {
   return { hover, onHover };
 }
 
-/** The bar's width in pixels, measured when its size changes — not on the
- *  once-a-second publish. 0 until measured (or where nothing can measure). */
-function useBarWidth(ref: RefObject<HTMLElement | null>): number {
+/** An element's width in pixels (its border box), measured when its size
+ *  changes — not on the once-a-second publish. 0 until measured (or where
+ *  nothing can measure). Takes the element itself, so one that mounts later
+ *  (the "earlier" chip) is measured too. */
+function useWidth(el: HTMLElement | null): number {
   const [width, setWidth] = useState(0);
   useEffect(() => {
-    const el = ref.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver((entries) => {
-      const w = Math.round(entries[0]?.contentRect.width ?? 0);
+    const observer = new ResizeObserver(() => {
+      const w = Math.round(el.getBoundingClientRect().width);
       setWidth((prev) => (prev === w ? prev : w));
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [ref]);
-  return width;
+  }, [el]);
+  return el ? width : 0;
 }
 
 // Glyphs drawn only here: a music note for a song, the same note struck
@@ -82,49 +86,104 @@ interface StationTimelineProps {
   timeline: Timeline;
   onSongMenu?: StationSongMenu;
   onSongLike?: StationSongLike;
+  onEarlierMenu?: StationEarlierMenu;
   onHover?: (id: number | null, clientX: number) => void;
 }
 
+/** The chip's width before it can be measured (a test, the first frame). */
+const FALLBACK_CHIP_PX = 76;
+/** The gap between the chip and the first block. */
+const CHIP_GAP_PX = 3;
+
 /**
  * A live station's seek bar once it names what it plays: one block per title
- * heard since tuning in, as wide as the time it was heard, "now" at the right
- * edge. A song's block opens that song's menu — never plays by itself, so a
- * stray click doesn't leave the station — and carries a heart and an "in your
- * library" badge. Anything else the station says is a dim, hatched block
- * marked "not a song", whose right-click falls through to the bar's own menu.
+ * heard since tuning in, as wide as the time it was heard (a fixed scale, so a
+ * wider bar shows more of the past), "now" at the right edge. A block slides
+ * off the left whole, its label kept in sight while any of it is; one that has
+ * gone moves into the "‹ N earlier" chip's menu. A song's block opens that
+ * song's menu — never plays by itself, so a stray click doesn't leave the
+ * station — and carries a heart and an "in your library" badge. Anything else
+ * the station says is a dim, hatched block marked "not a song", whose
+ * right-click falls through to the bar's own menu.
  */
-export function StationTimeline({ timeline, onSongMenu, onSongLike, onHover }: StationTimelineProps) {
-  const ref = useRef<HTMLDivElement>(null);
-  const barPx = useBarWidth(ref) || FALLBACK_BAR_PX;
+export function StationTimeline({ timeline, onSongMenu, onSongLike, onEarlierMenu, onHover }: StationTimelineProps) {
+  const [bar, setBar] = useState<HTMLDivElement | null>(null);
+  const [chip, setChip] = useState<HTMLButtonElement | null>(null);
+  const barPx = useWidth(bar) || FALLBACK_BAR_PX;
+  const chipPx = (useWidth(chip) || FALLBACK_CHIP_PX) + CHIP_GAP_PX;
+  const { blocks, earlier, room } = layoutTimeline(timeline, barPx, chipPx);
   const current = timeline.onAir ? timeline.entries[timeline.entries.length - 1] : undefined;
+  // Off every block, so nothing to describe.
+  const offBlocks = (e: React.MouseEvent) => {
+    if (e.target === e.currentTarget) onHover?.(null, 0);
+  };
+
+  // A keyboard press has no pointer: open over the chip instead.
+  const openEarlier = (e: React.MouseEvent<HTMLElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.type === "click" && e.detail === 0) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      onEarlierMenu?.(earlier, { x: rect.left, y: rect.top });
+    } else onEarlierMenu?.(earlier, { x: e.clientX, y: e.clientY });
+  };
+
   return (
-    <div
-      ref={ref}
-      className="station-timeline"
-      onMouseLeave={() => onHover?.(null, 0)}
-      // The empty part of the bar: off every block, so nothing to describe.
-      onMouseMove={(e) => { if (e.target === e.currentTarget) onHover?.(null, 0); }}
-    >
-      {timeline.entries.map((entry) => {
-        const { left, width } = entrySpan(entry, timeline.heard);
-        if (width === 0 && entry !== current) return null; // slid off the left
-        const block: BlockPlacement = {
-          style: { left: `${left * 100}%`, width: `${width * 100}%` },
-          px: width * barPx,
-          now: entry === current,
-          onMouseMove: (e) => onHover?.(entry.id, e.clientX),
-        };
-        return entry.song && onSongMenu
-          ? <SongBlock key={entry.id} entry={entry} song={entry.song} block={block} onSongMenu={onSongMenu} onSongLike={onSongLike} />
-          : <OtherBlock key={entry.id} entry={entry} block={block} />;
-      })}
+    <div ref={setBar} className="station-timeline" onMouseLeave={() => onHover?.(null, 0)} onMouseMove={offBlocks}>
+      {earlier.length > 0 && (
+        <button
+          ref={setChip}
+          type="button"
+          className="station-earlier"
+          aria-label={`${earlier.length} earlier on this station: menu`}
+          title="Earlier on this station"
+          disabled={!onEarlierMenu}
+          // Keep the focus where it was, or Space would open this menu again
+          // instead of pausing.
+          onMouseDown={(e) => e.preventDefault()}
+          onMouseMove={() => onHover?.(null, 0)}
+          onClick={openEarlier}
+          onContextMenu={onEarlierMenu ? openEarlier : undefined}
+          // The app's Space shortcut would pause the station instead of
+          // pressing the button; a prevented key is left to its widget.
+          onKeyDown={(e) => {
+            if (e.key !== " ") return;
+            e.preventDefault();
+            if (!e.repeat) {
+              const rect = e.currentTarget.getBoundingClientRect();
+              onEarlierMenu?.(earlier, { x: rect.left, y: rect.top });
+            }
+          }}
+        >
+          <span aria-hidden="true">{"\u2039"}</span>
+          {` ${earlier.length} earlier`}
+        </button>
+      )}
+      <div className="station-blocks" style={{ left: barPx - room }} onMouseMove={offBlocks}>
+        {blocks.map(({ entry, right, width, hidden }) => {
+          if (width === 0 && entry !== current) return null;
+          const block: BlockPlacement = {
+            style: { right, width },
+            hidden,
+            px: width - hidden,
+            now: entry === current,
+            onMouseMove: (e) => onHover?.(entry.id, e.clientX),
+          };
+          return entry.song && onSongMenu
+            ? <SongBlock key={entry.id} entry={entry} song={entry.song} block={block} onSongMenu={onSongMenu} onSongLike={onSongLike} />
+            : <OtherBlock key={entry.id} entry={entry} block={block} />;
+        })}
+      </div>
     </div>
   );
 }
 
 interface BlockPlacement {
   style: CSSProperties;
-  /** The block's width on screen, for what it has room for. */
+  /** How much of the block, from its left end, is out of sight: its content
+   *  starts there, so a block sliding off keeps its label readable. */
+  hidden: number;
+  /** The block's width in sight, for what it has room for. */
   px: number;
   now: boolean;
   onMouseMove: (e: React.MouseEvent) => void;
@@ -141,7 +200,7 @@ function OtherBlock({ entry, block }: { entry: TimelineEntry; block: BlockPlacem
       style={block.style}
       onMouseMove={block.onMouseMove}
     >
-      <span className="station-block-main">
+      <span className="station-block-main" style={{ left: block.hidden }}>
         {marks.mark && (entry.song ? <NoteMark /> : <NotSongMark />)}
         {marks.label && <span className="station-block-label">{entry.text}</span>}
       </span>
@@ -194,7 +253,7 @@ function SongBlock({ entry, song, block, onSongMenu, onSongLike }: SongBlockProp
         type="button"
         className="station-block-main"
         aria-label={`${entry.text}: song menu`}
-        style={{ paddingRight: 5 + badgeRoom(marks) }}
+        style={{ left: block.hidden, paddingRight: 5 + badgeRoom(marks) }}
         // Keep the focus where it was, or Space would open this menu again
         // instead of pausing.
         onMouseDown={(e) => e.preventDefault()}
@@ -254,6 +313,14 @@ function clock(ms: number): string {
 /** "From 21:14 · heard for 3:12" */
 export function describeHeard(entry: TimelineEntry): string {
   return `From ${clock(entry.startedAt)} · heard for ${formatMinSec(entry.to - entry.from)}`;
+}
+
+/** A row of the "earlier" menu: "21:14 · ♥ Artist – Title" for a song (the
+ *  heart only when liked), "21:14 · <what the station said>" for anything
+ *  else. */
+export function describeEarlier(entry: TimelineEntry, liked: boolean): string {
+  const what = entry.song ? `${liked ? "\u2665 " : ""}${entry.song.artistName} \u2013 ${entry.song.title}` : entry.text;
+  return `${clock(entry.startedAt)} \u00b7 ${what}`;
 }
 
 /** "Not a song", "Liked · In your library", …; null for a song with nothing
