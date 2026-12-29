@@ -1,6 +1,8 @@
 /* A live station's seek bar: one block per title heard since tuning in
    (StationTimeline.tsx). Positions move once a second, without a transition —
-   a transition here would animate layout for as long as the radio plays. */
+   a transition here would animate layout for as long as the radio plays. And
+   nothing here animates on its own: the "now" block is marked by a still dot,
+   not a pulse or a sheen, which would run as long as the radio plays. */
 .station-timeline {
   position: absolute;
   inset: 0;
@@ -12,49 +14,178 @@
   top: 3px;
   bottom: 3px;
   box-sizing: border-box;
+  min-width: 2px;
+  overflow: hidden;
+  /* The gap between two blocks. Inside the box, so widths stay true to time. */
+  border-right: 3px solid transparent;
+  background-clip: padding-box;
+  border-radius: 7px;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+}
+
+/* The block's content: a button that fills it for a song, a plain row for
+   anything else. Badges sit over its right end (the button leaves them room). */
+.station-block-main {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
-  min-width: 2px;
+  gap: 6px;
+  min-width: 0;
   margin: 0;
-  padding: 0;
+  padding: 0 5px 0 6px;
   overflow: hidden;
   border: 0;
-  /* The gap between two blocks. Inside the box, so widths stay true to time. */
-  border-right: 1px solid transparent;
-  background-clip: padding-box;
-  border-radius: 4px;
-  background-color: rgba(var(--overlay-base), 0.05);
-  color: var(--text-tertiary);
+  border-radius: inherit;
+  background: none;
+  color: inherit;
   font: inherit;
-  font-size: var(--fs-xs);
   text-align: left;
+  white-space: nowrap;
 }
-.station-block--song {
-  background-color: rgba(var(--overlay-base), 0.12);
-  color: var(--text-primary);
+button.station-block-main {
   cursor: pointer;
-  transition: background-color var(--dur-fast);
 }
-.station-block--song:hover {
-  background-color: rgba(var(--overlay-base), 0.2);
-}
-.station-block--now {
-  background-color: rgba(var(--accent-rgb), 0.3);
-}
-.station-block--now:hover {
-  background-color: rgba(var(--accent-rgb), 0.42);
-}
-.station-block:focus-visible {
+.station-block-main:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 
+/* A song: a solid, slightly raised block. */
+.station-block--song,
+.station-block--song-static {
+  background-color: rgba(var(--overlay-base), 0.11);
+  box-shadow: inset 0 1px 0 rgba(var(--overlay-base), 0.06);
+  color: var(--text-primary);
+}
+.station-block--song {
+  transition: background-color var(--dur-fast);
+}
+.station-block--song:hover {
+  background-color: rgba(var(--overlay-base), 0.19);
+}
+
+/* Not a song (an ad, a show's name, a jingle): dim and hatched, so it reads
+   as a gap in the music, not as a quieter song. */
+.station-block--other {
+  background-color: rgba(var(--overlay-base), 0.035);
+  background-image: repeating-linear-gradient(135deg, rgba(var(--overlay-base), 0.07) 0 2px, transparent 2px 6px);
+}
+.station-block--other .station-block-label {
+  font-style: italic;
+}
+
+/* On the air now. */
+.station-block--now {
+  background-color: rgba(var(--accent-rgb), 0.26);
+  box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), 0.55);
+}
+.station-block--now.station-block--song:hover {
+  background-color: rgba(var(--accent-rgb), 0.36);
+}
+.station-block--now.station-block--other {
+  background-color: rgba(var(--accent-rgb), 0.1);
+}
+
+.station-mark {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  opacity: 0.85;
+}
+.station-block--other .station-mark {
+  opacity: 0.75;
+}
+.station-block--now .station-mark {
+  color: var(--accent);
+  opacity: 1;
+}
+.station-live-dot {
+  flex: none;
+  box-sizing: border-box;
+  width: 13px;
+  height: 13px;
+  border: 3.5px solid rgba(var(--accent-rgb), 0.3);
+  border-radius: 50%;
+  background: var(--accent);
+  background-clip: padding-box;
+}
+
 .station-block-label {
   min-width: 0;
-  padding: 0 8px;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+}
+.station-block-title {
+  font-weight: 600;
+}
+.station-block-artist {
+  margin-left: 5px;
+  color: var(--text-secondary);
+}
+
+.station-block-badges {
+  position: absolute;
+  top: 0;
+  right: 4px;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  /* The badge row is drawn over the block's button: clicks on the library
+     badge reach the block, only the heart takes its own. */
+  pointer-events: none;
+}
+.station-library {
+  display: block;
+  width: 12px;
+  height: 12px;
+  margin: 0 2px;
+  color: var(--text-secondary);
+  opacity: 0.85;
+}
+
+.station-block-heart {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--like);
+  pointer-events: auto;
+  cursor: pointer;
+  transition: opacity var(--dur-fast), background-color var(--dur-fast);
+}
+span.station-block-heart {
+  cursor: inherit;
+  pointer-events: none;
+}
+button.station-block-heart:hover {
+  background-color: rgba(var(--overlay-base), 0.14);
+}
+.station-block-heart:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+/* An unrated song's heart: there to like it, shown only while pointed at or
+   focused, so the bar isn't a row of empty hearts. Its room is kept either
+   way, so pointing at a block never moves its text. */
+.station-block-heart--hover {
+  color: var(--text-secondary);
+  opacity: 0;
+}
+.station-block--song:hover .station-block-heart--hover,
+.station-block-heart--hover:focus-visible {
+  opacity: 1;
+}
+.station-block-heart--hover:hover {
+  color: var(--like);
 }
 
 /* The fullscreen bar draws its times over the seek surface: keep the blocks
@@ -67,17 +198,28 @@
   /* Carries the wash to the bar's ends, which clip it. */
   box-shadow: 0 0 0 80px rgba(var(--overlay-inverse), 0.5);
 }
-.fs-seek-bar .station-block-label {
-  text-shadow: 0 0 4px rgba(var(--overlay-inverse), 0.8);
-}
 .fs-seek-bar .station-block {
+  top: 2px;
+  bottom: 2px;
   color: rgba(var(--overlay-base), 0.6);
 }
-.fs-seek-bar .station-block--song {
-  color: rgba(var(--overlay-base), 0.9);
+.fs-seek-bar .station-block-main {
+  text-shadow: 0 0 4px rgba(var(--overlay-inverse), 0.8);
+}
+.fs-seek-bar .station-block--song,
+.fs-seek-bar .station-block--song-static {
+  color: rgba(var(--overlay-base), 0.92);
+}
+.fs-seek-bar .station-block-artist,
+.fs-seek-bar .station-library,
+.fs-seek-bar .station-block-heart--hover {
+  color: rgba(var(--overlay-base), 0.72);
+}
+.fs-seek-bar .station-block-heart--hover:hover {
+  color: var(--like);
 }
 
-/* The hosts' scrub bubble, holding two lines. */
+/* The hosts' scrub bubble, holding up to three lines. */
 .now-seek-bubble.station-bubble,
 .fs-seek-bubble.station-bubble {
   display: flex;
@@ -94,6 +236,16 @@
 .station-bubble-title {
   white-space: normal;
   overflow-wrap: anywhere;
+}
+.station-bubble-status {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-secondary);
+}
+.station-bubble-heart {
+  flex: none;
+  color: var(--like);
 }
 .station-bubble-heard {
   color: var(--text-tertiary);

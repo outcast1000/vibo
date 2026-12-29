@@ -209,6 +209,12 @@ export function playingSong(track: QueueTrack | null, streamTitle: string | null
   return song ? streamSongTrack(song, track.key) : null;
 }
 
+/** A song heard earlier on the station (its timeline), as a metadata-only
+ *  entry: its key names the song, not the station's queue entry. */
+export function stationSongTrack(song: StreamSong): QueueTrack {
+  return streamSongTrack(song, `station-song:${song.artistName}\n${song.title}`);
+}
+
 /** A song a station named, as a metadata-only entry for likes, lookups and
  *  song menus. */
 export function streamSongTrack(song: StreamSong, key: string): QueueTrack {

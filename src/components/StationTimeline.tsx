@@ -1,6 +1,10 @@
-import { useCallback, useState, type CSSProperties, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import type { StreamSong } from "../utils/liveStream";
 import { entrySpan, useStationTimeline, type StationTimeline as Timeline, type TimelineEntry } from "../utils/stationTimeline";
+import { FALLBACK_BAR_PX, fitBlockMarks, type BlockMarks } from "../utils/stationBlockMarks";
+import { useSongInLibrary } from "../utils/stationLibrary";
+import { useTrackLike } from "../contexts/TrackLikeContext";
+import { IconHeartFilled, IconHeartOutline } from "./Icons";
 import { formatMinSec } from "../utils";
 import "./StationTimeline.css";
 
@@ -12,6 +16,9 @@ export interface MenuAnchor {
 
 export type StationSongMenu = (song: StreamSong, anchor: MenuAnchor) => void;
 
+/** Like or unlike a song on the timeline (never dislikes). */
+export type StationSongLike = (song: StreamSong) => void;
+
 /** The block under the pointer: which one, and where in the bar's wrapper. */
 export interface StationHover {
   id: number;
@@ -19,9 +26,6 @@ export interface StationHover {
   /** `x` as a fraction of the wrapper's width, for keeping the bubble inside. */
   pct: number;
 }
-
-/** Below this share of the bar a label is a letter or two: leave it out. */
-const MIN_LABEL_SPAN = 0.03;
 
 /** The hovered block, measured against the bar's wrapper (the bar clips, so
  *  the bubble hangs off the wrapper, like the scrub bubble). */
@@ -36,9 +40,48 @@ export function useStationHover(wrapRef: RefObject<HTMLElement | null>) {
   return { hover, onHover };
 }
 
+/** The bar's width in pixels, measured when its size changes — not on the
+ *  once-a-second publish. 0 until measured (or where nothing can measure). */
+function useBarWidth(ref: RefObject<HTMLElement | null>): number {
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      const w = Math.round(entries[0]?.contentRect.width ?? 0);
+      setWidth((prev) => (prev === w ? prev : w));
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [ref]);
+  return width;
+}
+
+// Glyphs drawn only here: a music note for a song, the same note struck
+// through for anything else, and the Library's book for "in your library"
+// (the sidebar's icon, so the badge reads as that place).
+const NoteMark = () => (
+  <svg className="station-mark" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z" />
+  </svg>
+);
+const NotSongMark = () => (
+  <svg className="station-mark" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z" opacity="0.55" />
+    <path d="M3.3 4.7l1.4-1.4 16 16-1.4 1.4z" />
+  </svg>
+);
+const LibraryMark = () => (
+  <svg className="station-library" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+    <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+  </svg>
+);
+
 interface StationTimelineProps {
   timeline: Timeline;
   onSongMenu?: StationSongMenu;
+  onSongLike?: StationSongLike;
   onHover?: (id: number | null, clientX: number) => void;
 }
 
@@ -46,13 +89,17 @@ interface StationTimelineProps {
  * A live station's seek bar once it names what it plays: one block per title
  * heard since tuning in, as wide as the time it was heard, "now" at the right
  * edge. A song's block opens that song's menu — never plays by itself, so a
- * stray click doesn't leave the station. Anything else the station says is a
- * muted block, whose right-click falls through to the bar's own menu.
+ * stray click doesn't leave the station — and carries a heart and an "in your
+ * library" badge. Anything else the station says is a dim, hatched block
+ * marked "not a song", whose right-click falls through to the bar's own menu.
  */
-export function StationTimeline({ timeline, onSongMenu, onHover }: StationTimelineProps) {
+export function StationTimeline({ timeline, onSongMenu, onSongLike, onHover }: StationTimelineProps) {
+  const ref = useRef<HTMLDivElement>(null);
+  const barPx = useBarWidth(ref) || FALLBACK_BAR_PX;
   const current = timeline.onAir ? timeline.entries[timeline.entries.length - 1] : undefined;
   return (
     <div
+      ref={ref}
       className="station-timeline"
       onMouseLeave={() => onHover?.(null, 0)}
       // The empty part of the bar: off every block, so nothing to describe.
@@ -61,50 +108,141 @@ export function StationTimeline({ timeline, onSongMenu, onHover }: StationTimeli
       {timeline.entries.map((entry) => {
         const { left, width } = entrySpan(entry, timeline.heard);
         if (width === 0 && entry !== current) return null; // slid off the left
-        const shared = {
+        const block: BlockPlacement = {
           style: { left: `${left * 100}%`, width: `${width * 100}%` },
-          onMouseMove: (e: React.MouseEvent) => onHover?.(entry.id, e.clientX),
+          px: width * barPx,
+          now: entry === current,
+          onMouseMove: (e) => onHover?.(entry.id, e.clientX),
         };
-        const label = width >= MIN_LABEL_SPAN ? <span className="station-block-label">{entry.text}</span> : null;
-        const { song } = entry;
-        if (!song || !onSongMenu) {
-          return <div key={entry.id} className="station-block" {...shared}>{label}</div>;
-        }
-        // A keyboard press has no pointer: open over the block instead.
-        const openOverBlock = (block: Element) => {
-          const rect = block.getBoundingClientRect();
-          onSongMenu(song, { x: rect.left, y: rect.top });
-        };
-        const openMenu = (e: React.MouseEvent) => {
-          e.preventDefault();
-          e.stopPropagation();
-          if (e.type === "click" && e.detail === 0) openOverBlock(e.currentTarget);
-          else onSongMenu(song, { x: e.clientX, y: e.clientY });
-        };
-        return (
-          <button
-            key={entry.id}
-            type="button"
-            className={`station-block station-block--song${entry === current ? " station-block--now" : ""}`}
-            aria-label={`${entry.text}: song menu`}
-            {...shared}
-            // Keep the focus where it was, or Space would open this menu again
-            // instead of pausing.
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={openMenu}
-            // The app's Space shortcut would pause the station instead of
-            // pressing the button; a prevented key is left to its widget.
-            onKeyDown={(e) => {
-              if (e.key !== " ") return;
-              e.preventDefault();
-              if (!e.repeat) openOverBlock(e.currentTarget);
-            }}
-            onContextMenu={openMenu}
-          >
-            {label}
-          </button>
-        );
+        return entry.song && onSongMenu
+          ? <SongBlock key={entry.id} entry={entry} song={entry.song} block={block} onSongMenu={onSongMenu} onSongLike={onSongLike} />
+          : <OtherBlock key={entry.id} entry={entry} block={block} />;
       })}
+    </div>
+  );
+}
+
+interface BlockPlacement {
+  style: CSSProperties;
+  /** The block's width on screen, for what it has room for. */
+  px: number;
+  now: boolean;
+  onMouseMove: (e: React.MouseEvent) => void;
+}
+
+/** Text that isn't a song (an ad, a show's name, a jingle) — or a song with
+ *  nowhere to open its menu. No heart, no badge, no menu of its own. */
+function OtherBlock({ entry, block }: { entry: TimelineEntry; block: BlockPlacement }) {
+  const marks = fitBlockMarks(block.px, { song: false, heart: null, inLibrary: false });
+  const kind = entry.song ? "song-static" : "other";
+  return (
+    <div
+      className={`station-block station-block--${kind}${block.now ? " station-block--now" : ""}`}
+      style={block.style}
+      onMouseMove={block.onMouseMove}
+    >
+      <span className="station-block-main">
+        {marks.mark && (entry.song ? <NoteMark /> : <NotSongMark />)}
+        {marks.label && <span className="station-block-label">{entry.text}</span>}
+      </span>
+    </div>
+  );
+}
+
+interface SongBlockProps {
+  entry: TimelineEntry;
+  song: StreamSong;
+  block: BlockPlacement;
+  onSongMenu: StationSongMenu;
+  onSongLike?: StationSongLike;
+}
+
+/** Room taken on the right by the badges, so the text ends before them. */
+function badgeRoom(marks: BlockMarks): number {
+  return (marks.heart ? 24 : 0) + (marks.library ? 19 : 0);
+}
+
+function SongBlock({ entry, song, block, onSongMenu, onSongLike }: SongBlockProps) {
+  // Read by song from the track-like store, so a like anywhere shows here.
+  const liked = useTrackLike({ title: song.title, artist_name: song.artistName }, 0);
+  const inLibrary = useSongInLibrary(song);
+  // A disliked song shows nothing: its rating is changed from the menu.
+  const heart = liked === 1 ? "liked" : liked === 0 && onSongLike ? "hover" : null;
+  const marks = fitBlockMarks(block.px, { song: true, heart, inLibrary });
+
+  // A keyboard press has no pointer: open over the block instead.
+  const openOverBlock = (el: Element) => {
+    const rect = el.getBoundingClientRect();
+    onSongMenu(song, { x: rect.left, y: rect.top });
+  };
+  const openMenu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.type === "click" && e.detail === 0) openOverBlock(e.currentTarget);
+    else onSongMenu(song, { x: e.clientX, y: e.clientY });
+  };
+  const like = () => onSongLike?.(song);
+  const isLiked = liked === 1;
+
+  return (
+    <div
+      className={`station-block station-block--song${block.now ? " station-block--now" : ""}`}
+      style={block.style}
+      onMouseMove={block.onMouseMove}
+    >
+      <button
+        type="button"
+        className="station-block-main"
+        aria-label={`${entry.text}: song menu`}
+        style={{ paddingRight: 5 + badgeRoom(marks) }}
+        // Keep the focus where it was, or Space would open this menu again
+        // instead of pausing.
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={openMenu}
+        // The app's Space shortcut would pause the station instead of
+        // pressing the button; a prevented key is left to its widget.
+        onKeyDown={(e) => {
+          if (e.key !== " ") return;
+          e.preventDefault();
+          if (!e.repeat) openOverBlock(e.currentTarget);
+        }}
+        onContextMenu={openMenu}
+      >
+        {marks.mark && (block.now ? <span className="station-live-dot" aria-hidden="true" /> : <NoteMark />)}
+        {marks.label && (
+          <span className="station-block-label">
+            <span className="station-block-title">{song.title}</span>
+            <span className="station-block-artist">{song.artistName}</span>
+          </span>
+        )}
+      </button>
+      {(marks.library || marks.heart) && (
+        <span className="station-block-badges">
+          {marks.library && <span title="In your library" aria-label="In your library"><LibraryMark /></span>}
+          {marks.heart && (onSongLike ? (
+            <button
+              type="button"
+              className={`station-block-heart station-block-heart--${marks.heart}`}
+              aria-label={isLiked ? `Unlike ${entry.text}` : `Like ${entry.text}`}
+              aria-pressed={isLiked}
+              title={isLiked ? "Unlike" : "Like"}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => { e.stopPropagation(); like(); }}
+              onKeyDown={(e) => {
+                if (e.key !== " ") return;
+                e.preventDefault();
+                e.stopPropagation();
+                if (!e.repeat) like();
+              }}
+              onContextMenu={openMenu}
+            >
+              {isLiked ? <IconHeartFilled size={12} /> : <IconHeartOutline size={12} />}
+            </button>
+          ) : (
+            <span className="station-block-heart station-block-heart--liked" aria-label="Liked"><IconHeartFilled size={12} /></span>
+          ))}
+        </span>
+      )}
     </div>
   );
 }
@@ -118,18 +256,37 @@ export function describeHeard(entry: TimelineEntry): string {
   return `From ${clock(entry.startedAt)} · heard for ${formatMinSec(entry.to - entry.from)}`;
 }
 
-/** The hovered block's full title, when it started and how long it was heard.
- *  `className` is the host bar's scrub-bubble class. */
+/** "Not a song", "Liked · In your library", …; null for a song with nothing
+ *  to say. */
+export function describeStatus(song: StreamSong | null, liked: number, inLibrary: boolean): string | null {
+  if (!song) return "Not a song";
+  const parts = [liked === 1 ? "Liked" : liked === -1 ? "Disliked" : null, inLibrary ? "In your library" : null];
+  const text = parts.filter(Boolean).join(" · ");
+  return text || null;
+}
+
+/** The hovered block's full title, what it is, when it started and how long
+ *  it was heard. `className` is the host bar's scrub-bubble class. */
 export function StationTimelineBubble({ hover, className }: { hover: StationHover | null; className: string }) {
   const timeline = useStationTimeline();
   const entry = hover ? timeline?.entries.find((e) => e.id === hover.id) : undefined;
+  const song = entry?.song ?? null;
+  const liked = useTrackLike(song ? { title: song.title, artist_name: song.artistName } : null, 0);
+  const inLibrary = useSongInLibrary(song);
   if (!hover || !entry) return null;
+  const status = describeStatus(song, liked, inLibrary);
   // Slides from left- to right-aligned along the bar, so a long title over the
   // newest block doesn't run off the window.
   const style = { left: hover.x, "--bubble-shift": `${Math.round(hover.pct * 100)}%` } as CSSProperties;
   return (
     <div className={`${className} station-bubble`} style={style}>
       <span className="station-bubble-title">{entry.text}</span>
+      {status && (
+        <span className="station-bubble-status">
+          {liked === 1 && song && <IconHeartFilled size={10} className="station-bubble-heart" />}
+          {status}
+        </span>
+      )}
       <span className="station-bubble-heard">{describeHeard(entry)}</span>
     </div>
   );

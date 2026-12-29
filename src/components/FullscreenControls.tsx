@@ -4,7 +4,7 @@ import { formatDuration } from "../utils";
 import { usePlaybackPosition } from "../playback/positionStore";
 import { useIdleVisibility } from "../hooks/useIdleVisibility";
 import { SeekLadder, SeekHoverBubble, SeekMarkers, seekHoverAt, hasFilmstrip, type SeekHover } from "./SeekSurface";
-import { StationTimelineBubble, useStationHover, type StationSongMenu } from "./StationTimeline";
+import { StationTimelineBubble, useStationHover, type StationSongLike, type StationSongMenu } from "./StationTimeline";
 import type { SeekMarker } from "../utils/seekMarkers";
 import { TransportButtons, VolumeControl } from "./TransportControls";
 import type { EqControls } from "./EqButton";
@@ -84,6 +84,8 @@ interface FullscreenControlsProps {
   onContextMenu?: (e: React.MouseEvent) => void;
   /** A song on a live station's timeline: open its menu. */
   onStationSongMenu?: StationSongMenu;
+  /** A song on a live station's timeline: like or unlike it (its heart). */
+  onStationSongLike?: StationSongLike;
   /**
    * This is a live fullscreen presentation. Both fullscreens are WINDOW
    * fullscreen — the audio / visualizer overlay (see AudioFullscreen) and video
@@ -104,7 +106,7 @@ export function FullscreenControls({
   onPause, onStop, onNext, onPrevious,
   onSeek, onVolume, onMute,
   onToggleLike, onToggleDislike, onToggleFullscreen, showQueue, onToggleQueue, hasSubtitles, subtitlesOn, onToggleSubtitles, onNavigateToArtistByName, onNavigateToAlbumByName,
-  eq, bitPerfect = null, playerBarPins, onPlayerBarPinsChange, resolvedSource = null, onShowSourceInFolder, onContextMenu, onStationSongMenu,
+  eq, bitPerfect = null, playerBarPins, onPlayerBarPinsChange, resolvedSource = null, onShowSourceInFolder, onContextMenu, onStationSongMenu, onStationSongLike,
   active = false,
 }: FullscreenControlsProps) {
   // Subscribed here (not passed from App) so the ~4 Hz position tick — and the
@@ -193,6 +195,7 @@ export function FullscreenControls({
           bufferedPct={bufferedPct}
           live={!!currentTrack?.is_live}
           onStationSongMenu={onStationSongMenu}
+          onStationSongLike={onStationSongLike}
           onStationHover={onStationHover}
         />
         <SeekMarkers markers={seekMarkers} durationSecs={durationSecs} />

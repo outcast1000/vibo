@@ -11,7 +11,20 @@ import { StationTimeline, StationTimelineBubble, describeHeard } from "../compon
 import { SeekLadder } from "../components/SeekSurface";
 import { setPlaybackPosition } from "../playback/positionStore";
 import { resetStreamVerdicts, setStreamVerdict } from "../utils/streamVerdicts";
+import { resetStationLibrary } from "../utils/stationLibrary";
+import { TrackLikeStore } from "../utils/trackLikeStore";
+import { TrackLikeStoreContext } from "../contexts/TrackLikeContext";
+import { trackLikeKey } from "../likeKeys";
+import { invoke } from "@tauri-apps/api/core";
+import type { ReactNode } from "react";
 
+const invokeMock = vi.mocked(invoke);
+beforeEach(() => {
+  resetStationLibrary();
+  invokeMock.mockReset();
+  // Not in the library unless a test says so.
+  invokeMock.mockResolvedValue(null);
+});
 afterEach(cleanup);
 
 const T0 = 1_700_000_000_000;
@@ -220,10 +233,119 @@ describe("the blocks", () => {
     expect(onHover).toHaveBeenLastCalledWith(null, 0);
   });
 
-  it("labels only blocks wide enough to read", () => {
+  it("labels only blocks wide enough to read, the title apart from the artist", () => {
     render(<StationTimeline timeline={timeline()} onSongMenu={() => {}} />);
-    expect(screen.queryByText("Air - One")).not.toBeNull();
-    expect(screen.queryByText("Moby - Two")).toBeNull();
+    expect(screen.getByText("One").className).toBe("station-block-title");
+    expect(screen.getByText("Air").className).toBe("station-block-artist");
+    expect(screen.queryByText("Two")).toBeNull();
     expect(screen.queryByLabelText("Moby - Two: song menu")).not.toBeNull();
+  });
+});
+
+describe("what a block says about its song", () => {
+  // Wide blocks for both titles: 300 heard seconds each of the 900 shown.
+  const timeline = () => {
+    let t = hearSeconds(title(openTimeline(T0), "Air - One"), 300);
+    t = hearSeconds(title(t, "The Morning Show"), 300);
+    return hearSeconds(title(t, "Moby - Two"), 300);
+  };
+  const likes = (entries: [string, string, number][]) => {
+    const store = new TrackLikeStore();
+    store.replaceAll(entries.map(([artist, t, liked]) => ({ key: trackLikeKey(t, artist), liked })));
+    return store;
+  };
+  const withLikes = (store: TrackLikeStore) => ({ children }: { children: ReactNode }) => (
+    <TrackLikeStoreContext.Provider value={store}>{children}</TrackLikeStoreContext.Provider>
+  );
+  const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  const blockOf = (label: string) => screen.getByLabelText(`${label}: song menu`).closest(".station-block")!;
+
+  it("marks songs with a note and anything else as not a song", () => {
+    const { container } = render(<StationTimeline timeline={timeline()} onSongMenu={() => {}} onSongLike={() => {}} />);
+    expect(container.querySelectorAll(".station-block--song")).toHaveLength(2);
+    const other = container.querySelector(".station-block--other")!;
+    expect(other.textContent).toBe("The Morning Show");
+    expect(other.querySelector(".station-mark")).not.toBeNull();
+    expect(other.querySelector(".station-block-heart, .station-library, button")).toBeNull();
+  });
+
+  it("shows a liked song's heart, an unrated song's on hover, and none on a disliked song", () => {
+    const store = likes([["Air", "One", 1], ["Moby", "Two", -1]]);
+    render(<StationTimeline timeline={timeline()} onSongMenu={() => {}} onSongLike={() => {}} />, { wrapper: withLikes(store) });
+    expect(screen.getByLabelText("Unlike Air - One").className).toContain("station-block-heart--liked");
+    expect(blockOf("Moby - Two").querySelector(".station-block-heart")).toBeNull();
+    act(() => store.set(trackLikeKey("Two", "Moby"), 0));
+    expect(screen.getByLabelText("Like Moby - Two").className).toContain("station-block-heart--hover");
+  });
+
+  it("follows a like made anywhere", () => {
+    const store = likes([]);
+    render(<StationTimeline timeline={timeline()} onSongMenu={() => {}} onSongLike={() => {}} />, { wrapper: withLikes(store) });
+    expect(screen.queryByLabelText("Unlike Air - One")).toBeNull();
+    act(() => store.set(trackLikeKey("One", "Air"), 1));
+    expect(screen.getByLabelText("Unlike Air - One")).not.toBeNull();
+  });
+
+  it("likes from the heart without opening the song's menu", () => {
+    const onSongMenu = vi.fn();
+    const onSongLike = vi.fn();
+    const bar = vi.fn();
+    render(
+      <div onClick={bar}><StationTimeline timeline={timeline()} onSongMenu={onSongMenu} onSongLike={onSongLike} /></div>,
+      { wrapper: withLikes(likes([])) },
+    );
+    fireEvent.click(screen.getByLabelText("Like Air - One"));
+    expect(onSongLike).toHaveBeenCalledWith({ artistName: "Air", title: "One" });
+    expect(onSongMenu).not.toHaveBeenCalled();
+    expect(bar).not.toHaveBeenCalled();
+    // Space likes too, and is marked handled so the app doesn't pause.
+    expect(fireEvent.keyDown(screen.getByLabelText("Like Air - One"), { key: " " })).toBe(false);
+    expect(onSongLike).toHaveBeenCalledTimes(2);
+  });
+
+  it("marks a song that is in the library, asking once per song", async () => {
+    invokeMock.mockImplementation(async (_cmd, args) => ((args as { title: string }).title === "One" ? { id: 1 } : null));
+    const { rerender } = render(<StationTimeline timeline={timeline()} onSongMenu={() => {}} />);
+    await flush();
+    expect(blockOf("Air - One").querySelector(".station-library")).not.toBeNull();
+    expect(blockOf("Moby - Two").querySelector(".station-library")).toBeNull();
+    // A new second re-renders every block: nothing is asked again.
+    rerender(<StationTimeline timeline={hearSeconds(timeline(), 1)} onSongMenu={() => {}} />);
+    await flush();
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("flips a block in place when a plugin says it isn't a song", () => {
+    const { result } = renderHook(() => useStationTimeline());
+    setPlaybackPosition(0);
+    let stop = () => {};
+    act(() => { stop = followStation(); setStationTitle("Morning Show - with Anna", STATION); });
+    act(() => { setPlaybackPosition(200); });
+    const view = render(<StationTimeline timeline={result.current!} onSongMenu={() => {}} />);
+    expect(view.container.querySelector(".station-block--song")).not.toBeNull();
+    act(() => { setStreamVerdict(STATION, "Morning Show - with Anna", null); });
+    view.rerender(<StationTimeline timeline={result.current!} onSongMenu={() => {}} />);
+    expect(view.container.querySelector(".station-block--song")).toBeNull();
+    expect(view.container.querySelector(".station-block--other")).not.toBeNull();
+    resetStreamVerdicts();
+    act(() => stop());
+  });
+
+  it("says in the hover bubble what the block is", async () => {
+    invokeMock.mockResolvedValue({ id: 1 });
+    let stop = () => {};
+    setPlaybackPosition(0);
+    act(() => { stop = followStation(); setStationTitle("Air - One", STATION); });
+    act(() => { setPlaybackPosition(30); });
+    act(() => { setStationTitle("Station jingle", STATION); });
+    const { result } = renderHook(() => useStationTimeline());
+    const [song, jingle] = result.current!.entries;
+    const wrapper = withLikes(likes([["Air", "One", 1]]));
+    const { rerender } = render(<StationTimelineBubble hover={{ id: song.id, x: 0, pct: 0 }} className="b" />, { wrapper });
+    await flush();
+    expect(screen.getByText("Liked · In your library")).not.toBeNull();
+    rerender(<StationTimelineBubble hover={{ id: jingle.id, x: 0, pct: 0 }} className="b" />);
+    expect(screen.getByText("Not a song")).not.toBeNull();
+    act(() => stop());
   });
 });
