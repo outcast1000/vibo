@@ -115,8 +115,7 @@ pub async fn add_collection(
                         let _ = db.rebuild_fts();
                         let _ = db.recompute_counts();
                         let _ = db.reconcile_track_likes_from_entity_likes();
-                        let _ = db.update_collection_sync_error(collection_id, &e);
-                        let _ = app.emit("sync-error", serde_json::json!({ "collectionId": collection_id, "error": e }));
+                        record_sync_failure(&db, &app, collection_id, &e);
                         return;
                     }
                 };
@@ -216,12 +215,7 @@ pub async fn add_collection(
                         );
                     }
                     Err(e) => {
-                        log::error!("Sync failed for collection {}: {}", collection_id, e);
-                        let _ = db.update_collection_sync_error(collection_id, &e);
-                        let _ = app.emit(
-                            "sync-error",
-                            serde_json::json!({ "collectionId": collection_id, "error": e }),
-                        );
+                        record_sync_failure(&db, &app, collection_id, &e);
                     }
                 }
             });
@@ -321,12 +315,7 @@ pub async fn add_collection(
                         );
                     }
                     Err(e) => {
-                        log::error!("Sync failed for manifest collection {}: {}", collection_id, e);
-                        let _ = ingest_db.update_collection_sync_error(collection_id, &e);
-                        let _ = app.emit(
-                            "sync-error",
-                            serde_json::json!({ "collectionId": collection_id, "error": e }),
-                        );
+                        record_sync_failure(&ingest_db, &app, collection_id, &e);
                     }
                 }
             });
@@ -788,6 +777,10 @@ pub async fn test_collection_connection(
 
         match &result {
             Ok(_) => { let _ = db.clear_collection_sync_error(collection_id); }
+            // A test cut off by quitting isn't the server's answer (#168).
+            Err(e) if crate::quit_handshake::is_quitting() => {
+                log::info!("Connection test of collection {} interrupted by quit: {}", collection_id, e);
+            }
             Err(e) => { let _ = db.update_collection_sync_error(collection_id, e); }
         }
 

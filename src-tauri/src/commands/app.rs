@@ -133,6 +133,8 @@ pub async fn relaunch_app(app: AppHandle, state: State<'_, AppState>) -> Result<
         Ok(())
     })
     .await?;
+    // From here the app is going away (nothing below can fail back).
+    crate::quit_handshake::mark_quitting();
     if crate::quit_handshake::should_hold(&state.app_dir) {
         crate::quit_handshake::run(app, state.app_dir.clone(), |app| app.restart());
         return Ok(());
