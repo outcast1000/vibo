@@ -1624,8 +1624,8 @@ function App() {
   // Video fullscreen is window fullscreen with no DOM :fullscreen state, so Escape must be
   // handled explicitly (capture phase so a focused list's Escape handling
   // doesn't swallow it). A panel open over fullscreen that closes on Escape
-  // (`data-closes-on-escape`: the station timeline's "earlier" panel) gets the
-  // key first — capture runs before it could, so this steps aside.
+  // (`data-closes-on-escape`: the equalizer, the station timeline's "earlier"
+  // panel) gets the key first — capture runs before it could, so this steps aside.
   useEffect(() => {
     if (!playback.nativeFullscreen) return;
     const onKeyDown = (e: KeyboardEvent) => {

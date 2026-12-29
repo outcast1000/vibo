@@ -116,6 +116,10 @@ export function EqPopover({
       ref={popoverRef}
       role="dialog"
       aria-label="Equalizer"
+      // Escape closes this before it leaves fullscreen: App's fullscreen Escape
+      // handlers (window, capture phase — they'd run first) step aside while a
+      // [data-closes-on-escape] element is open.
+      data-closes-on-escape=""
       style={pos ? { bottom: pos.bottom, right: pos.right } : { visibility: "hidden" }}
     >
       {/* Consolidated header: title · mode · spacer · enable · close */}
