@@ -69,6 +69,26 @@ export function parseLatestTag(location) {
   return m ? m[1] : null;
 }
 
+/**
+ * Whether an app version meets a plugin's `minAppVersion`, by the host's own
+ * rule (`update_checker.rs` → `version_core` / `semver_satisfies`): only x.y.z
+ * counts, so a pre-release suffix (`1.0.128-beta.14`) or a leading `v` is
+ * ignored. Feeding such a version to `compareVersions` made `128-beta` a NaN
+ * and flagged every bundle update opened while main was on a beta.
+ */
+export function appMeetsMinVersion(appVersion, minAppVersion) {
+  const core = (v) => {
+    const parts = String(v).trim().replace(/^v/, "").split(/[-+]/)[0].split(".");
+    return [0, 1, 2].map((i) => Number.parseInt(parts[i], 10) || 0);
+  };
+  const app = core(appVersion);
+  const min = core(minAppVersion);
+  for (let i = 0; i < 3; i++) {
+    if (app[i] !== min[i]) return app[i] > min[i];
+  }
+  return true;
+}
+
 /** -1 / 0 / 1 for plain x.y.z versions. */
 export function compareVersions(a, b) {
   const pa = a.split(".").map(Number);

@@ -63,11 +63,13 @@ jobs:
         run: |
           node --input-type=module - "$RUNNER_TEMP/lock-before.json" > "$RUNNER_TEMP/summary.md" <<'EOF'
           import fs from "node:fs";
+          import path from "node:path";
+          import { pathToFileURL } from "node:url";
+          // The host's minAppVersion rule (x.y.z only), so a beta main isn't read as older.
+          const { appMeetsMinVersion } = await import(pathToFileURL(path.resolve("scripts/lib/bundledPlugins.mjs")).href);
           const before = JSON.parse(fs.readFileSync(process.argv[2], "utf8")).plugins;
           const after = JSON.parse(fs.readFileSync("scripts/bundled-plugins.lock.json", "utf8")).plugins;
           const appVersion = JSON.parse(fs.readFileSync("package.json", "utf8")).version;
-          const cmp = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number);
-            for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1; return 0; };
           const moved = [];
           const lines = ["Newer releases of bundled plugins, synced in by `scripts/sync-bundled-plugins.mjs`.", ""];
           for (const [id, entry] of Object.entries(after)) {
@@ -76,7 +78,7 @@ jobs:
             moved.push(`${id} ${entry.version}`);
             const manifest = JSON.parse(fs.readFileSync(`src-tauri/plugins/${id}/manifest.json`, "utf8"));
             lines.push(`- **${id}**: v${old} → v${entry.version} ([release](https://github.com/${entry.repo}/releases/tag/v${entry.version}), [changes](https://github.com/${entry.repo}/compare/v${old}...v${entry.version}))`);
-            if (manifest.minAppVersion && cmp(manifest.minAppVersion, appVersion) > 0) {
+            if (manifest.minAppVersion && !appMeetsMinVersion(appVersion, manifest.minAppVersion)) {
               lines.push(`  - ⚠ needs app **${manifest.minAppVersion}**; main is ${appVersion}. Bundled now, it would show as incompatible until a release at or above that ships — merge only for that release.`);
             }
           }
