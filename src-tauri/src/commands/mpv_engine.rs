@@ -47,6 +47,17 @@ impl EngineSource {
         }
     }
 
+    /// Let `stream_probe` ask about this source's http URLs if they fail,
+    /// with the headers the engine was given for them.
+    fn remember_for_probe(&self) {
+        if let EngineSource::Http { url, audio_url, headers } = self {
+            crate::stream_probe::remember_engine_source(url, headers.as_ref());
+            if let Some(audio) = audio_url {
+                crate::stream_probe::remember_engine_source(audio, headers.as_ref());
+            }
+        }
+    }
+
     fn audio_url(&self) -> Option<&str> {
         match self {
             EngineSource::Http { audio_url, .. } => audio_url.as_deref(),
@@ -138,6 +149,7 @@ pub fn engine_play(
     live: Option<bool>,
 ) -> Result<(), String> {
     let engine = state.mpv_engine.ensure(&app)?;
+    source.remember_for_probe();
     if live == Some(true) {
         engine.mark_live_capture(&track_key);
     }
@@ -260,7 +272,10 @@ pub fn engine_preload(
     crossfade: bool,
 ) -> Result<(), String> {
     match state.mpv_engine.get() {
-        Some(engine) => engine.preload(&source.as_mpv_target(), source.headers(), &track_key, crossfade),
+        Some(engine) => {
+            source.remember_for_probe();
+            engine.preload(&source.as_mpv_target(), source.headers(), &track_key, crossfade)
+        }
         None => Err("mpv engine is not running".into()),
     }
 }

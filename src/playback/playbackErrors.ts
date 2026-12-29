@@ -8,14 +8,35 @@
 // the network for a remote track, the disk for a local one — so the error the
 // user sees names the actual problem.
 
+import { invoke } from "@tauri-apps/api/core";
 import { mediaServerOf } from "../queueEntry";
 
-export type NetworkStatus = "ok" | "offline" | "unreachable";
+/** The backend's `probe_stream_source` answer (`stream_probe.rs`): what the
+ *  source's network said when asked again. `ok` / `other` say nothing about
+ *  the cause, so the engine's own diagnosis stands. */
+export type StreamProbe =
+  | { kind: "ok" }
+  | { kind: "proxyBlocked"; vendor: string | null }
+  | { kind: "http"; status: number }
+  | { kind: "dns" }
+  | { kind: "timeout" }
+  | { kind: "refused" }
+  | { kind: "tls" }
+  | { kind: "unreachable" }
+  | { kind: "other" };
+
+/** A remote failure's cause: the machine is offline, or what the probe found. */
+export type NetworkStatus = { kind: "offline" } | StreamProbe;
 
 export const OFFLINE_PLAYBACK_ERROR =
   "No internet connection — this track streams from the network";
 export const UNREACHABLE_PLAYBACK_ERROR =
   "The streaming source could not be reached — check your connection";
+// A firewall or proxy between this machine and the source refused it (its own
+// block page, or a 407). Generic on purpose (owner decision, issue #176): the
+// proxy's name and the port go to the log, not the sentence.
+export const PROXY_BLOCKED_PLAYBACK_ERROR =
+  "Your network’s firewall or proxy blocked this stream — it may play on another network";
 export const FILE_NOT_FOUND_PLAYBACK_ERROR =
   "File not found — it may have been moved or deleted";
 export const FORMAT_PLAYBACK_ERROR = "This file’s format can’t be played";
@@ -67,18 +88,75 @@ export function isFormatPlaybackError(error: string | null | undefined): boolean
   return error === FORMAT_PLAYBACK_ERROR || error === SUBSONIC_FORMAT_PLAYBACK_ERROR;
 }
 
+/** The host a source URL names, for a sentence ("the server “x”"). */
+function sourceHost(src: string | null | undefined): string | null {
+  if (!src) return null;
+  try {
+    return new URL(src).hostname || null;
+  } catch {
+    return null; // Not a URL: the sentence goes without a host.
+  }
+}
+
+/** The sentence for an HTTP error the source (or a server in front of it)
+ *  answered with. A 403 is the source's refusal, not a firewall's: Icecast
+ *  sends one when a station is full, and a proxy that blocks names itself
+ *  (`proxyBlocked`). */
+export function httpPlaybackError(status: number): string {
+  if (status === 404 || status === 410) return `The stream’s address no longer exists (HTTP ${status})`;
+  if (status >= 500) return `The source’s server had an error (HTTP ${status}) — try again later`;
+  return `The source refused the stream (HTTP ${status})`;
+}
+
 // Pick the user-facing message for a remote track's failure: the network probe
-// outranks the engine's diagnosis, since a stream that can't be reached is
-// reported as a load failure too.
+// outranks the engine's diagnosis, since a stream that can't be reached — or
+// that a proxy refused — is reported as a load failure too. `src` is the URL
+// the engine was given; it names the host in the sentence.
+//
+// Only a diagnosis the network could explain is replaced. An audio-output
+// failure is about this machine's device, never the source. A format failure
+// means the source answered with something: only offline / unreachable (as
+// before) or a proxy's own page (a "caution" interstitial is a 200 HTML page,
+// which mpv reads as a bad format) outrank it — a 403 from a later re-request
+// of a one-shot URL does not.
 export function describePlaybackFailure(
   base: string,
   isRemote: boolean,
   network: NetworkStatus,
+  src?: string | null,
 ): string {
   if (!isRemote) return base;
-  if (network === "offline") return OFFLINE_PLAYBACK_ERROR;
-  if (network === "unreachable") return UNREACHABLE_PLAYBACK_ERROR;
-  return base;
+  if (base === AUDIO_OUTPUT_PLAYBACK_ERROR) return base;
+  if (isFormatPlaybackError(base)) {
+    if (network.kind === "offline") return OFFLINE_PLAYBACK_ERROR;
+    if (network.kind === "unreachable") return UNREACHABLE_PLAYBACK_ERROR;
+    if (network.kind === "proxyBlocked") return PROXY_BLOCKED_PLAYBACK_ERROR;
+    return base;
+  }
+  const host = sourceHost(src);
+  const server = host ? `the server “${host}”` : "the server";
+  const Server = host ? `The server “${host}”` : "The server";
+  switch (network.kind) {
+    case "offline":
+      return OFFLINE_PLAYBACK_ERROR;
+    case "proxyBlocked":
+      return PROXY_BLOCKED_PLAYBACK_ERROR;
+    case "http":
+      return httpPlaybackError(network.status);
+    case "dns":
+      return `Couldn’t find ${server} — check the address or your connection`;
+    case "timeout":
+      return `${Server} didn’t answer — check your connection, or your network may block it`;
+    case "refused":
+      return `${Server} refused the connection`;
+    case "tls":
+      return `Couldn’t make a secure connection to ${server}`;
+    case "unreachable":
+      return UNREACHABLE_PLAYBACK_ERROR;
+    case "ok":
+    case "other":
+      return base;
+  }
 }
 
 /** A file on a drive or network share that isn't mounted. Same wording as the
@@ -147,27 +225,22 @@ export function shouldAutoSkipFailure(
   return intent === "auto" && consecutiveAutoSkips < MAX_CONSECUTIVE_AUTO_SKIPS;
 }
 
-const PROBE_TIMEOUT_MS = 4000;
-
-// Classify the network state for a failing http(s) source. `navigator.onLine ===
-// false` is trusted as offline; otherwise the source URL is probed with a no-cors
-// HEAD (plain fetch is CORS-gated; no-cors resolves opaquely when the host is
-// reachable and rejects on a network-level failure). Non-http sources never
+// Find out why a failing http(s) source failed. `navigator.onLine === false`
+// is trusted as offline; otherwise the backend asks the source once more
+// (`probe_stream_source`), where — unlike a webview `no-cors` fetch, whose
+// answer is opaque — the status and headers can be read, so a proxy's block
+// page or a 404 is told apart from a healthy source. Non-http sources never
 // probe and report "ok".
-export async function probeNetworkStatus(src: string | null): Promise<NetworkStatus> {
-  if (typeof navigator !== "undefined" && navigator.onLine === false) return "offline";
-  if (!src || !/^https?:\/\//i.test(src)) return "ok";
+export async function probeStreamFailure(src: string | null): Promise<NetworkStatus> {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return { kind: "offline" };
+  if (!src || !/^https?:\/\//i.test(src)) return { kind: "ok" };
   try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), PROBE_TIMEOUT_MS);
-    try {
-      await fetch(src, { method: "HEAD", mode: "no-cors", cache: "no-store", signal: ctrl.signal });
-    } finally {
-      clearTimeout(timer);
-    }
-    return "ok";
+    const answer = await invoke<StreamProbe | null>("probe_stream_source", { url: src });
+    // A backend without the command (an older build behind a mock) answers
+    // nothing: that says nothing about the cause.
+    return answer && typeof answer.kind === "string" ? answer : { kind: "other" };
   } catch (e) {
     console.error("Network probe failed for playback source:", e);
-    return "unreachable";
+    return { kind: "other" };
   }
 }

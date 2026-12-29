@@ -10,7 +10,7 @@ import {
   describeLocalPlaybackFailure,
   type LocalFileStatus,
   engineErrorMessage,
-  probeNetworkStatus,
+  probeStreamFailure,
   isFormatPlaybackError,
   nextPlayIntent,
   shouldAutoSkipFailure,
@@ -1110,7 +1110,10 @@ export function usePlayback(
       const stage: TrackFailureStage = handedToEngine
         ? "playback"
         : message === ENGINE_UNAVAILABLE_ERROR ? "engine" : "resolve";
-      surfacePlaybackFailure(message, track, lastPlaySrcRef.current, stage);
+      // Only a source the engine was handed describes this failure: before
+      // that, `lastPlaySrcRef` still holds the PREVIOUS track's URL, and probing
+      // it would blame this track's resolve failure on another server.
+      surfacePlaybackFailure(message, track, handedToEngine ? lastPlaySrcRef.current : null, stage);
     } finally {
       if (pendingPlayRef.current?.generation === generation) pendingPlayRef.current = null;
       // Kept while a live reconnect is being waited for.
@@ -1547,9 +1550,10 @@ export function usePlayback(
         .catch((e) => console.error("Failed to probe playback file existence:", e));
       return;
     }
-    probeNetworkStatus(src).then((network) => {
-      const refined = describePlaybackFailure(base, true, network);
+    probeStreamFailure(src).then((network) => {
+      const refined = describePlaybackFailure(base, true, network, src);
       if (refined === base) return;
+      logPlayback(`Playback failure for key=${track.key} explained: ${refined} (${JSON.stringify(network)})`);
       setPlaybackError(prev => (prev === base ? refined : prev));
       recordRefined(refined);
     });

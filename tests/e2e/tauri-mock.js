@@ -678,6 +678,8 @@ window.__TAURI_INTERNALS__.invoke = async function (cmd, args) {
       return null;
     case 'now_playing_available':
       return false;
+    case 'probe_stream_source': // why a remote source failed — nothing to ask in a browser
+      return { kind: 'other' };
     default:
       console.warn('[tauri-mock] unhandled invoke:', cmd, args);
       return null;
