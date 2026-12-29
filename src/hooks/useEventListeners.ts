@@ -19,7 +19,8 @@ interface ResyncComplete {
 interface EventListenerOptions {
   loadLibrary: () => Promise<void>;
   loadTracks: () => Promise<void>;
-  onResyncDone?: () => void;
+  /** A run ended; the collection it was for, when the event names one. */
+  onResyncDone?: (collectionId?: number) => void;
   resyncingCollectionName: string | null;
   setResyncProgress: (v: ResyncProgress | null) => void;
   setResyncComplete: (v: ResyncComplete | null) => void;
@@ -89,7 +90,7 @@ export function useEventListeners(opts: EventListenerOptions) {
       }
     );
     const stopComplete = subscribe<{ folder?: string; collectionName?: string; collectionId?: number; newTracks?: number; removedTracks?: number }>("scan-complete", (event) => {
-      onResyncDone?.();
+      onResyncDone?.(event.payload.collectionId);
       if (event.payload.collectionId != null) {
         setResyncProgress(null);
         setResyncComplete({
@@ -140,7 +141,7 @@ export function useEventListeners(opts: EventListenerOptions) {
       }
     );
     const stopComplete = subscribe<{ collectionId: number; newTracks?: number; removedTracks?: number }>("sync-complete", (event) => {
-      onResyncDone?.();
+      onResyncDone?.(event.payload.collectionId);
       setResyncProgress(null);
       setResyncComplete({
         collectionId: event.payload.collectionId,
@@ -164,7 +165,7 @@ export function useEventListeners(opts: EventListenerOptions) {
     });
     const stopError = subscribe<{ collectionId: number; error: string }>("sync-error", (event) => {
       console.error("Sync error:", event.payload.error);
-      onResyncDone?.();
+      onResyncDone?.(event.payload.collectionId);
       setResyncProgress(null);
       setResyncComplete({
         collectionId: event.payload.collectionId,

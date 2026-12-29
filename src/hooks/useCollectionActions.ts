@@ -2,6 +2,7 @@ import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Collection, QueueTrack } from "../types";
 import { isMediaServerKind } from "../queueEntry";
+import type { PendingResync } from "../utils/resyncProgress";
 
 /** New server settings for a media-server (Subsonic / Jellyfin) collection. An empty password keeps the stored one. */
 export interface ServerConnectionEdit {
@@ -23,13 +24,22 @@ export function useCollectionActions(deps: {
   // (enable/disable, remove). SearchView holds its own results independent of
   // the `library` hook, so loadLibrary/loadTracks alone leave it stale.
   onLibraryChanged: () => void;
+  /** A resync is starting: the collection's last result (an error left on its
+   * card) is about to be replaced, so it stops showing now. */
+  onResyncStarting?: (collectionId: number) => void;
+  /** A resync couldn't start (`resync_collection` rejected). Shown on the
+   * card like a sync error — the "Connecting…" it replaces had nothing coming. */
+  onResyncFailed?: (collectionId: number, collectionName: string, error: string) => void;
 }) {
   const [checkingConnectionId, setCheckingConnectionId] = useState<number | null>(null);
   const [connectingDriveId, setConnectingDriveId] = useState<number | null>(null);
   const [connectionResult, setConnectionResult] = useState<{ collectionId: number; ok: boolean; message: string } | null>(null);
   const [editingCollection, setEditingCollection] = useState<Collection | null>(null);
   const [removeCollectionConfirm, setRemoveCollectionConfirm] = useState<Collection | null>(null);
-  const [resyncingCollection, setResyncingCollection] = useState<{ id: number; name: string } | null>(null);
+  /** The resync asked for, from the click until the backend says it ended
+   * (`clearResyncingState`). Before its first progress event this is what the
+   * progress surfaces show (`displayedResyncProgress`). */
+  const [resyncingCollection, setResyncingCollection] = useState<PendingResync | null>(null);
 
   /** Shared resync core — sets the in-flight UI state and RETHROWS failures,
    * so the control API dispatcher can put them in the HTTP response. UI
@@ -39,11 +49,19 @@ export function useCollectionActions(deps: {
   async function resyncCollection(collectionId: number, full = false): Promise<string> {
     const col = deps.collections.find(c => c.id === collectionId);
     const name = col?.name ?? "Collection";
-    setResyncingCollection({ id: collectionId, name });
+    const isScan = col?.kind === "local";
+    setResyncingCollection({
+      collectionId,
+      collectionName: name,
+      kind: isScan ? "scan" : "sync",
+      mode: isScan ? (full ? "full" : "quick") : undefined,
+    });
+    deps.onResyncStarting?.(collectionId);
     try {
       await invoke("resync_collection", { collectionId, full });
     } catch (e) {
-      setResyncingCollection(null);
+      setResyncingCollection((c) => (c?.collectionId === collectionId ? null : c));
+      deps.onResyncFailed?.(collectionId, name, String(e));
       throw e;
     }
     return name;
@@ -64,8 +82,10 @@ export function useCollectionActions(deps: {
     return handleResyncCollection(collectionId, true);
   }
 
-  function clearResyncingState() {
-    setResyncingCollection(null);
+  /** A run ended (complete or error). With an id, only that collection's
+   * pending state goes — another collection finishing doesn't end this one. */
+  function clearResyncingState(collectionId?: number) {
+    setResyncingCollection((c) => (collectionId == null || c?.collectionId === collectionId ? null : c));
   }
 
   async function handleToggleCollectionEnabled(collection: Collection) {

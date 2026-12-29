@@ -65,3 +65,17 @@ describe("collectionAlert", () => {
     expect(collectionAlert([collection({ last_sync_error: "" })])).toBeNull();
   });
 });
+
+describe("collectionAlert while a resync runs", () => {
+  it("leaves out the collection being resynced — its error is the last attempt's", () => {
+    const failing = collection({ id: 3, last_sync_error: "Connection refused" });
+    expect(collectionAlert([failing], 3)).toBeNull();
+    expect(collectionAlert([failing], 4)).toBe("Navidrome couldn't sync");
+  });
+
+  it("still names the others that failed", () => {
+    const a = collection({ id: 1, name: "A", last_sync_error: "x" });
+    const b = collection({ id: 2, name: "B", last_sync_error: "y" });
+    expect(collectionAlert([a, b], 1)).toBe("B couldn't sync");
+  });
+});

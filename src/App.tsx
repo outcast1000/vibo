@@ -29,6 +29,7 @@ import { subscribeTrackEvents } from "./trackEvents";
 import { track as trackTelemetry, setTelemetryEnabled as syncTelemetryEnabled, sourceClass, telemetryPath, trackScreen, pluginTelemetryTab, declaredTelemetryTabs } from "./telemetry";
 import { contextToExportMetadata, contextFromMixtapeMetadata, playlistContextTitle } from "./mainPlaylist";
 import { collectionAlert } from "./utils/collectionAlert";
+import { displayedResyncProgress } from "./utils/resyncProgress";
 import { type RecentPlaySession } from "./utils/recentPlays";
 import { useLatestPlay, type LatestPlayDeps } from "./hooks/useLatestPlay";
 import { resolveImageSrc, stripImageVersion } from "./utils/resolveImageUrl";
@@ -2462,7 +2463,14 @@ function App() {
     },
     collections: library.collections,
     onLibraryChanged: notifyLibraryChanged,
+    onResyncStarting: (collectionId) =>
+      setResyncComplete((c) => (c?.collectionId === collectionId ? null : c)),
+    onResyncFailed: (collectionId, collectionName, error) =>
+      setResyncComplete({ collectionId, collectionName, newTracks: 0, removedTracks: 0, error }),
   });
+  // What every progress surface shows: the backend's progress, or — from the
+  // click until its first event — the resync just asked for, as "Connecting…".
+  const displayedResync = displayedResyncProgress(resyncProgress, collectionActions.resyncingCollection);
 
   const tagImageCache = useImageCache("tag");
 
@@ -3159,7 +3167,7 @@ function App() {
     loadLibrary: library.loadLibrary,
     loadTracks: library.loadTracks,
     onResyncDone: collectionActions.clearResyncingState,
-    resyncingCollectionName: collectionActions.resyncingCollection?.name ?? null,
+    resyncingCollectionName: collectionActions.resyncingCollection?.collectionName ?? null,
     setResyncProgress,
     setResyncComplete,
     onBulkEditComplete: () => setSearchBulkEditKey(k => k + 1),
@@ -6134,7 +6142,7 @@ function App() {
           library.clearDetailSelection();
         }}
         updateBadge={updateBadgeFor(updater.updateState)}
-        collectionAlertLabel={collectionAlert(library.collections)}
+        collectionAlertLabel={collectionAlert(library.collections, displayedResync?.collectionId ?? null)}
         extensionUpdateCount={extensionsHook.updateCount}
         pluginNavItems={plugins.sidebarItems}
         badgeMap={mergedBadgeMap}
@@ -6274,7 +6282,7 @@ function App() {
         // Showcase hides the sync indicator too: it names the collection being
         // synced (a server's URL, typically) and is exactly the transient
         // chrome a scripted capture must not pick up.
-        resyncProgress={showcase ? null : resyncProgress}
+        resyncProgress={showcase ? null : displayedResync}
         resyncComplete={showcase ? null : resyncComplete}
         onNavigateToCollections={() => {
           library.setView("collections");
@@ -6464,7 +6472,7 @@ function App() {
             onboardingProfile={onboardingProfile}
             pluginViews={pluginViewList}
             onOpenPluginView={handleOpenPluginView}
-            indexing={resyncProgress}
+            indexing={displayedResync}
             onAddFolder={handleAddFolder}
             onConnectServer={() => setShowAddServer(true)}
             onBrowseExtensions={() => library.setView("extensions")}
@@ -6654,7 +6662,7 @@ function App() {
               onDismissAlbumArtistHint={dismissAlbumArtistHint}
               checkingConnectionId={collectionActions.checkingConnectionId}
               connectionResult={collectionActions.connectionResult}
-              resyncProgress={resyncProgress}
+              resyncProgress={displayedResync}
               resyncComplete={resyncComplete}
               onEdit={(c) => collectionActions.setEditingCollection(c)}
               onRemove={(c) => collectionActions.setRemoveCollectionConfirm(c)}
@@ -7255,7 +7263,7 @@ function App() {
                 return [];
               })
             }
-            resyncProgress={resyncProgress}
+            resyncProgress={displayedResync}
             initialProfile={onboardingProfile}
             onClose={handleOnboardingClose}
           />

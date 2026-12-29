@@ -12,8 +12,11 @@ function formatResyncStats(added: number, removed: number): string {
   return parts.length > 0 ? parts.join(", ") : "no changes";
 }
 
-function getConnectionStatus(c: Collection): "connected" | "error" | "unknown" | null {
+/** A server collection's dot. While it resyncs its stored error is the last
+ * attempt's, about to be replaced, so the dot says "syncing" rather than red. */
+function getConnectionStatus(c: Collection, resyncing: boolean): "connected" | "error" | "unknown" | "syncing" | null {
   if (!isMediaServerKind(c.kind)) return null;
+  if (resyncing) return "syncing";
   if (c.last_sync_error) return "error";
   if (c.last_synced_at !== null) return "connected";
   return "unknown";
@@ -100,7 +103,9 @@ export function CollectionsView({
       ) : (
         <div className="collections-grid">
           {collections.map((c) => {
-            const status = getConnectionStatus(c);
+            // From the click (a "connecting" placeholder) until the run ends.
+            const resyncing = resyncProgress?.collectionId === c.id;
+            const status = getConnectionStatus(c, resyncing);
             const stats = statsMap.get(c.id);
             return (
               <div key={c.id} className={`collections-view-card${!c.enabled ? " collections-view-card-disabled" : ""}`}>
@@ -122,7 +127,7 @@ export function CollectionsView({
                   {status && (
                     <span
                       className={`collections-view-status collections-view-status-${status}`}
-                      title={c.last_sync_error ? `Error: ${c.last_sync_error}` : status === "connected" ? "Connected" : "Unknown"}
+                      title={status === "syncing" ? "Syncing…" : c.last_sync_error ? `Error: ${c.last_sync_error}` : status === "connected" ? "Connected" : "Unknown"}
                     />
                   )}
                 </div>
@@ -145,8 +150,9 @@ export function CollectionsView({
                     </span>
                   )}
                   {/* While the resync row below shows this sync's error, it is the same
-                      failure — show it once, there. */}
-                  {c.last_sync_error && !(resyncComplete?.collectionId === c.id && resyncComplete.error) && (
+                      failure — show it once, there. While a resync runs, the stored error is
+                      the last attempt's: the row shows the new run instead. */}
+                  {c.last_sync_error && !resyncing && !(resyncComplete?.collectionId === c.id && resyncComplete.error) && (
                     <span className="collections-view-detail collections-view-detail-error" title={c.last_sync_error}>
                       {c.last_synced_at ? <>Sync failed {formatRelativeTime(c.last_synced_at)}: </> : "Error: "}
                       {c.last_sync_error}
@@ -156,7 +162,7 @@ export function CollectionsView({
                     <span className="collections-view-detail">Auto-update every {formatUpdateInterval(c.auto_update_interval_mins, "short")}</span>
                   )}
                 </div>
-                {(resyncProgress?.collectionId === c.id || resyncComplete?.collectionId === c.id) && (
+                {(resyncing || resyncComplete?.collectionId === c.id) && (
                   <div className="collection-resync-status">
                     <div className={`collection-progress-bar-track${resyncComplete?.error ? " collection-progress-error" : resyncComplete ? " collection-progress-done" : ""}`}>
                       <div
@@ -215,12 +221,12 @@ export function CollectionsView({
                   )}
                   {(c.kind === "local" || isMediaServerKind(c.kind) || c.kind === "manifest") && (
                     <button
-                      className={`collections-view-action-btn ${resyncProgress?.collectionId === c.id || resyncComplete?.collectionId === c.id ? "collections-view-action-checking" : ""}`}
+                      className={`collections-view-action-btn ${resyncing || resyncComplete?.collectionId === c.id ? "collections-view-action-checking" : ""}`}
                       onClick={() => onResync(c.id)}
                       disabled={resyncProgress != null || (resyncComplete != null && !resyncComplete.error)}
                       title="Resync"
                     >
-                      {resyncProgress?.collectionId === c.id ? "Resyncing..." : "Resync"}
+                      {resyncing ? "Resyncing…" : "Resync"}
                     </button>
                   )}
                   {c.kind === "local" && (
