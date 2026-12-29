@@ -2,16 +2,16 @@
   "comment": "Pinned, ready-to-load libmpv engine-component artifacts the app can download at runtime (Settings > Playback). Baked into the binary at compile time (mpv_engine/component.rs). Artifacts are produced ONCE per pin bump by scripts/package-engine-component.mjs (from the post-processed vendor dir fetched per scripts/libmpv.lock.json) and uploaded to the rolling 'engine-components' GitHub release — the sha256 here pins the exact bytes, so the rolling tag is safe. An entry with empty url/sha256 is a placeholder: install reports 'not published' for that platform.",
   "platforms": {
     "macos-aarch64": {
-      "version": "vibo-git-bb4823e5f0-9e60144f",
-      "url": "https://github.com/outcast1000/vibo/releases/download/engine-components/engine-libmpv-macos-aarch64-vibo-git-bb4823e5f0-9e60144f.zip",
-      "sha256": "713b556d15467b6804e270ad91c2c90859d8401c3f2b546c4d9665f287c7292e",
+      "version": "vibo-git-bb4823e5f0-fe63954e",
+      "url": "https://github.com/outcast1000/vibo/releases/download/engine-components/engine-libmpv-macos-aarch64-vibo-git-bb4823e5f0-fe63954e.zip",
+      "sha256": "f92d32f6288ff48cacc26ed756135206b36cb98eca0a8939085c15452702d6b4",
       "size_mb": 15.7
     },
     "windows-x86_64": {
-      "version": "vibo-git-bb4823e5f0-9e60144f",
-      "url": "https://github.com/outcast1000/vibo/releases/download/engine-components/engine-libmpv-windows-x86_64-vibo-git-bb4823e5f0-9e60144f.zip",
-      "sha256": "f6a3d514c477f5a7782f734257d543bb8871a73fd137904f2c8b2fb37de9b467",
-      "size_mb": 25.1
+      "version": "vibo-git-bb4823e5f0-fe63954e",
+      "url": "https://github.com/outcast1000/vibo/releases/download/engine-components/engine-libmpv-windows-x86_64-vibo-git-bb4823e5f0-fe63954e.zip",
+      "sha256": "6c1916ac52630d2fb91d0e7b80cee8f92d177ca7f88cf9429cefb224719d5742",
+      "size_mb": 25.3
     }
   }
 }
