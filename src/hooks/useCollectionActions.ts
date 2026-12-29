@@ -24,8 +24,8 @@ export function useCollectionActions(deps: {
   // (enable/disable, remove). SearchView holds its own results independent of
   // the `library` hook, so loadLibrary/loadTracks alone leave it stale.
   onLibraryChanged: () => void;
-  /** A resync is starting: the collection's last result (an error left on its
-   * card) is about to be replaced, so it stops showing now. */
+  /** A resync is starting: the last result shown (an error left on a card,
+   * for this collection or another) is about to be replaced, so it goes now. */
   onResyncStarting?: (collectionId: number) => void;
   /** A resync couldn't start (`resync_collection` rejected). Shown on the
    * card like a sync error — the "Connecting…" it replaces had nothing coming. */

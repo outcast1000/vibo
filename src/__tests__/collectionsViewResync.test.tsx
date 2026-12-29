@@ -32,16 +32,16 @@ let api: {
 };
 
 /** App's wiring, minus App: the hook, the displayed progress, the view. */
-function Harness() {
+function Harness({ collections = [navidrome] }: { collections?: Collection[] }) {
   const [progress, setProgress] = useState<ResyncProgress | null>(null);
   const [complete, setComplete] = useState<ResyncComplete | null>(null);
   const actions = useCollectionActions({
     library: { loadLibrary: async () => undefined, loadTracks: async () => undefined },
     playback: { currentTrack: null, handleStop: () => undefined },
     queueHook: { queue: [], removeMultiple: () => undefined, rewritePathPrefix: () => undefined },
-    collections: [navidrome],
+    collections,
     onLibraryChanged: () => undefined,
-    onResyncStarting: (id) => setComplete((c) => (c?.collectionId === id ? null : c)),
+    onResyncStarting: () => setComplete(null),
     onResyncFailed: (collectionId, collectionName, error) =>
       setComplete({ collectionId, collectionName, newTracks: 0, removedTracks: 0, error }),
   });
@@ -52,7 +52,7 @@ function Harness() {
   const shown = displayedResyncProgress(progress, actions.resyncingCollection);
   return (
     <CollectionsView
-      collections={[navidrome]}
+      collections={collections}
       onToggleEnabled={vi.fn()}
       onCheckConnection={vi.fn()}
       onConnectDrive={vi.fn()}
@@ -137,6 +137,25 @@ describe("Collections card resync", () => {
     expect(screen.queryByText(/Connection refused/)).toBeNull();
     expect(resyncButton().disabled).toBe(false);
     expect(err.mock.calls.map((c) => c[0])).toContain("Failed to resync collection:");
+    err.mockRestore();
+  });
+
+  it("another collection's failed start doesn't show on the next one's row", async () => {
+    const music = { ...navidrome, id: 6, kind: "local", name: "Music", path: "/music", url: null, last_sync_error: null } as Collection;
+    invokeImpl = async () => { throw "Couldn't read the sign-in for “Navidrome”: no row"; };
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    render(<Harness collections={[navidrome, music]} />);
+    const cards = () => Array.from(document.querySelectorAll(".collections-view-card")) as HTMLElement[];
+    const button = (card: HTMLElement) => card.querySelector('[title="Resync"]') as HTMLButtonElement;
+
+    await act(async () => { fireEvent.click(button(cards()[0])); });
+    expect(cards()[0].textContent).toContain("Couldn't read the sign-in");
+
+    invokeImpl = async () => undefined;
+    await act(async () => { fireEvent.click(button(cards()[1])); });
+    expect(cards()[1].textContent).toContain("Quick rescan · Starting…");
+    expect(cards()[1].textContent).not.toContain("Couldn't read the sign-in");
+    expect(cards()[1].querySelector(".collection-progress-error")).toBeNull();
     err.mockRestore();
   });
 });

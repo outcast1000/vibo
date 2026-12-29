@@ -2463,8 +2463,10 @@ function App() {
     },
     collections: library.collections,
     onLibraryChanged: notifyLibraryChanged,
-    onResyncStarting: (collectionId) =>
-      setResyncComplete((c) => (c?.collectionId === collectionId ? null : c)),
+    // The one result slot goes, whichever collection it was for — like the
+    // backend's first progress event does — or another collection's error
+    // would show on this run's row and in the caption bar until then.
+    onResyncStarting: () => setResyncComplete(null),
     onResyncFailed: (collectionId, collectionName, error) =>
       setResyncComplete({ collectionId, collectionName, newTracks: 0, removedTracks: 0, error }),
   });
