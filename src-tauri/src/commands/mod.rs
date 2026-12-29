@@ -296,19 +296,24 @@ pub fn emit_track_added<R: tauri::Runtime>(app: &AppHandle<R>, db: &Database, tr
 /// `full` (local collections only) bypasses the scanner's mtime fast path so
 /// every file's tags are re-read — the user's "Full rescan". Subsonic/manifest
 /// resyncs already re-fetch everything server-side, so they ignore it.
+///
+/// `Ok` once the run is started — or when one is already running for the
+/// collection, which the caller's click simply joins. `Err` when it can't
+/// start: the UI shows "Connecting…" from the click until an event arrives,
+/// and a silent return here would leave that on screen with nothing coming.
 pub fn run_collection_resync(
     db: Arc<Database>,
     app: AppHandle,
     collection: Collection,
     resyncing: Arc<Mutex<HashSet<i64>>>,
     full: bool,
-) {
+) -> Result<(), String> {
     let collection_id = collection.id;
 
     {
         let mut set = resyncing.lock().unwrap();
         if set.contains(&collection_id) {
-            return;
+            return Ok(());
         }
         set.insert(collection_id);
     }
@@ -319,7 +324,7 @@ pub fn run_collection_resync(
                 Some(p) => p,
                 None => {
                     resyncing.lock().unwrap().remove(&collection_id);
-                    return;
+                    return Err(format!("“{}” has no folder to scan", collection.name));
                 }
             };
             let scan_path = folder_path.clone();
@@ -365,9 +370,10 @@ pub fn run_collection_resync(
         "subsonic" => {
             let creds = match db.get_collection_credentials(collection_id) {
                 Ok(c) => c,
-                Err(_) => {
+                Err(e) => {
                     resyncing.lock().unwrap().remove(&collection_id);
-                    return;
+                    log::error!("Resync of collection {}: couldn't read its credentials: {}", collection_id, e);
+                    return Err(format!("Couldn't read the sign-in for “{}”: {}", collection.name, e));
                 }
             };
             let collection_name = collection.name.clone();
@@ -423,7 +429,7 @@ pub fn run_collection_resync(
                     let _ = db.update_collection_sync_error(collection_id, &e);
                     let _ = app.emit("sync-error", serde_json::json!({ "collectionId": collection_id, "error": e }));
                     resyncing.lock().unwrap().remove(&collection_id);
-                    return;
+                    return Err(e);
                 }
             };
             let collection_name = collection.name.clone();
@@ -437,7 +443,7 @@ pub fn run_collection_resync(
                 Some(u) => u,
                 None => {
                     resyncing.lock().unwrap().remove(&collection_id);
-                    return;
+                    return Err(format!("“{}” has no address to sync from", collection.name));
                 }
             };
             let collection_name = collection.name.clone();
@@ -481,8 +487,10 @@ pub fn run_collection_resync(
         }
         _ => {
             resyncing.lock().unwrap().remove(&collection_id);
+            return Err(format!("Resync not supported for '{}' collections", collection.kind));
         }
     }
+    Ok(())
 }
 
 
@@ -1333,7 +1341,7 @@ mod tests {
 
     #[test]
     fn test_sync_commands_touching_the_db_are_capped() {
-        const CAP: usize = 63;
+        const CAP: usize = 62;
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/commands");
         let mut offenders = Vec::new();
         let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).collect();
