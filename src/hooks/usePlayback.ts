@@ -10,7 +10,7 @@ import {
   describeLocalPlaybackFailure,
   type LocalFileStatus,
   engineErrorMessage,
-  probeNetworkStatus,
+  probeStreamFailure,
   isFormatPlaybackError,
   nextPlayIntent,
   shouldAutoSkipFailure,
@@ -1547,9 +1547,10 @@ export function usePlayback(
         .catch((e) => console.error("Failed to probe playback file existence:", e));
       return;
     }
-    probeNetworkStatus(src).then((network) => {
-      const refined = describePlaybackFailure(base, true, network);
+    probeStreamFailure(src).then((network) => {
+      const refined = describePlaybackFailure(base, true, network, src);
       if (refined === base) return;
+      logPlayback(`Playback failure for key=${track.key} explained: ${refined} (${JSON.stringify(network)})`);
       setPlaybackError(prev => (prev === base ? refined : prev));
       recordRefined(refined);
     });

@@ -6,6 +6,7 @@ import {
   driveNotConnectedError,
   OFFLINE_PLAYBACK_ERROR,
   UNREACHABLE_PLAYBACK_ERROR,
+  PROXY_BLOCKED_PLAYBACK_ERROR,
   FILE_NOT_FOUND_PLAYBACK_ERROR,
   FORMAT_PLAYBACK_ERROR,
   SUBSONIC_FORMAT_PLAYBACK_ERROR,
@@ -54,24 +55,69 @@ describe("engineErrorMessage", () => {
 
 describe("describePlaybackFailure", () => {
   const base = LOAD_PLAYBACK_ERROR;
+  const src = "http://s3.yesstreaming.net:7062/stream";
 
   it("keeps the base message for local tracks regardless of network state", () => {
-    expect(describePlaybackFailure(base, false, "offline")).toBe(base);
-    expect(describePlaybackFailure(base, false, "unreachable")).toBe(base);
-    expect(describePlaybackFailure(base, false, "ok")).toBe(base);
+    expect(describePlaybackFailure(base, false, { kind: "offline" })).toBe(base);
+    expect(describePlaybackFailure(base, false, { kind: "unreachable" })).toBe(base);
+    expect(describePlaybackFailure(base, false, { kind: "proxyBlocked", vendor: "Zscaler" })).toBe(base);
+    expect(describePlaybackFailure(base, false, { kind: "ok" })).toBe(base);
   });
 
-  it("keeps the base for a reachable remote track — then the failure is about the content", () => {
-    expect(describePlaybackFailure(base, true, "ok")).toBe(base);
-    expect(describePlaybackFailure(FORMAT_PLAYBACK_ERROR, true, "ok")).toBe(FORMAT_PLAYBACK_ERROR);
+  it("keeps the base for a source that answered — then the failure is about the content", () => {
+    expect(describePlaybackFailure(base, true, { kind: "ok" }, src)).toBe(base);
+    expect(describePlaybackFailure(FORMAT_PLAYBACK_ERROR, true, { kind: "ok" }, src)).toBe(FORMAT_PLAYBACK_ERROR);
+  });
+
+  it("keeps the base when the probe couldn't classify the answer (an ICY status line)", () => {
+    expect(describePlaybackFailure(base, true, { kind: "other" }, src)).toBe(base);
   });
 
   it("reports offline instead of a load failure for remote tracks with no connection", () => {
-    expect(describePlaybackFailure(base, true, "offline")).toBe(OFFLINE_PLAYBACK_ERROR);
+    expect(describePlaybackFailure(base, true, { kind: "offline" }, src)).toBe(OFFLINE_PLAYBACK_ERROR);
   });
 
   it("reports an unreachable source for remote tracks when the host does not answer", () => {
-    expect(describePlaybackFailure(base, true, "unreachable")).toBe(UNREACHABLE_PLAYBACK_ERROR);
+    expect(describePlaybackFailure(base, true, { kind: "unreachable" }, src)).toBe(UNREACHABLE_PLAYBACK_ERROR);
+  });
+
+  it("names a firewall or proxy block, generically — the vendor goes to the log, not the sentence", () => {
+    expect(describePlaybackFailure(base, true, { kind: "proxyBlocked", vendor: "Zscaler" }, src))
+      .toBe(PROXY_BLOCKED_PLAYBACK_ERROR);
+    expect(describePlaybackFailure(base, true, { kind: "proxyBlocked", vendor: null }, src))
+      .toBe(PROXY_BLOCKED_PLAYBACK_ERROR);
+    expect(PROXY_BLOCKED_PLAYBACK_ERROR).not.toMatch(/zscaler/i);
+  });
+
+  it("names the HTTP status the source answered with", () => {
+    expect(describePlaybackFailure(base, true, { kind: "http", status: 403 }, src))
+      .toBe("The source refused the stream (HTTP 403)");
+    expect(describePlaybackFailure(base, true, { kind: "http", status: 401 }, src))
+      .toBe("The source refused the stream (HTTP 401)");
+    expect(describePlaybackFailure(base, true, { kind: "http", status: 404 }, src))
+      .toBe("The stream’s address no longer exists (HTTP 404)");
+    expect(describePlaybackFailure(base, true, { kind: "http", status: 410 }, src))
+      .toBe("The stream’s address no longer exists (HTTP 410)");
+    expect(describePlaybackFailure(base, true, { kind: "http", status: 503 }, src))
+      .toBe("The source’s server had an error (HTTP 503) — try again later");
+  });
+
+  it("names the host for connection failures — never the path or query", () => {
+    const subsonic = "https://music.example:4533/rest/stream.view?u=me&t=secret";
+    expect(describePlaybackFailure(base, true, { kind: "dns" }, subsonic))
+      .toBe("Couldn’t find the server “music.example” — check the address or your connection");
+    expect(describePlaybackFailure(base, true, { kind: "timeout" }, src))
+      .toBe("The server “s3.yesstreaming.net” didn’t answer — check your connection, or your network may block it");
+    expect(describePlaybackFailure(base, true, { kind: "refused" }, src))
+      .toBe("The server “s3.yesstreaming.net” refused the connection");
+    expect(describePlaybackFailure(base, true, { kind: "tls" }, subsonic))
+      .toBe("Couldn’t make a secure connection to the server “music.example”");
+  });
+
+  it("goes without a host when the source isn't a URL", () => {
+    expect(describePlaybackFailure(base, true, { kind: "refused" }, null)).toBe("The server refused the connection");
+    expect(describePlaybackFailure(base, true, { kind: "dns" }, "not a url"))
+      .toBe("Couldn’t find the server — check the address or your connection");
   });
 });
 
