@@ -143,6 +143,9 @@ export function FullscreenControls({
   // from under either. Keyed separately from the drag hold (and from each
   // other): releasing one must not release the rest.
   const handleAudioHold = useCallback((key: "audio-menu" | "eq", held: boolean) => pin(key, held), [pin]);
+  // A live station's "earlier" panel is portalled out of the bar, so moving
+  // over it doesn't count as movement here: it holds the bar while open.
+  const handleStationPanelHold = useCallback((held: boolean) => pin("station-earlier", held), [pin]);
 
   const handleOverlayClick = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -204,6 +207,7 @@ export function FullscreenControls({
           onStationSongMenu={onStationSongMenu}
           onStationSongLike={onStationSongLike}
           onStationHover={onStationHover}
+          onStationPanelHold={handleStationPanelHold}
         />
         <SeekMarkers markers={seekMarkers} durationSecs={durationSecs} />
         <BufferingChip buffer={buffer} />

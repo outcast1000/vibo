@@ -85,6 +85,9 @@ interface StationTimelineProps {
   onSongMenu?: StationSongMenu;
   onSongLike?: StationSongLike;
   onHover?: (id: number | null, clientX: number) => void;
+  /** The "earlier" panel opened (true) or closed: the fullscreen bar holds
+   *  itself up meanwhile, since the panel is portalled out of it. */
+  onPanelHold?: (held: boolean) => void;
 }
 
 /** The chip's width before it can be measured (a test, the first frame). */
@@ -103,10 +106,17 @@ const CHIP_GAP_PX = 3;
  * the station says is a dim, hatched block marked "not a song", whose
  * right-click falls through to the bar's own menu.
  */
-export function StationTimeline({ timeline, onSongMenu, onSongLike, onHover }: StationTimelineProps) {
+export function StationTimeline({ timeline, onSongMenu, onSongLike, onHover, onPanelHold }: StationTimelineProps) {
   const [bar, setBar] = useState<HTMLDivElement | null>(null);
   const [chip, setChip] = useState<HTMLButtonElement | null>(null);
   const [panelOpen, setPanelOpen] = useState<"pointer" | "keyboard" | null>(null);
+  // The chip going away (everything fits again) closes its panel, or the panel
+  // would pop back up unasked the next time a block slides off. Stable, so
+  // React calls it only when the chip mounts or unmounts.
+  const chipRef = useCallback((el: HTMLButtonElement | null) => {
+    setChip(el);
+    if (!el) setPanelOpen(null);
+  }, []);
   const barPx = useWidth(bar) || FALLBACK_BAR_PX;
   const chipPx = (useWidth(chip) || FALLBACK_CHIP_PX) + CHIP_GAP_PX;
   const { blocks, earlier, room } = layoutTimeline(timeline, barPx, chipPx);
@@ -122,7 +132,7 @@ export function StationTimeline({ timeline, onSongMenu, onSongLike, onHover }: S
     <div ref={setBar} className="station-timeline" onMouseLeave={() => onHover?.(null, 0)} onMouseMove={offBlocks}>
       {earlier.length > 0 && (
         <button
-          ref={setChip}
+          ref={chipRef}
           type="button"
           className={`station-earlier${panelOpen ? " station-earlier--open" : ""}`}
           aria-label={`${earlier.length} earlier on this station`}
@@ -158,6 +168,7 @@ export function StationTimeline({ timeline, onSongMenu, onSongLike, onHover }: S
           focusFirst={panelOpen === "keyboard"}
           onSongMenu={onSongMenu}
           onSongLike={onSongLike}
+          onHold={onPanelHold}
           onClose={closePanel}
         />
       )}
@@ -193,6 +204,7 @@ interface StationEarlierPanelProps {
   focusFirst: boolean;
   onSongMenu?: StationSongMenu;
   onSongLike?: StationSongLike;
+  onHold?: (held: boolean) => void;
   onClose: () => void;
 }
 
@@ -204,10 +216,11 @@ interface StationEarlierPanelProps {
  *
  * A panel, not a menu: portalled to the body like `EqPopover` (the fullscreen
  * surface is its own stacking context), anchored over the chip. Closed by ×,
- * Escape or the chip — never by a click elsewhere (conventions: modal dismiss),
- * and not by a song menu opening over it.
+ * Escape (before fullscreen's Escape — `data-closes-on-escape`) or the chip —
+ * never by a click elsewhere (conventions: modal dismiss), and not by a song
+ * menu opening over it. Holds the fullscreen bar up while open.
  */
-function StationEarlierPanel({ entries, anchor, focusFirst, onSongMenu, onSongLike, onClose }: StationEarlierPanelProps) {
+function StationEarlierPanel({ entries, anchor, focusFirst, onSongMenu, onSongLike, onHold, onClose }: StationEarlierPanelProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   // Placed on the node itself, before paint and on every resize: where the chip
   // is on screen isn't React state.
@@ -225,6 +238,13 @@ function StationEarlierPanel({ entries, anchor, focusFirst, onSongMenu, onSongLi
     return () => window.removeEventListener("resize", place);
   }, [place]);
 
+  useEffect(() => {
+    onHold?.(true);
+    return () => onHold?.(false);
+  }, [onHold]);
+
+  // Escape closes this before it leaves fullscreen: App's fullscreen Escape
+  // steps aside while a [data-closes-on-escape] element is open.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     document.addEventListener("keydown", onKey);
@@ -244,6 +264,7 @@ function StationEarlierPanel({ entries, anchor, focusFirst, onSongMenu, onSongLi
       className="station-earlier-panel"
       role="dialog"
       aria-label="Earlier on this station"
+      data-closes-on-escape=""
       // Portalled, but React still bubbles its events up the bar it came from:
       // a click here isn't the bar's, and a right-click off a song opens
       // nothing rather than the bar's menu.

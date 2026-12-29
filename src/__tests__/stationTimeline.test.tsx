@@ -364,6 +364,27 @@ describe("the earlier chip", () => {
     expect(document.activeElement).toBe(screen.getByLabelText("Air - One: song menu"));
   });
 
+  it("holds the fullscreen bar up while open, and marks itself as closing on Escape", () => {
+    const onPanelHold = vi.fn();
+    render(<StationTimeline timeline={timeline()} onSongMenu={() => {}} onPanelHold={onPanelHold} />);
+    fireEvent.click(chip(), { detail: 1 });
+    expect(onPanelHold.mock.calls).toEqual([[true]]);
+    expect(panel()!.hasAttribute("data-closes-on-escape")).toBe(true);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onPanelHold.mock.calls).toEqual([[true], [false]]);
+  });
+
+  it("closes with the chip, and doesn't come back by itself", () => {
+    const short = hearSeconds(title(openTimeline(T0), "Air - One"), 60);
+    const { rerender } = render(<StationTimeline timeline={timeline()} onSongMenu={() => {}} />);
+    fireEvent.click(chip(), { detail: 1 });
+    rerender(<StationTimeline timeline={short} onSongMenu={() => {}} />);
+    expect(panel()).toBeNull();
+    rerender(<StationTimeline timeline={timeline()} onSongMenu={() => {}} />);
+    expect(chip()).not.toBeNull();
+    expect(panel()).toBeNull();
+  });
+
   it("keeps the list live as more slides off", () => {
     const { rerender } = render(<StationTimeline timeline={timeline()} onSongMenu={() => {}} />);
     fireEvent.click(chip(), { detail: 1 });
