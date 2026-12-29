@@ -314,6 +314,11 @@ export function usePlayback(
   // song the station is currently playing. Null for ordinary tracks (the
   // engine's media-title then equals the track's own title and is dropped).
   const [icyTitle, setIcyTitle] = useState<string | null>(null);
+  // A live station's connection dropped and is being opened again: true from
+  // the moment a reconnect is scheduled until the stream makes progress, or
+  // the user stops, pauses or plays something else, or the schedule runs out.
+  // The bars add "· Reconnecting…" to the station's line (liveStationLines).
+  const [liveReconnecting, setLiveReconnecting] = useState(false);
   // The buffer readout (how far the source has buffered / stalled flag) lives
   // in the external bufferStore, not React state — its edge advances several
   // times a second while a stream fills, and as App-level state that
@@ -346,6 +351,7 @@ export function usePlayback(
     liveReconnectRef.current = state;
     const delay = liveReconnectDelay(state.attempts, state.played);
     if (delay === null) {
+      setLiveReconnecting(false);
       logPlayback(`Live stream "${track.title}" — giving up after ${state.attempts} reconnect(s): ${reason}`);
       setPlaying(false);
       setLoadingTrack(null);
@@ -356,6 +362,7 @@ export function usePlayback(
       return;
     }
     state.attempts += 1;
+    setLiveReconnecting(true);
     logPlayback(`Live stream "${track.title}" ended (${reason}) — reconnect ${state.attempts} in ${delay}ms`);
     // The station's address may be a short-lived one: resolve it afresh.
     noteNativeFailure(track.key);
@@ -690,6 +697,7 @@ export function usePlayback(
         if (isLiveTrack(liveSession)) {
           if (payload.positionSecs > 1) autoSkipStreakRef.current = 0;
           if (payload.positionSecs > 0) {
+            setLiveReconnecting(false);
             const before = liveReconnectRef.current?.key === payload.trackKey ? liveReconnectRef.current.attempts : 0;
             const stable = payload.positionSecs >= LIVE_STABLE_SECS;
             // A good connection wipes the slate: the reconnect schedule, and the
@@ -1001,6 +1009,8 @@ export function usePlayback(
     // there for the session. The engine-error replay comes through as "auto",
     // which is exactly the path that must NOT reset the ladder it just advanced.
     cancelLiveReconnect();
+    // Only a reconnect's own replay keeps "Reconnecting…" up.
+    if (source === "user" || liveReconnectRef.current?.key !== track.key) setLiveReconnecting(false);
     if (source === "user") {
       liveReconnectRef.current = null;
       clearNativeRetries(track.key);
@@ -1125,6 +1135,7 @@ export function usePlayback(
    *  the stale generation when it lands, as does the audio-output retry timer. */
   function retirePendingPlays() {
     cancelLiveReconnect();
+    setLiveReconnecting(false);
     pendingPlayRef.current = null;
     playGenerationRef.current++;
     setLoadingTrack(null);
@@ -1246,6 +1257,7 @@ export function usePlayback(
     // A live stream can't be held: a paused connection is closed by the station
     // or resumes minutes behind. Disconnect; the next press joins it live.
     if (nativeSessionRef.current && isLiveTrack(nativeSessionRef.current.track) && playing) {
+      setLiveReconnecting(false);
       endNativeSession();
       nativeEngine.stop().catch(console.error);
       setPlaying(false);
@@ -1290,6 +1302,7 @@ export function usePlayback(
   function loadPaused(track: QueueTrack, positionSecs = 0) {
     invalidatePreload();
     if (cancelLiveReconnect()) setLoadingTrack(null);
+    setLiveReconnecting(false);
     if (nativeSessionRef.current) {
       endNativeSession();
       nativeEngine.stop().catch(console.error);
@@ -1419,6 +1432,7 @@ export function usePlayback(
     // Its handlePlay sees the newer generation and bails without an error.
     // A station waiting to reconnect is retired the same way.
     cancelLiveReconnect();
+    setLiveReconnecting(false);
     playGenerationRef.current++;
     setLoadingTrack(null);
     yieldEngine();
@@ -1614,6 +1628,7 @@ export function usePlayback(
     nativeVideoPresenting,
     nativeFullscreen,
     icyTitle,
+    liveReconnecting,
     playbackError, failedTrack, failedDrivePath, clearPlaybackError,
     loadingTrack,
     playbackRate, setPlaybackRate,
