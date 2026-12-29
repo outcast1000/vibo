@@ -83,12 +83,15 @@ export function forgetStationLibrary(): void {
 export function useSongInLibrary(song: StreamSong | null): boolean {
   const key = song ? songLibraryKey(song) : null;
   const answer = useSyncExternalStore(subscribe, () => (key ? answers.get(key) : undefined));
+  // A lookup still out when the library changed is dropped, and the answer
+  // stays unknown: the generation is what tells the effect to ask again.
+  const asked = useSyncExternalStore(subscribe, () => generation);
   const title = song?.title;
   const artistName = song?.artistName;
   useEffect(() => {
     if (title === undefined || artistName === undefined || answer !== undefined) return;
     askInLibrary({ title, artistName });
-  }, [title, artistName, answer]);
+  }, [title, artistName, answer, asked]);
   return answer === true;
 }
 

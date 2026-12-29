@@ -67,6 +67,18 @@ describe("the station library answers", () => {
     expect(inLibraryAnswer(songLibraryKey(AIR))).toBeUndefined();
   });
 
+  it("asks again for a block on screen whose lookup was dropped", async () => {
+    let answer!: (row: unknown) => void;
+    invokeMock.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
+    const { result } = renderHook(() => useSongInLibrary(AIR));
+    await flush();
+    act(() => forgetStationLibrary());
+    answer({ id: 1 }); // the old answer: dropped
+    await flush();
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+    expect(result.current).toBe(true); // the new lookup's answer
+  });
+
   it("asks nothing for a block that isn't a song", async () => {
     const { result } = renderHook(() => useSongInLibrary(null));
     await flush();
