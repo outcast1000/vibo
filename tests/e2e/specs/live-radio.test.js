@@ -49,8 +49,8 @@ test('a live station plays as a station, not as a song', async ({ page }) => {
   // Once a title arrives, the songs heard replace the waveform; a song's block
   // opens a menu and leaves the station playing.
   await expect(bar.locator('.now-seek-track canvas')).toHaveCount(0);
-  const block = bar.locator('.station-block--song');
-  await expect(block).toHaveCount(1);
+  await expect(bar.locator('.station-block--song')).toHaveCount(1);
+  const block = bar.locator('.station-block--song .station-block-main');
   await expect(block).toHaveAttribute('aria-label', 'Air - Alpha Beta Gaga: song menu');
   await page.evaluate(() => {
     window.__MENU_ITEMS__ = [];
@@ -62,6 +62,8 @@ test('a live station plays as a station, not as a song', async ({ page }) => {
   });
   await block.dispatchEvent('click', { detail: 1 });
   await expect.poll(() => page.evaluate(() => window.__MENU_ITEMS__)).toContain('Play this song');
+  // The quick like, for blocks too narrow for a heart.
+  expect(await page.evaluate(() => window.__MENU_ITEMS__)).toContain('Like');
   expect((await plays()).length).toBe(1);
   expect(await page.evaluate(() => window.__TEST_ENGINE__.calls.filter((c) => c.cmd === 'engine_stop').length)).toBe(0);
   // The station's row keeps the heart's slot, so the artwork lines up.
