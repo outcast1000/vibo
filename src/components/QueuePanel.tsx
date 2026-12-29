@@ -25,6 +25,8 @@ import { useClearSelectionOnEmptyClick } from "../hooks/useClearSelectionOnEmpty
 import { useListKeyboardNav } from "../hooks/useListKeyboardNav";
 import { useFileSize } from "../hooks/useFileSize";
 import { describeQueuePick } from "../utils/queuePick";
+import type { LiveQueueLine } from "../utils/liveStream";
+import "./LiveSubtitle.css";
 import "./QueuePanel.css";
 
 
@@ -99,6 +101,9 @@ interface QueueRowProps {
    *  click belongs to the row instead (a modifier-click selection, or the
    *  mouseup that ends a drag), so the row's own click handler still runs. */
   onOpenEntity: ((e: React.MouseEvent, track: QueueTrack, kind: "artist" | "album") => boolean) | null;
+  /** What the playing station has on the air (`liveQueueLine`); null for
+   *  every other row, and while the station names nothing. */
+  liveLine: LiveQueueLine | null;
 }
 
 // Memoized so panel-level state changes (drag drop-target, selection, tooltip)
@@ -109,7 +114,7 @@ const QueueRow = memo(function QueueRow({
   localThumb, resolving, failure, onShowFailure, sourceNote, onShowSource, showRadio, showLocate, showLikes, showDislike,
   getTrackImage, getEntityImage, observeVisible,
   onRowMouseDown, onRowClick, onRowContextMenu, onRowInfoEnter, onRowInfoLeave,
-  onPlay, onTogglePlayPause, onStartRadio, onLocateTrack, onToggleLike, onToggleDislike, onOpenEntity,
+  onPlay, onTogglePlayPause, onStartRadio, onLocateTrack, onToggleLike, onToggleDislike, onOpenEntity, liveLine,
 }: QueueRowProps) {
   const rowRef = useRef<HTMLDivElement>(null);
   // Entity-image lookups invoke the backend (and can trigger a provider fetch)
@@ -184,7 +189,35 @@ const QueueRow = memo(function QueueRow({
               {/* The names are links (a plain click opens the page). Mousedown is
                   left to bubble so a drag can still start on the text; a
                   double-click on a name stays a navigation, not a play. */}
-              {t.artist_name && onOpenEntity ? (
+              {liveLine ? (
+                // The playing station: the row keeps the station's name as its
+                // title (the row *is* the station) and says here what is on
+                // the air — the song (its artist a link), or the station's own
+                // text, muted (utils/liveStream.ts).
+                <span
+                  className={`queue-item-artist queue-item-onair live-subtitle${liveLine.kind === "text" ? " live-subtitle--muted" : ""}`}
+                  title={liveLine.kind === "song" ? (liveLine.artistName ? `${liveLine.title} — ${liveLine.artistName}` : liveLine.title) : liveLine.text}
+                >
+                  <span aria-hidden="true">♪ </span>
+                  {liveLine.kind === "text" ? liveLine.text : (
+                    <>
+                      {liveLine.title}
+                      {liveLine.artistName && (
+                        <>
+                          {" — "}
+                          {onOpenEntity ? (
+                            <span
+                              className="queue-item-link"
+                              onClick={(e) => { if (onOpenEntity(e, { ...t, artist_name: liveLine.artistName }, "artist")) e.stopPropagation(); }}
+                              onDoubleClick={(e) => e.stopPropagation()}
+                            >{liveLine.artistName}</span>
+                          ) : liveLine.artistName}
+                        </>
+                      )}
+                    </>
+                  )}
+                </span>
+              ) : t.artist_name && onOpenEntity ? (
                 <span
                   className="queue-item-artist queue-item-link"
                   onClick={(e) => { if (onOpenEntity(e, t, "artist")) e.stopPropagation(); }}
@@ -360,6 +393,10 @@ interface QueuePanelProps {
   debugMode?: boolean;
   mainPlaylistDir: string | null;
   thumbInfo: Record<string, ThumbInfo>;
+  /** What the playing live station (`key`, the playing entry) has on the
+   *  air, for its row's second line (`liveQueueLine`); null when no station
+   *  plays or it names nothing. */
+  liveOnAir?: { key: string; line: LiveQueueLine } | null;
   /** What each entry's resolver walk is asking right now, keyed by
    *  QueueTrack.key — the row's spinner and "Trying X…" line. */
   resolvingByKey?: Record<string, ResolvingStatus>;
@@ -505,7 +542,7 @@ export function QueuePanel({
   onPlay, onTogglePlayPause, onRemove: _onRemove, onLocateTrack, onStartRadio, onNavigateToArtist, onNavigateToAlbum, onMoveMultiple, historyBack, historyForward, onHistoryBack, onHistoryForward, onSaveAsM3U, onSaveToPlaylists, onExportAsMixtape, onLoadPlaylist, onPublishQueue, preferVideoResolution, onPreferVideoResolutionChange, onRandomize, queueMode, onToggleQueueMode, autoContinueEnabled, onToggleAutoContinue, onOpenAutoContinueSettings, onContextMenu, onToggleLike, onToggleDislike,
   externalDropTarget,
   collapsed, fsRevealed, onToggleCollapsed, isPlaying, debugMode,
-  mainPlaylistDir, thumbInfo, resolvingByKey, trackFailures, onShowFailure, sourceNotes, onShowSource,
+  mainPlaylistDir, thumbInfo, liveOnAir = null, resolvingByKey, trackFailures, onShowFailure, sourceNotes, onShowSource,
   loadingPlay = null, playbackWaiting = false, loadFailure = null, onCancelLoadingPlay,
 }: QueuePanelProps) {
   const switching = loadingPlay?.mode === "switch" ? loadingPlay : null;
@@ -1179,6 +1216,7 @@ export function QueuePanel({
             onToggleLike={rowToggleLike}
             onToggleDislike={rowToggleDislike}
             onOpenEntity={canOpenEntity ? rowOpenEntity : null}
+            liveLine={liveOnAir && t.key === liveOnAir.key ? liveOnAir.line : null}
           />
         ))}
         {queue.length === 0 && !switching && (
