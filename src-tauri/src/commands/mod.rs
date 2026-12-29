@@ -302,10 +302,11 @@ pub fn emit_track_added<R: tauri::Runtime>(app: &AppHandle<R>, db: &Database, tr
 /// the user quits keeps going until the process ends, and whatever fails in
 /// that window (a request cut off by the teardown) is the quit, not the
 /// server. It is logged as interrupted and nothing is recorded, so the
-/// collection keeps its last real sync time and auto-update picks it up when
-/// it is next due. A partial Subsonic or Jellyfin sync pruned nothing (it
-/// prunes only from a complete view), so the library is left as it was plus
-/// whatever arrived.
+/// collection keeps its last real sync time: with auto-update on, the
+/// scheduler runs it when it is next due; with it off, nothing does until the
+/// user resyncs (owner decision: an interrupted sync leaves nothing behind).
+/// A partial Subsonic or Jellyfin sync pruned nothing (it prunes only from a
+/// complete view), so the library is left as it was plus whatever arrived.
 pub(crate) fn record_sync_failure(db: &Database, app: &AppHandle, collection_id: i64, error: &str) {
     record_sync_failure_with(db, collection_id, error, || {
         let _ = app.emit("sync-error", serde_json::json!({ "collectionId": collection_id, "error": error }));

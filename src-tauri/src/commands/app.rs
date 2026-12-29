@@ -96,6 +96,9 @@ pub fn switch_profile(
     // exit below can't cut a statement off mid-write.
     state.db.write_barrier();
 
+    // From here this instance is going away; a failed start below clears it.
+    crate::quit_handshake::mark_quitting();
+
     // A plugin service tied to the app is stopped by its plugin first
     // (quit_handshake.rs) — and only then is the new instance started, so the
     // two never run side by side for the length of the wait.
@@ -115,7 +118,10 @@ pub fn switch_profile(
         });
         return Ok(());
     }
-    spawn_profile_instance(&app, &bin, &name)?;
+    if let Err(e) = spawn_profile_instance(&app, &bin, &name) {
+        crate::quit_handshake::reset();
+        return Err(e);
+    }
     app.exit(0);
     Ok(())
 }
