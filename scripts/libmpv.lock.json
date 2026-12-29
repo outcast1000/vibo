@@ -2,21 +2,21 @@
   "comment": "Pinned libmpv artifacts vendored by scripts/fetch-libmpv.mjs. `url` is always one of OUR releases (a build release of outcast1000/viboplr-libmpv, or this repo's 'vendor-libmpv' prerelease for builds published before that repo existed) — never an upstream link (shinchiro/mpv-winbuild-cmake deletes builds after ~30 days, which broke the v1.0.94 Windows build when the pinned one vanished). Both platforms pin OUR OWN trimmed, self-contained build: outcast1000/viboplr-libmpv builds it from pinned sources in its manual build-libmpv workflow, which runs THIS repo's real-libmpv engine tests on both platforms and publishes the archive plus its build-info JSON (`upstream`) as a release named after the build (`build`; the engine-component packager uses it for its zip name). Don't edit entries by hand: `npm run libmpv:adopt [-- <tag>]` re-pins every field from the release, vendors it and republishes the engine component; then re-test playback on both platforms before committing. `source` is a description — a line written by hand survives an adopt of the same bytes.",
   "platforms": {
     "macos-aarch64": {
-      "source": "self-built: outcast1000/viboplr-libmpv (mpv bb4823e5f0, recipe 9e60144f, trimmed, FFmpeg 9.0.2 static, LuaJIT, GPL)",
+      "source": "self-built: outcast1000/viboplr-libmpv (mpv bb4823e5f0, recipe fe63954e, trimmed, FFmpeg 9.0.3 static, LuaJIT, GPL)",
       "selfBuilt": true,
-      "build": "vibo-git-bb4823e5f0-9e60144f",
-      "url": "https://github.com/outcast1000/viboplr-libmpv/releases/download/vibo-git-bb4823e5f0-9e60144f/libmpv-vibo-git-bb4823e5f0-9e60144f-macos-aarch64.zip",
-      "upstream": "https://github.com/outcast1000/viboplr-libmpv/releases/download/vibo-git-bb4823e5f0-9e60144f/libmpv-vibo-git-bb4823e5f0-9e60144f-macos-aarch64.json",
-      "sha256": "ca995c3d2768d116696a9048870fda89d8ec3b3b3e61cae5ae2e2ac2e2b8f11e",
+      "build": "vibo-git-bb4823e5f0-fe63954e",
+      "url": "https://github.com/outcast1000/viboplr-libmpv/releases/download/vibo-git-bb4823e5f0-fe63954e/libmpv-vibo-git-bb4823e5f0-fe63954e-macos-aarch64.zip",
+      "upstream": "https://github.com/outcast1000/viboplr-libmpv/releases/download/vibo-git-bb4823e5f0-fe63954e/libmpv-vibo-git-bb4823e5f0-fe63954e-macos-aarch64.json",
+      "sha256": "ef0fad2c74d9e229f721634a76b65eb917df9ea1f6f7933453bbeee5b6be9006",
       "mpvGitHash": "bb4823e5f0"
     },
     "windows-x86_64": {
-      "source": "self-built: outcast1000/viboplr-libmpv (mpv bb4823e5f0, recipe 9e60144f, trimmed, FFmpeg 9.0.2 static, LuaJIT, GPL)",
+      "source": "self-built: outcast1000/viboplr-libmpv (mpv bb4823e5f0, recipe fe63954e, trimmed, FFmpeg 9.0.3 static, LuaJIT, GPL)",
       "selfBuilt": true,
-      "build": "vibo-git-bb4823e5f0-9e60144f",
-      "url": "https://github.com/outcast1000/viboplr-libmpv/releases/download/vibo-git-bb4823e5f0-9e60144f/libmpv-vibo-git-bb4823e5f0-9e60144f-windows-x86_64.zip",
-      "upstream": "https://github.com/outcast1000/viboplr-libmpv/releases/download/vibo-git-bb4823e5f0-9e60144f/libmpv-vibo-git-bb4823e5f0-9e60144f-windows-x86_64.json",
-      "sha256": "2c902930a98a1472e5316a06522a32cf2fcfc13cb30ffbcbe031bfb7c64fc31e",
+      "build": "vibo-git-bb4823e5f0-fe63954e",
+      "url": "https://github.com/outcast1000/viboplr-libmpv/releases/download/vibo-git-bb4823e5f0-fe63954e/libmpv-vibo-git-bb4823e5f0-fe63954e-windows-x86_64.zip",
+      "upstream": "https://github.com/outcast1000/viboplr-libmpv/releases/download/vibo-git-bb4823e5f0-fe63954e/libmpv-vibo-git-bb4823e5f0-fe63954e-windows-x86_64.json",
+      "sha256": "861cc0c76d6d60dee82582f567d6f3c3e112af58f9d2c865bc6a62fec07d8beb",
       "mpvGitHash": "bb4823e5f0"
     }
   }
