@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { subscribe, combineUnlisten } from "../utils/tauriEvents";
+import { forgetStationLibrary } from "../utils/stationLibrary";
 import { track as trackTelemetry, bucketCount } from "../telemetry";
 import type { ResyncProgressInfo, ScanMode } from "../utils/resyncProgress";
 
@@ -187,6 +188,9 @@ export function useEventListeners(opts: EventListenerOptions) {
   // Bulk edit events
   useEffect(() => {
     return subscribe("bulk-edit-complete", () => {
+      // A rename can move a song in or out of a station timeline's "in your
+      // library" answers.
+      forgetStationLibrary();
       loadLibrary();
       loadTracks();
       onBulkEditComplete?.();
@@ -200,12 +204,16 @@ export function useEventListeners(opts: EventListenerOptions) {
     const stopAdded = subscribe<{ trackId: number; path: string; title: string; artistName: string | null; albumTitle: string | null; collectionId: number }>(
       "track-added",
       (event) => {
+        // A download landing doesn't move the library revision: the station
+        // timeline's "in your library" answers are re-asked from here.
+        forgetStationLibrary();
         opts.dispatchPluginEvent?.("track:added", event.payload);
       }
     );
     const stopRemoved = subscribe<{ trackId: number; path: string }>(
       "track-removed",
       (event) => {
+        forgetStationLibrary();
         opts.dispatchPluginEvent?.("track:removed", event.payload);
       }
     );
