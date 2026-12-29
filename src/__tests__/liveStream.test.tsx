@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
-import { LiveSubtitle } from "../components/FullscreenControls";
-import { cleanStreamTitle, liveBarTitle, liveNowPlayingDisplay, liveReconnectDelay, parseStreamSong, playingSong, rememberStreamTitle } from "../utils/liveStream";
+import { LiveSubtitle } from "../components/LiveSubtitle";
+import { cleanStreamTitle, liveNowPlayingDisplay, liveQueueLine, liveSecondLine, liveStationLines, liveReconnectDelay, parseStreamSong, playingSong, rememberStreamTitle } from "../utils/liveStream";
 import { pluginTrackToQueueTrack, trackRowToQueueTrack } from "../queueEntry";
 import { buildManifest, tracksFromManifest } from "../mainPlaylist";
 import { decideDownload } from "../utils/downloadPlan";
@@ -108,29 +108,57 @@ describe("rememberStreamTitle", () => {
   });
 });
 
-describe("the fullscreen bar for a station", () => {
+describe("one rule for a station on every surface", () => {
   afterEach(cleanup);
-  const song = playingSong(station, "Air - Playground Love");
+  const name = "SomaFM Groove Salad";
+  const song = playingSong({ ...station, title: name }, "Massive Attack - Teardrop");
 
-  it("is titled by the song, then the stream title, then the station", () => {
-    expect(liveBarTitle("Groove Salad", song, "Air - Playground Love")).toBe("Playground Love");
-    expect(liveBarTitle("Groove Salad", null, "The Morning Show")).toBe("The Morning Show");
-    expect(liveBarTitle("Groove Salad", null, null)).toBe("Groove Salad");
+  it("A: a song on the air — the song over \"Artist · Station\"", () => {
+    const lines = liveStationLines(name, song, "Massive Attack - Teardrop");
+    expect(lines).toMatchObject({ title: "Teardrop", artistName: "Massive Attack", station: name, note: null, muted: false });
+    expect(liveSecondLine(lines)).toBe("Massive Attack · SomaFM Groove Salad");
   });
 
-  it("puts the artist (a link) and the station under a song", () => {
+  it("B: a title that isn't a song — the station over \"Live radio · its text\", muted", () => {
+    const lines = liveStationLines(name, null, "SomaFM - Listener supported, commercial free");
+    expect(lines).toMatchObject({ title: name, artistName: null, muted: true });
+    expect(liveSecondLine(lines)).toBe("Live radio · SomaFM - Listener supported, commercial free");
+  });
+
+  it("C: nothing sent — the station over \"Live radio\"", () => {
+    const lines = liveStationLines(name, null, null);
+    expect(lines).toMatchObject({ title: name, muted: false });
+    expect(liveSecondLine(lines)).toBe("Live radio");
+  });
+
+  it("D: reconnecting keeps the song and adds a suffix", () => {
+    const lines = liveStationLines(name, song, "Massive Attack - Teardrop", true);
+    expect(lines.title).toBe("Teardrop");
+    expect(liveSecondLine(lines)).toBe("Massive Attack · SomaFM Groove Salad · Reconnecting…");
+  });
+
+  it("the queue row says what is on the air, or nothing while the station names nothing", () => {
+    expect(liveQueueLine(song, "Massive Attack - Teardrop")).toEqual({ kind: "song", title: "Teardrop", artistName: "Massive Attack" });
+    expect(liveQueueLine(null, "The Morning Show")).toEqual({ kind: "text", text: "The Morning Show" });
+    expect(liveQueueLine(null, null)).toBeNull();
+  });
+
+  it("draws the artist as a link and the station beside it", () => {
     const open = vi.fn();
-    render(<LiveSubtitle station="Groove Salad" song={song} streamTitle="Air - Playground Love" onNavigateToArtistByName={open} />);
-    fireEvent.click(screen.getByText("Air"));
-    expect(open).toHaveBeenCalledWith("Air");
-    expect(screen.getByText("Groove Salad")).toBeTruthy();
+    render(<LiveSubtitle lines={liveStationLines(name, song, "Massive Attack - Teardrop")} linkClassName="now-link" onNavigateToArtistByName={open} />);
+    fireEvent.click(screen.getByText("Massive Attack"));
+    expect(open).toHaveBeenCalledWith("Massive Attack");
+    expect(screen.getByText(name)).toBeTruthy();
   });
 
-  it("names the station under a title that isn't a song, and says Live before any title", () => {
-    const { rerender } = render(<LiveSubtitle station="Groove Salad" song={null} streamTitle="The Morning Show" onNavigateToArtistByName={() => {}} />);
-    expect(screen.getByText("Groove Salad")).toBeTruthy();
-    rerender(<LiveSubtitle station="Groove Salad" song={null} streamTitle={null} onNavigateToArtistByName={() => {}} />);
-    expect(screen.getByText("Live")).toBeTruthy();
+  it("draws a non-song line muted and an empty one plain, with the reconnect suffix", () => {
+    const { container, rerender } = render(<LiveSubtitle lines={liveStationLines(name, null, "The Morning Show")} linkClassName="now-link" />);
+    expect(screen.getByText("Live radio · The Morning Show")).toBeTruthy();
+    expect(container.querySelector(".live-subtitle--muted")).not.toBeNull();
+    rerender(<LiveSubtitle lines={liveStationLines(name, null, null, true)} linkClassName="now-link" />);
+    expect(screen.getByText("Live radio")).toBeTruthy();
+    expect(screen.getByText("· Reconnecting…", { exact: false })).toBeTruthy();
+    expect(container.querySelector(".live-subtitle--muted")).toBeNull();
   });
 });
 

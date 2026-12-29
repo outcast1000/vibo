@@ -191,10 +191,69 @@ export function rememberStreamTitle(
   return prev?.key === track.key || prev === null ? prev : null;
 }
 
-/** A playback bar's title for a station: the song on the air, else what the
- *  stream says, else the station's own name. */
-export function liveBarTitle(station: string, song: QueueTrack | null, streamTitle: string | null): string {
-  return song?.title ?? streamTitle ?? station;
+/** The song a surface was handed for a station (App's `songPlaying`). */
+type OnAirSong = Pick<QueueTrack, "title" | "artist_name">;
+
+/**
+ * What a playback surface shows for a live station — the docked bar, the mini
+ * player and the fullscreen bar alike, so they can't disagree:
+ *
+ * - a song on the air: title = the song, second line "Artist · Station"
+ *   (the artist a link);
+ * - a title that isn't a song (an ad, a jingle, a plugin's "not a song"):
+ *   title = the station, second line "Live radio · <its text>", muted;
+ * - nothing sent: title = the station, second line "Live radio".
+ *
+ * `song` is App's `songPlaying` (the plugin's verdict, else the host's guess)
+ * and `streamTitle` the remembered title, never the raw `icyTitle`, so a pause
+ * or a reconnect doesn't flip the surface to the station and back.
+ * `reconnecting` adds " · Reconnecting…" to the second line.
+ */
+export interface LiveStationLines {
+  title: string;
+  /** The song's artist, a link; null when no song (or no artist) is named. */
+  artistName: string | null;
+  station: string;
+  /** The station's own text when its title isn't a song. */
+  note: string | null;
+  /** The second line describes no song, and is drawn muted. */
+  muted: boolean;
+  reconnecting: boolean;
+}
+
+export function liveStationLines(
+  station: string,
+  song: OnAirSong | null,
+  streamTitle: string | null,
+  reconnecting = false,
+): LiveStationLines {
+  if (song) {
+    return { title: song.title, artistName: song.artist_name || null, station, note: null, muted: false, reconnecting };
+  }
+  return { title: station, artistName: null, station, note: streamTitle || null, muted: !!streamTitle, reconnecting };
+}
+
+/** The second line of `liveStationLines` as plain text (tooltips, tests). */
+export function liveSecondLine(lines: LiveStationLines): string {
+  const base = lines.artistName
+    ? `${lines.artistName} · ${lines.station}`
+    : lines.note ? `Live radio · ${lines.note}` : "Live radio";
+  return lines.reconnecting ? `${base} · Reconnecting…` : base;
+}
+
+/**
+ * What the queue row of the playing station says is on the air, under the
+ * station's name (the row *is* the station — what you reorder or remove — so
+ * its title never changes): the song, the station's own text, or null when it
+ * names nothing (the row keeps its usual second line).
+ */
+export type LiveQueueLine =
+  | { kind: "song"; title: string; artistName: string | null }
+  | { kind: "text"; text: string };
+
+export function liveQueueLine(song: OnAirSong | null, streamTitle: string | null): LiveQueueLine | null {
+  if (song) return { kind: "song", title: song.title, artistName: song.artist_name || null };
+  return streamTitle ? { kind: "text", text: streamTitle } : null;
 }
 
 /**

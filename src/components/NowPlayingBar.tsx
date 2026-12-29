@@ -33,6 +33,8 @@ import { MiniSearchPanel } from "./MiniSearchPanel";
 import { NowPlayingInfoCycler, MarqueeText, initialCycleState, type MarqueePlan } from "./NowPlayingInfoCycler";
 import type { NowPlayingInfoResolved } from "../hooks/useNowPlayingInfo";
 import { compactName } from "../utils/compactTitle";
+import { liveSecondLine, liveStationLines } from "../utils/liveStream";
+import { LiveSubtitle } from "./LiveSubtitle";
 import { SourceIndicator } from "./SourceIndicator";
 import "./NowPlayingBar.css";
 import { useTrackLike } from "../contexts/TrackLikeContext";
@@ -105,9 +107,11 @@ interface NowPlayingBarProps {
   playing: boolean;
   durationSecs: number;
   scrobbled: boolean;
-  /** Live ICY StreamTitle for internet-radio streams (mpv engine) — shown in
-   * place of the static Artist · Album line, which is empty for stations. */
+  /** A live station's stream title — App's remembered `streamTitle`, not
+   *  the engine's raw one. Read only through `liveStationLines`. */
   icyTitle?: string | null;
+  /** A live station is reconnecting after a drop (usePlayback). */
+  liveReconnecting?: boolean;
   /** The song the heart rates: the current track, or for a live station the
    *  song on the air — null while it names none, and then there is no heart. */
   likeTrack: QueueTrack | null;
@@ -223,7 +227,7 @@ export const NowPlayingBar = memo(function NowPlayingBar({
   seekMarkers,
   currentTrack, playing,
   durationSecs, scrobbled,
-  icyTitle, likeTrack,
+  icyTitle, liveReconnecting = false, likeTrack,
   trackRank,
   volume, muted,
   artSrc, miniMode, miniExpanded, miniRestingSize, titleScroll, miniWidthSize, onCancelCollapseTimer, onBeginMiniDrag, onCycleRestingSize, onCycleMiniWidth, onToggleMiniMode, onClose,
@@ -259,6 +263,15 @@ export const NowPlayingBar = memo(function NowPlayingBar({
     </div>
   );
   const bufferedPct = bufferedFraction(buffer?.bufferedToSecs ?? null, durationSecs);
+  // A live station's two lines, the same on every surface (utils/liveStream.ts):
+  // the song on the air over "Artist · Station", else the station over
+  // "Live radio · <its text>" (muted) or "Live radio".
+  const live = currentTrack?.is_live
+    ? liveStationLines(currentTrack.title, likeTrack, icyTitle ?? null, liveReconnecting)
+    : null;
+  const displayTitle = live ? live.title : currentTrack?.title ?? "";
+  // The title line restarts its scroll (and slides) when the song on the air changes.
+  const titleKey = live ? `${currentTrack?.key}\n${live.title}` : currentTrack?.key;
   const waitingForPlay = playbackWaiting && loadingPlay !== null;
   const miniDragTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const miniVolumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -406,9 +419,9 @@ export const NowPlayingBar = memo(function NowPlayingBar({
                   </>
                 ) : currentTrack ? (
                   <>
-                    <span className="now-title" title={currentTrack.title}>
+                    <span className="now-title" title={displayTitle}>
                       {currentLiked === 1 && <IconHeartFilled size={11} className="mini-ultra-heart" />}
-                      {currentTrack.title}
+                      {displayTitle}
                     </span>
                     {showMiniVolume ? (
                       <div className={`mini-volume-row${muted ? " is-muted" : ""}`}>
@@ -418,6 +431,12 @@ export const NowPlayingBar = memo(function NowPlayingBar({
                         </div>
                         <span className="mini-volume-pct">{muted ? "muted" : `${Math.round(volume * 100)}%`}</span>
                       </div>
+                    ) : live ? (
+                      // A station's line is fixed: the items describe library
+                      // tracks, and the song on the air is the only news.
+                      <span className="now-artist" title={liveSecondLine(live)}>
+                        <LiveSubtitle lines={live} linkClassName="now-link" onNavigateToArtistByName={onNavigateToArtistByName} />
+                      </span>
                     ) : (
                       <NowPlayingInfoCycler
                         plain
@@ -468,6 +487,20 @@ export const NowPlayingBar = memo(function NowPlayingBar({
             {playbackError ? (
               <span className="mini-ultra-title">Playback failed</span>
             ) : currentTrack ? (
+              live ? (
+                // A station: "Song — Artist" while a song is on the air, else
+                // the station alone (no cycler — see the two-line row above).
+                <MarqueeText className="mini-ultra-title" enabled={titleScroll} restartKey={titleKey} title={live.artistName ? `${live.title} — ${live.artistName}` : live.title}>
+                  <span className="mini-ultra-lead">
+                    <span className="mini-ultra-lead-inner">
+                      {currentLiked === 1 && <IconHeartFilled size={11} className="mini-ultra-heart" />}
+                      <span className="mini-ultra-track">{compactName(live.title)}</span>
+                      {live.artistName && <span className="mini-ultra-sep">—</span>}
+                    </span>
+                  </span>
+                  {live.artistName && <span className="mini-ultra-artist">{compactName(live.artistName)}</span>}
+                </MarqueeText>
+              ) : (
               <MarqueeText className="mini-ultra-title" enabled={titleScroll} restartKey={currentTrack.key} onPlan={handleUltraPlan} title={currentTrack.artist_name ? `${currentTrack.title} — ${currentTrack.artist_name}` : currentTrack.title}>
                 <span className={`mini-ultra-lead${ultraTitleYielded ? " is-yielded" : ""}`}>
                   <span className="mini-ultra-lead-inner">
@@ -478,6 +511,7 @@ export const NowPlayingBar = memo(function NowPlayingBar({
                 </span>
                 <NowPlayingInfoCycler plain className="mini-ultra-artist" items={compactInfo} sep=" · " fallbackText={currentTrack.artist_name ? compactName(currentTrack.artist_name) : "Unknown"} cycleResetKey={currentTrack.key} cycleState={infoCycleState} onCycleState={setInfoCycleState} onDisplay={handleUltraDisplay} />
               </MarqueeText>
+              )
             ) : loadingTrack ? (
               <span className="mini-ultra-title">{`Loading ${loadingTrack.title}…`}</span>
             ) : (
@@ -651,11 +685,11 @@ export const NowPlayingBar = memo(function NowPlayingBar({
                   <MarqueeText
                     className="now-title now-link"
                     enabled={titleScroll}
-                    restartKey={currentTrack.key}
+                    restartKey={titleKey}
                     onClick={() => onTrackClick(currentTrack)}
-                    title={currentTrack.title}
+                    title={displayTitle}
                   >
-                    <SlideText text={currentTrack.title} />
+                    <SlideText text={displayTitle} />
                     {trackRank != null && trackRank <= 100 && <span className="now-rank-badge" title={`Track rank #${trackRank}`}>#{trackRank}</span>}
                   </MarqueeText>
                 </span>
@@ -670,15 +704,19 @@ export const NowPlayingBar = memo(function NowPlayingBar({
                   {/* The cycling Now Playing info line (the same items as the mini
                       player), or — with "Show in player bar" off, or nothing
                       enabled resolving for this track — a static, clickable
-                      Artist · Album line. For live radio streams the ICY "now
-                      streaming" title takes this slot instead (stations have no
-                      artist/album). */}
-                  {icyTitle ? (
-                    <span className="now-artist-album" title={icyTitle}>
-                      <span className="slide-text-enter" key={icyTitle}>{icyTitle}</span>
+                      Artist · Album line. A live station has its own fixed line
+                      (`liveStationLines`): "Artist · Station" under a song,
+                      "Live radio · <text>" (muted) or "Live radio" otherwise. */}
+                  {live ? (
+                    <span className="now-artist-album" title={liveSecondLine(live)}>
+                      <LiveSubtitle
+                        key={liveSecondLine(live)}
+                        className="slide-text-enter"
+                        lines={live}
+                        linkClassName="now-link"
+                        onNavigateToArtistByName={onNavigateToArtistByName}
+                      />
                     </span>
-                  ) : currentTrack.is_live ? (
-                    <span className="now-artist-album">Live</span>
                   ) : nowPlayingInfoInBar && nowPlayingInfo.length > 0 ? (
                     <NowPlayingInfoCycler
                       plain

@@ -15,7 +15,8 @@ import { BIT_PERFECT_VOLUME_REASON } from "../utils/bitPerfect";
 import { SourceIndicator } from "./SourceIndicator";
 import type { Storyboard } from "../utils/storyboard";
 import { LikeDislikeButtons } from "./LikeDislikeButtons";
-import { liveBarTitle } from "../utils/liveStream";
+import { liveStationLines } from "../utils/liveStream";
+import { LiveSubtitle } from "./LiveSubtitle";
 import { BufferingChip } from "./BufferingChip";
 import { bufferedFraction } from "../playback/bufferState";
 import { usePlaybackBuffer } from "../playback/bufferStore";
@@ -44,8 +45,11 @@ interface FullscreenControlsProps {
   onMute: () => void;
   /** The song the heart rates — see NowPlayingBar's `likeTrack`. */
   likeTrack: QueueTrack | null;
-  /** A live station's current title, shown in the artist's place. */
+  /** A live station's stream title — App's remembered `streamTitle`, not
+   *  the engine's raw one. Read only through `liveStationLines`. */
   icyTitle?: string | null;
+  /** A live station is reconnecting after a drop (usePlayback). */
+  liveReconnecting?: boolean;
   onToggleLike: () => void;
   onToggleDislike?: () => void;
   /** Leave fullscreen. **Optional**: the audio surface omits it, because its own
@@ -98,7 +102,7 @@ export function FullscreenControls({
   storyboard,
   seekMarkers,
   currentTrack, playing,
-  durationSecs, scrobbled, likeTrack, icyTitle,
+  durationSecs, scrobbled, likeTrack, icyTitle, liveReconnecting = false,
   volume, muted,
   artSrc,
   onPause, onStop, onNext, onPrevious,
@@ -113,6 +117,9 @@ export function FullscreenControls({
   const buffer = usePlaybackBuffer();
   const bufferedPct = bufferedFraction(buffer?.bufferedToSecs ?? null, durationSecs);
   const isFullscreen = active;
+  const live = currentTrack?.is_live
+    ? liveStationLines(currentTrack.title, likeTrack, icyTitle ?? null, liveReconnecting)
+    : null;
   const overlayRef = useRef<HTMLDivElement>(null);
   // Scrub preview: pct picks the storyboard tile, x positions the bubble
   // (px within .fs-seek-wrap).
@@ -233,15 +240,16 @@ export function FullscreenControls({
               <>
                 {/* A live station is titled by the song on the air ("Artist ·
                     Station" under it), like the Now Playing surface above it;
-                    the station's own name leads only while it names no song. */}
-                <span className="fs-title">{currentTrack.is_live ? liveBarTitle(currentTrack.title, likeTrack, icyTitle ?? null) : currentTrack.title}</span>
+                    the station's own name leads only while it names no song.
+                    The same rule as the docked bar (liveStationLines). */}
+                <span className="fs-title">{live ? live.title : currentTrack.title}</span>
                 <span className="fs-subtitle">
                   {/* Same indicator, same slot as the docked bar. Fullscreen is
                       where a stream is most likely to be misbehaving, so it is
                       the last place the "where is this coming from" answer
                       should disappear. */}
                   <SourceIndicator track={currentTrack} resolvedSource={resolvedSource ?? null} onShowInFolder={onShowSourceInFolder} />
-                  {currentTrack.is_live ? <LiveSubtitle station={currentTrack.title} song={likeTrack} streamTitle={icyTitle ?? null} onNavigateToArtistByName={onNavigateToArtistByName} /> : <span className="fs-link" onClick={currentTrack.artist_name ? () => onNavigateToArtistByName(currentTrack.artist_name!) : undefined}>{currentTrack.artist_name || "Unknown"}</span>}
+                  {live ? <LiveSubtitle lines={live} linkClassName="fs-link" sepClassName="fs-sep" onNavigateToArtistByName={onNavigateToArtistByName} /> : <span className="fs-link" onClick={currentTrack.artist_name ? () => onNavigateToArtistByName(currentTrack.artist_name!) : undefined}>{currentTrack.artist_name || "Unknown"}</span>}
                   {currentTrack.album_title && (
                     <><span className="fs-sep"> — </span><span className="fs-link" onClick={() => onNavigateToAlbumByName(currentTrack.album_title!, currentTrack.album_artist_name ?? currentTrack.artist_name)}>{currentTrack.album_title}</span></>
                   )}
@@ -332,26 +340,4 @@ export function FullscreenControls({
       </div>
     </div>
   );
-}
-
-/** The line under a live station's title: the song's artist (a link, like any
- *  artist) and the station; the station alone under a title that isn't a song;
- *  "Live" while the stream names nothing. */
-export function LiveSubtitle({ station, song, streamTitle, onNavigateToArtistByName }: {
-  station: string;
-  song: QueueTrack | null;
-  streamTitle: string | null;
-  onNavigateToArtistByName: (name: string) => void;
-}) {
-  const artist = song?.artist_name;
-  if (artist) {
-    return (
-      <>
-        <span className="fs-link" onClick={() => onNavigateToArtistByName(artist)}>{artist}</span>
-        <span className="fs-sep"> · </span>
-        <span>{station}</span>
-      </>
-    );
-  }
-  return <span>{streamTitle ? station : "Live"}</span>;
 }

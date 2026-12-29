@@ -48,7 +48,7 @@ import { useUiContext } from "./hooks/useUiContext";
 import { isEqPanelOpen, setEqPanelOpen } from "./utils/uiRemote";
 import { getHeroEffectModeSnapshot, setHeroEffectMode } from "./heroEffectMode";
 import { type StreamResolver, createLibraryStreamResolver } from "./streamResolvers";
-import { isLiveTrack, liveNowPlayingDisplay, parseStreamSong, playingSong, rememberStreamTitle, streamSongTrack, type RememberedStreamTitle, type StreamSong } from "./utils/liveStream";
+import { isLiveTrack, liveNowPlayingDisplay, liveQueueLine, parseStreamSong, playingSong, rememberStreamTitle, streamSongTrack, type RememberedStreamTitle, type StreamSong } from "./utils/liveStream";
 import { followLiveWaveform, setLiveWaveformStation } from "./waveform/liveWaveform";
 import { followStation, setStationTitle } from "./utils/stationTimeline";
 import { useStreamVerdicts } from "./utils/streamVerdicts";
@@ -1310,10 +1310,11 @@ function App() {
     invokeInfoFetch: plugins.invokeInfoFetch,
     pluginNames: plugins.pluginNames,
     // The cycler renders in the mini player, and in the full bar when the
-    // user has it there — but not while a fullscreen covers the bar or a
-    // radio stream's ICY title takes its slot. See the hook's doc.
-    cyclerVisible: mini.miniMode
-      || (nowPlayingInfoInBar && !audioFullscreen && !playback.nativeFullscreen && !streamTitle),
+    // user has it there — but not while a fullscreen covers the bar, nor while
+    // a live station plays (its line is fixed — liveStationLines). See the
+    // hook's doc.
+    cyclerVisible: !livePlaying && (mini.miniMode
+      || (nowPlayingInfoInBar && !audioFullscreen && !playback.nativeFullscreen)),
     lyricsOffsetSecs,
     playerDurationSecs: playback.durationSecs,
   });
@@ -6044,6 +6045,7 @@ function App() {
     onToggleDislike: () => { if (songPlaying) likeActions.handleToggleDislike(songPlaying); },
     likeTrack: songPlaying,
     icyTitle: streamTitle,
+    liveReconnecting: playback.liveReconnecting,
     showQueue: !queueCollapsed,
     onToggleQueue: handleToggleQueueCollapsed,
     hasSubtitles: !!videoSyncedLyricLines,
@@ -6063,11 +6065,12 @@ function App() {
     onStationSongMenu: npBar.onStationSongMenu,
   };
 
-  // While a station plays, the info line (mini player included) is the song on
-  // the air and nothing else — the items describe library tracks.
-  const livePlayingInfo = useMemo(
-    () => (livePlaying ? [{ id: "live:title", segments: [{ text: streamTitle ?? "Live" }] }] : null),
-    [livePlaying, streamTitle],
+  // The playing station's queue row says what is on the air under its name
+  // (utils/liveStream.ts). The bars and the mini player draw their own live
+  // lines from `songPlaying` + `streamTitle` (liveStationLines).
+  const liveOnAir = useMemo(
+    () => (livePlaying ? liveQueueLine(songPlaying, streamTitle) : null),
+    [livePlaying, songPlaying, streamTitle],
   );
 
   // Object prop for the bar's mini-search panel — memoized on its value
@@ -7195,6 +7198,7 @@ function App() {
           debugMode={debugMode}
           mainPlaylistDir={mainPlaylistDir}
           thumbInfo={queueHook.thumbInfo}
+          liveOnAir={liveOnAir}
           resolvingByKey={resolvingByKey}
           loadingPlay={queueHook.loadingPlay}
           playbackWaiting={queueHook.playbackWaiting}
@@ -7842,6 +7846,7 @@ function App() {
         durationSecs={playback.durationSecs}
         scrobbled={playback.scrobbled}
         icyTitle={streamTitle}
+        liveReconnecting={playback.liveReconnecting}
         likeTrack={songPlaying}
         trackRank={trackRank}
         volume={controlsVolume}
@@ -7904,7 +7909,7 @@ function App() {
         onSkipError={npBar.onSkipError}
         onContextMenu={npBar.onContextMenu}
         onStationSongMenu={npBar.onStationSongMenu}
-        nowPlayingInfo={livePlayingInfo ?? nowPlayingInfoResolved}
+        nowPlayingInfo={nowPlayingInfoResolved}
         nowPlayingInfoInBar={nowPlayingInfoInBar}
         miniSearch={npBarMiniSearch}
         getAlbumImage={albumImageCache.getImage}
