@@ -1448,13 +1448,16 @@ pub fn run() {
                                     continue;
                                 }
                                 log::info!("Auto-updating collection: {}", col.name);
-                                commands::run_collection_resync(
+                                let name = col.name.clone();
+                                if let Err(e) = commands::run_collection_resync(
                                     Arc::clone(&db),
                                     app_handle.clone(),
                                     col,
                                     Arc::clone(&resyncing),
                                     false,
-                                );
+                                ) {
+                                    log::warn!("Auto-update of '{}' couldn't start: {}", name, e);
+                                }
                             }
                         }
 

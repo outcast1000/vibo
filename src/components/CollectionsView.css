@@ -76,6 +76,20 @@
   height: 8px;
   border-radius: 50%;
   flex-shrink: 0;
+  background: var(--text-tertiary);
+}
+
+.collections-view-status-connected {
+  background: var(--success);
+}
+
+.collections-view-status-error {
+  background: var(--error);
+}
+
+/* Neutral while a resync runs: the stored error is the last attempt's. */
+.collections-view-status-syncing {
+  background: var(--accent);
 }
 
 .collections-view-card-details {

@@ -16,6 +16,33 @@ export interface ResyncProgressInfo {
   folders?: number;
   /** Scans only: first scan of a new collection, quick or full rescan. */
   mode?: ScanMode;
+  /** Asked for, but the backend hasn't reported yet — a server sync connects
+   *  and pages its album list before its first event, which takes seconds. */
+  connecting?: boolean;
+}
+
+/** A resync the user asked for that may not have reported yet. */
+export interface PendingResync {
+  collectionId: number;
+  collectionName: string;
+  kind: "scan" | "sync";
+  mode?: ScanMode;
+}
+
+/**
+ * What the progress surfaces show: the backend's own progress once it has
+ * sent some, else a "connecting" placeholder for the resync the user just
+ * asked for — so the click shows something at once instead of after the
+ * server's first answer. One slot, like the backend's progress: another
+ * collection's run already reporting keeps it.
+ */
+export function displayedResyncProgress<P extends ResyncProgressInfo & { collectionId: number; collectionName: string }>(
+  progress: P | null,
+  pending: PendingResync | null,
+): P | (PendingResync & ResyncProgressInfo) | null {
+  if (progress) return progress;
+  if (!pending) return null;
+  return { ...pending, scanned: 0, total: 0, connecting: true };
 }
 
 /** 0..1, or null while the total isn't known yet (counting, or a sync that
@@ -43,6 +70,7 @@ export function resyncModeLabel(p: ResyncProgressInfo): string {
 
 /** One line describing the current step. */
 export function resyncStatusText(p: ResyncProgressInfo): string {
+  if (p.connecting) return p.kind === "scan" ? "Starting…" : "Connecting…";
   if (p.counting) {
     const folders = p.folders ?? 0;
     if (folders > 0) {
@@ -61,6 +89,7 @@ export function resyncStatusText(p: ResyncProgressInfo): string {
 /** The step in a few characters, for the caption bar (which also shows the
  *  collection's name and the mode, so it has no room for the full line). */
 export function resyncShortText(p: ResyncProgressInfo): string {
+  if (p.connecting) return p.kind === "scan" ? "Starting…" : "Connecting…";
   if (p.counting) {
     return p.scanned > 0 || (p.folders ?? 0) > 0 ? `${p.scanned.toLocaleString()} found` : "Counting…";
   }

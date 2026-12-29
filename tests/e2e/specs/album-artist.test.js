@@ -96,6 +96,16 @@ test('Full Rescan is offered on local collections only and sends full: true', as
     .poll(() => page.evaluate(() => (window.__TEST_RESYNC_CALLS__ || []).at(-1)))
     .toEqual({ collectionId: 1, full: true });
 
+  // The click shows the run at once and holds the buttons until it ends (#169).
+  const resync = localCard.getByRole('button', { name: /^Resync/ });
+  await expect(resync).toBeDisabled();
+  await expect(localCard.getByText('Full rescan · Starting…')).toBeVisible();
+  // End it the way the backend does, so the next click is accepted.
+  await page.evaluate(() =>
+    window.__TEST_ENGINE__.emit('scan-complete', { collectionId: 1, collectionName: 'Music', newTracks: 0, removedTracks: 0 }),
+  );
+  await expect(resync).toBeEnabled({ timeout: 5000 });
+
   // The ordinary Resync stays incremental.
   await localCard.getByRole('button', { name: 'Resync', exact: true }).click();
   await expect
