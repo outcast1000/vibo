@@ -276,10 +276,15 @@ function activate(api) {
 
   // ===== Auth Flow =====
 
+  // Waits for the key: a Connect pressed while the plugin starts would
+  // otherwise open the sign-in page with api_key=null.
   function startAuth() {
-    var url = "https://www.last.fm/api/auth/?api_key=" + encodeURIComponent(state.apiKey)
-      + "&cb=" + encodeURIComponent("viboplr://lastfm-callback");
-    api.network.openUrl(url);
+    return apiKeyReady.then(function () {
+      if (!state.apiKey) throw new Error("This build of Viboplr has no Last.fm API key, so it can't connect to Last.fm.");
+      var url = "https://www.last.fm/api/auth/?api_key=" + encodeURIComponent(state.apiKey)
+        + "&cb=" + encodeURIComponent("viboplr://lastfm-callback");
+      return api.network.openUrl(url);
+    });
   }
 
   function handleAuthCallback(token) {
@@ -324,6 +329,8 @@ function activate(api) {
   // expiredMessage: Last.fm rejected the session (error 9/14) — the user
   // didn't sign out, so the host shows it as expired, not signed out.
   function disconnect(expiredMessage) {
+    // Before the stored session is read: it must not come back once read.
+    if (!sessionRestored) signedOutEarly = true;
     var user = state.username ? accountUser() : null;
     state.sessionKey = null;
     state.username = null;
@@ -2341,7 +2348,7 @@ function activate(api) {
   // ===== UI Actions =====
 
   api.ui.onAction("lastfm-connect", function () {
-    startAuth();
+    return startAuth();
   });
 
   api.ui.onAction("lastfm-disconnect", function () {
@@ -2433,8 +2440,11 @@ function activate(api) {
 
   // ===== Initialize =====
 
-  // Load API credentials from backend
-  Promise.all([
+  // Returned to the host, which keeps the plugin starting (its account and
+  // settings buttons unavailable) until the key and the session are read.
+  var sessionRestored = false;
+  var signedOutEarly = false;
+  return Promise.all([
     api.env.get("LASTFM_API_KEY"),
     api.env.get("LASTFM_API_SECRET"),
   ]).then(function (creds) {
@@ -2445,6 +2455,8 @@ function activate(api) {
     // Restore session
     return api.storage.get("lastfm_session");
   }).then(function (session) {
+    sessionRestored = true;
+    if (signedOutEarly) session = null;
     if (session && session.sessionKey && session.username) {
       state.sessionKey = session.sessionKey;
       state.username = session.username;
