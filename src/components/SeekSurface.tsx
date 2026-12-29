@@ -69,6 +69,8 @@ interface SeekLadderProps {
   onStationSongLike?: StationSongLike;
   /** Live only: the timeline block under the pointer, or null. */
   onStationHover?: (id: number | null, clientX: number) => void;
+  /** Live only: the timeline's "earlier" panel opened (true) or closed. */
+  onStationPanelHold?: (held: boolean) => void;
 }
 
 /** A live stream's trace: every bar heard (progress 1, so the needle marks
@@ -82,14 +84,15 @@ function LiveWaveform() {
 }
 
 /** A live stream's bar: its songs once it names one, else its waveform. */
-function LiveSurface({ onSongMenu, onSongLike, onHover }: {
+function LiveSurface({ onSongMenu, onSongLike, onHover, onPanelHold }: {
   onSongMenu?: StationSongMenu;
   onSongLike?: StationSongLike;
   onHover?: (id: number | null, clientX: number) => void;
+  onPanelHold?: (held: boolean) => void;
 }) {
   const timeline = useStationTimeline();
   if (!timeline?.entries.length) return <LiveWaveform />;
-  return <StationTimeline timeline={timeline} onSongMenu={onSongMenu} onSongLike={onSongLike} onHover={onHover} />;
+  return <StationTimeline timeline={timeline} onSongMenu={onSongMenu} onSongLike={onSongLike} onHover={onHover} onPanelHold={onPanelHold} />;
 }
 
 /**
@@ -102,9 +105,9 @@ function LiveSurface({ onSongMenu, onSongLike, onHover }: {
  * `bufferedPct` — including the waveform, since a stream can show a shared one.
  */
 export function SeekLadder({
-  storyboard, waveformPeaks, positionSecs, durationSecs, hoverPct, bufferedPct, live = false, onStationSongMenu, onStationSongLike, onStationHover,
+  storyboard, waveformPeaks, positionSecs, durationSecs, hoverPct, bufferedPct, live = false, onStationSongMenu, onStationSongLike, onStationHover, onStationPanelHold,
 }: SeekLadderProps) {
-  if (live) return <LiveSurface onSongMenu={onStationSongMenu} onSongLike={onStationSongLike} onHover={onStationHover} />;
+  if (live) return <LiveSurface onSongMenu={onStationSongMenu} onSongLike={onStationSongLike} onHover={onStationHover} onPanelHold={onStationPanelHold} />;
   if (hasFilmstrip(storyboard, durationSecs)) {
     return (
       <FilmstripSeekBar

@@ -388,6 +388,12 @@ function resolveUiEntity(s: {
 
 const restorePluginViewMode = restoreOneOf<PluginViewMode>(["cards", "list"]);
 
+/** A panel open over the window that closes on Escape itself (marked
+ *  `data-closes-on-escape`): fullscreen's Escape leaves the key to it. */
+function escapeClosesPanel(): boolean {
+  return document.querySelector("[data-closes-on-escape]") !== null;
+}
+
 function App() {
   const restoredRef = useRef(false);
   // Late-bound so the plugin playback bridge (built above playActions) can reach
@@ -1617,11 +1623,13 @@ function App() {
 
   // Video fullscreen is window fullscreen with no DOM :fullscreen state, so Escape must be
   // handled explicitly (capture phase so a focused list's Escape handling
-  // doesn't swallow it).
+  // doesn't swallow it). A panel open over fullscreen that closes on Escape
+  // (`data-closes-on-escape`: the station timeline's "earlier" panel) gets the
+  // key first — capture runs before it could, so this steps aside.
   useEffect(() => {
     if (!playback.nativeFullscreen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !escapeClosesPanel()) {
         e.preventDefault();
         e.stopPropagation();
         playback.toggleFullscreen();
@@ -1637,7 +1645,7 @@ function App() {
   useEffect(() => {
     if (!audioFullscreen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !escapeClosesPanel()) {
         e.preventDefault();
         e.stopPropagation();
         toggleAudioFullscreen();

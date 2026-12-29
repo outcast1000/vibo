@@ -9,6 +9,50 @@
   cursor: default;
 }
 
+/* Where the blocks live: the bar, less the "earlier" chip when it shows. A
+   block slides off its left end whole and is clipped here, so nothing is drawn
+   under the chip. */
+.station-blocks {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  overflow: hidden;
+}
+
+/* "‹ 12 earlier": the titles that left the bar, behind a panel. Shaped like a
+   block, so it reads as the strip's own start. */
+.station-earlier {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 0;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background-color: rgba(var(--overlay-base), 0.07);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-fast);
+}
+.station-earlier:hover,
+.station-earlier--open {
+  background-color: rgba(var(--overlay-base), 0.15);
+  color: var(--text-primary);
+}
+.station-earlier:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .station-block {
   position: absolute;
   top: 3px;
@@ -198,10 +242,18 @@ button.station-block-heart:hover {
   /* Carries the wash to the bar's ends, which clip it. */
   box-shadow: 0 0 0 80px rgba(var(--overlay-inverse), 0.5);
 }
-.fs-seek-bar .station-block {
+.fs-seek-bar .station-block,
+.fs-seek-bar .station-earlier {
   top: 2px;
   bottom: 2px;
   color: rgba(var(--overlay-base), 0.6);
+}
+.fs-seek-bar .station-earlier {
+  text-shadow: 0 0 4px rgba(var(--overlay-inverse), 0.8);
+}
+.fs-seek-bar .station-earlier:hover,
+.fs-seek-bar .station-earlier--open {
+  color: rgba(var(--overlay-base), 0.92);
 }
 .fs-seek-bar .station-block-main {
   text-shadow: 0 0 4px rgba(var(--overlay-inverse), 0.8);
@@ -249,4 +301,135 @@ button.station-block-heart:hover {
 }
 .station-bubble-heard {
   color: var(--text-tertiary);
+}
+
+/* The list behind the chip (StationEarlierPanel): portalled to the body and
+   placed over the chip, above the fullscreen surface and the queue drawer like
+   the equalizer's panel. */
+.station-earlier-panel {
+  position: fixed;
+  z-index: 1100;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: 380px;
+  max-width: calc(100vw - 24px);
+  max-height: min(420px, 60vh);
+  padding: 10px 6px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--ds-radius-modal, 10px);
+  background: var(--bg-secondary);
+  box-shadow: 0 16px 40px rgba(var(--overlay-inverse), 0.45);
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+}
+.station-earlier-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px 8px 8px;
+}
+.station-earlier-title {
+  font-weight: 600;
+}
+.station-earlier-count {
+  flex: 1;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+}
+.station-earlier-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: var(--ds-radius, 6px);
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background var(--dur-fast), color var(--dur-fast);
+}
+.station-earlier-close:hover {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+}
+.station-earlier-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.station-earlier-list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+/* A row: when, how long, what — and, for a song, its badges on the right. */
+.station-earlier-row {
+  position: relative;
+  border-radius: var(--ds-radius, 6px);
+}
+.station-earlier-row--song:hover {
+  background: var(--bg-hover);
+}
+.station-earlier-row-main {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: max-content 3.2em 13px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin: 0;
+  padding: 6px 60px 6px 8px;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+}
+button.station-earlier-row-main {
+  cursor: pointer;
+}
+.station-earlier-row-main:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.station-earlier-time {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.station-earlier-heard {
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+.station-earlier-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.station-earlier-row--other {
+  color: var(--text-tertiary);
+}
+.station-earlier-row--other .station-earlier-text {
+  font-style: italic;
+}
+.station-earlier-badges {
+  position: absolute;
+  top: 0;
+  right: 6px;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  /* Over the row's button: only the heart takes its own clicks. */
+  pointer-events: none;
+}
+.station-earlier-row--song:hover .station-block-heart--hover {
+  opacity: 1;
 }

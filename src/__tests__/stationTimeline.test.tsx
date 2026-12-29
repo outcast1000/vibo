@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-li
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 import {
-  TITLE_GRACE_SECS, TIMELINE_SECS, entrySpan, followStation, hearSeconds as hearSecondsAt, hearTitle, heardBetween,
+  KEEP_ENTRIES, KEEP_SECS, TIMELINE_PX_PER_SEC, TITLE_GRACE_SECS, entrySpan, followStation, layoutTimeline, hearSeconds as hearSecondsAt, hearTitle, heardBetween,
   openTimeline, setStationTitle, useStationTimeline, withdrawTitle, type StationTimeline as Timeline,
 } from "../utils/stationTimeline";
 import { StationTimeline, StationTimelineBubble, describeHeard } from "../components/StationTimeline";
@@ -93,13 +93,63 @@ describe("the timeline", () => {
     expect(title(openTimeline(T0), "The Morning Show").entries[0].song).toBeNull();
   });
 
-  it("forgets what slid off the left, and cuts what is sliding", () => {
+  it("sizes a block by the time heard, the same in every bar", () => {
+    let t = hearSeconds(title(openTimeline(T0), "Air - One"), 180);
+    t = hearSeconds(title(t, "Moby - Two"), 60);
+    expect(entrySpan(t.entries[0], t.heard)).toEqual({ right: 60 * TIMELINE_PX_PER_SEC, width: 180 * TIMELINE_PX_PER_SEC });
+    // 40 px a minute: a 600 px bar shows 15 minutes, a 1200 px one 30.
+    expect(15 * 60 * TIMELINE_PX_PER_SEC).toBeCloseTo(600);
+    const narrow = layoutTimeline(t, 600, 76);
+    const wide = layoutTimeline(t, 1200, 76);
+    expect(narrow.blocks.map((b) => b.width)).toEqual(wide.blocks.map((b) => b.width));
+  });
+
+  it("slides a block off whole, its hidden part where the label starts", () => {
+    // Air ends 14 heard minutes ago (560 px) and is 2 minutes (80 px) long:
+    // 40 px of it are past a 600 px bar's left edge.
+    let t = hearSeconds(title(openTimeline(T0), "Air - One"), 120);
+    t = hearSeconds(title(t, "Moby - Two"), 14 * 60);
+    const { blocks, earlier, room } = layoutTimeline(t, 600, 76);
+    expect(earlier).toEqual([]);
+    expect(room).toBe(600);
+    expect(blocks[0]).toMatchObject({ width: 80, hidden: 40 });
+    expect(blocks[0].right).toBeCloseTo(560);
+    expect(blocks[1]).toMatchObject({ right: 0, hidden: 0 });
+  });
+
+  it("moves what left the bar to the earlier list, newest first, and makes room for the chip", () => {
+    let t = hearSeconds(title(openTimeline(T0), "Air - One"), 60);
+    t = hearSeconds(title(t, "The Morning Show"), 60);
+    t = hearSeconds(title(t, "Portishead - Roads"), 90);
+    t = hearSeconds(title(t, "Moby - Two"), 760);
+    // Air is wholly past the 600 px edge, so the 76 px chip shows; the show
+    // ends under the chip; Roads (60 px) ends right of it, 42⅔ px hidden.
+    const { blocks, earlier, room } = layoutTimeline(t, 600, 76);
+    expect(earlier.map((e) => e.text)).toEqual(["The Morning Show", "Air - One"]);
+    expect(room).toBe(524);
+    expect(blocks.map((b) => b.entry.text)).toEqual(["Portishead - Roads", "Moby - Two"]);
+    expect(blocks[0].hidden).toBeCloseTo(128 / 3);
+    // The same timeline on a wider bar keeps them all.
+    expect(layoutTimeline(t, 1200, 76).earlier).toEqual([]);
+  });
+
+  it("never moves the title on the air off the bar", () => {
+    const t = hearSeconds(title(openTimeline(T0), "Air - One"), 3600);
+    const { blocks, earlier } = layoutTimeline(t, 600, 76);
+    expect(earlier).toEqual([]);
+    expect(blocks[0]).toMatchObject({ right: 0, width: 2400, hidden: 1800 });
+  });
+
+  it("keeps what ended within three heard hours, at most a hundred entries", () => {
     let t = hearSeconds(title(openTimeline(T0), "Air - One"), 100);
-    t = hearSeconds(title(t, "Moby - Two"), TIMELINE_SECS - 50);
-    expect(entrySpan(t.entries[0], t.heard)).toEqual({ left: 0, width: 50 / TIMELINE_SECS });
-    t = hearSeconds(t, 60);
+    t = hearSeconds(title(t, "Moby - Two"), KEEP_SECS - 10);
+    expect(texts(t)).toEqual(["Air - One", "Moby - Two"]);
+    t = hearSeconds(t, 20);
     expect(texts(t)).toEqual(["Moby - Two"]);
-    expect(entrySpan(t.entries[0], t.heard)).toEqual({ left: 0, width: 1 });
+    let many = openTimeline(T0);
+    for (let i = 0; i < KEEP_ENTRIES + 20; i++) many = hearSeconds(title(many, `Artist - Song ${i}`), 5);
+    expect(many.entries).toHaveLength(KEEP_ENTRIES);
+    expect(many.entries[KEEP_ENTRIES - 1].text).toBe(`Artist - Song ${KEEP_ENTRIES + 19}`);
   });
 
   it("counts only listening: a new connection or a clock jump adds nothing", () => {
@@ -242,8 +292,111 @@ describe("the blocks", () => {
   });
 });
 
+describe("the earlier chip", () => {
+  // Air and the show left a 600 px bar a while ago; Moby is on the air.
+  const timeline = () => {
+    let t = hearSeconds(title(openTimeline(T0), "Air - One", T0), 120);
+    t = hearSeconds(title(t, "The Morning Show", T0 + 120_000), 60);
+    return hearSeconds(title(t, "Moby - Two", T0 + 180_000), 16 * 60);
+  };
+  const chip = () => screen.getByLabelText("2 earlier on this station");
+  const panel = () => screen.queryByRole("dialog", { name: "Earlier on this station" });
+
+  it("isn't there while everything fits", () => {
+    render(<StationTimeline timeline={hearSeconds(title(openTimeline(T0), "Air - One"), 60)} onSongMenu={() => {}} />);
+    expect(screen.queryByText(/earlier/)).toBeNull();
+  });
+
+  it("counts what left the bar, and takes their blocks off it", () => {
+    render(<StationTimeline timeline={timeline()} onSongMenu={() => {}} />);
+    expect(chip().textContent).toBe("\u2039 2 earlier");
+    expect(screen.queryByLabelText("Air - One: song menu")).toBeNull();
+    expect(screen.queryByText("The Morning Show")).toBeNull();
+  });
+
+  it("opens a list of them, newest first, and closes it by \u00d7, Escape or the chip", () => {
+    const bar = vi.fn();
+    render(<div onClick={bar} onContextMenu={bar}><StationTimeline timeline={timeline()} onSongMenu={() => {}} /></div>);
+    expect(panel()).toBeNull();
+    fireEvent.click(chip(), { detail: 1 });
+    const rows = panel()!.querySelectorAll("li");
+    expect([...rows].map((r) => r.querySelector(".station-earlier-text")!.textContent)).toEqual(["The Morning Show", "OneAir"]);
+    expect(rows[0].querySelector(".station-earlier-heard")!.textContent).toBe("1:00");
+    expect(chip().getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(screen.getByLabelText("Close"));
+    expect(panel()).toBeNull();
+    fireEvent.click(chip(), { detail: 1 });
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(panel()).toBeNull();
+    fireEvent.click(chip(), { detail: 1 });
+    fireEvent.click(chip(), { detail: 1 });
+    expect(panel()).toBeNull();
+    // None of it reached the bar.
+    expect(bar).not.toHaveBeenCalled();
+  });
+
+  it("opens a song's own menu from its row, and nothing from a row that isn't a song", () => {
+    const onSongMenu = vi.fn();
+    const bar = vi.fn();
+    render(<div onContextMenu={bar}><StationTimeline timeline={timeline()} onSongMenu={onSongMenu} /></div>);
+    fireEvent.click(chip(), { detail: 1 });
+    fireEvent.click(screen.getByLabelText("Air - One: song menu"), { detail: 1, clientX: 30, clientY: 40 });
+    fireEvent.contextMenu(screen.getByLabelText("Air - One: song menu"), { clientX: 31, clientY: 41 });
+    const song = { artistName: "Air", title: "One" };
+    expect(onSongMenu.mock.calls).toEqual([[song, { x: 30, y: 40 }], [song, { x: 31, y: 41 }]]);
+    fireEvent.contextMenu(screen.getByText("The Morning Show"));
+    expect(onSongMenu).toHaveBeenCalledTimes(2);
+    expect(bar).not.toHaveBeenCalled();
+  });
+
+  it("likes from a row's heart", () => {
+    const onSongLike = vi.fn();
+    render(<StationTimeline timeline={timeline()} onSongMenu={() => {}} onSongLike={onSongLike} />);
+    fireEvent.click(chip(), { detail: 1 });
+    fireEvent.click(screen.getByLabelText("Like Air - One"));
+    expect(onSongLike).toHaveBeenCalledWith({ artistName: "Air", title: "One" });
+  });
+
+  it("opens on Space, marked handled so the app doesn't pause, and focuses the first song", () => {
+    render(<StationTimeline timeline={timeline()} onSongMenu={() => {}} />);
+    expect(fireEvent.keyDown(chip(), { key: " " })).toBe(false);
+    expect(panel()).not.toBeNull();
+    expect(document.activeElement).toBe(screen.getByLabelText("Air - One: song menu"));
+  });
+
+  it("holds the fullscreen bar up while open, and marks itself as closing on Escape", () => {
+    const onPanelHold = vi.fn();
+    render(<StationTimeline timeline={timeline()} onSongMenu={() => {}} onPanelHold={onPanelHold} />);
+    fireEvent.click(chip(), { detail: 1 });
+    expect(onPanelHold.mock.calls).toEqual([[true]]);
+    expect(panel()!.hasAttribute("data-closes-on-escape")).toBe(true);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onPanelHold.mock.calls).toEqual([[true], [false]]);
+  });
+
+  it("closes with the chip, and doesn't come back by itself", () => {
+    const short = hearSeconds(title(openTimeline(T0), "Air - One"), 60);
+    const { rerender } = render(<StationTimeline timeline={timeline()} onSongMenu={() => {}} />);
+    fireEvent.click(chip(), { detail: 1 });
+    rerender(<StationTimeline timeline={short} onSongMenu={() => {}} />);
+    expect(panel()).toBeNull();
+    rerender(<StationTimeline timeline={timeline()} onSongMenu={() => {}} />);
+    expect(chip()).not.toBeNull();
+    expect(panel()).toBeNull();
+  });
+
+  it("keeps the list live as more slides off", () => {
+    const { rerender } = render(<StationTimeline timeline={timeline()} onSongMenu={() => {}} />);
+    fireEvent.click(chip(), { detail: 1 });
+    expect(panel()!.querySelectorAll("li")).toHaveLength(2);
+    rerender(<StationTimeline timeline={hearSeconds(title(timeline(), "Portishead - Roads"), 30 * 60)} onSongMenu={() => {}} />);
+    expect(screen.getByLabelText("3 earlier on this station")).not.toBeNull();
+    expect(panel()!.querySelectorAll("li")).toHaveLength(3);
+  });
+});
+
 describe("what a block says about its song", () => {
-  // Wide blocks for both titles: 300 heard seconds each of the 900 shown.
+  // Wide blocks for both titles: 300 heard seconds (200 px) each.
   const timeline = () => {
     let t = hearSeconds(title(openTimeline(T0), "Air - One"), 300);
     t = hearSeconds(title(t, "The Morning Show"), 300);
