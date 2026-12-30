@@ -123,9 +123,9 @@ export const PROMPTS = [
       { name: "quality", description: "e.g. 320 kbps MP3 or lossless (default: the best available)" },
     ],
     lead: "Download the top tracks of ",
-    needs: [{ provides: "info:artist_top_tracks", label: "a plugin that knows an artist's top songs, such as Last.fm or Spotify" }, DOWNLOADS],
+    needs: [{ provides: "info:artist_top_tracks", label: "a plugin that knows an artist's top songs, such as Spotify" }, DOWNLOADS],
     render: (a) =>
-      `Find ${arg(a, "artist")} on Spotify and Last.fm, rank their songs by play count, and download the top ${count(a, "count", 5)}` +
+      `Find ${arg(a, "artist")}'s most played songs (Spotify play counts), and download the top ${count(a, "count", 5)}` +
       ` from ${arg(a, "source", "whichever download plugin I have")} into my library` +
       ` (${arg(a, "quality", "the best quality available")}). Skip songs already in my library, retry another source if one refuses,` +
       " and tell me what landed where.",
@@ -649,6 +649,34 @@ export const TOOLS = [
     run: (args, ctx) => ctx.request("POST", "/v1/likes", args),
   },
   {
+    name: "import_likes",
+    readOnly: false,
+    categories: ["likes"],
+    description:
+      "Import many track likes at once — loves or dislikes the user has on another service (e.g. a Last.fm profile you read yourself; Vibo doesn't fetch it). Up to 500 per call; send the rest in more calls. By name, so any song works, library or not. " +
+      "Merge rules: an item with updatedAt (when it was loved, unix seconds) applies when it is newer than the song's rating in Vibo; one without only adds a rating the song doesn't have yet — it never replaces one the user set. Re-sending items is safe (already-applied ones count as unchanged), so after a failure just resend the batch. " +
+      "Unlike set_like this is not the user liking songs now: plugins that forward likes (Last.fm love, Community) are not told, and the likes stay on this device. One bad item refuses the whole call and names it. Returns { received, applied, unchanged }.",
+    inputSchema: obj(
+      {
+        items: {
+          type: "array",
+          items: obj(
+            {
+              title: str("Song title"),
+              artistName: str("Artist"),
+              liked: num("1 liked (default), -1 disliked"),
+              updatedAt: num("When it was liked, unix SECONDS (not milliseconds) — optional"),
+            },
+            ["title", "artistName"],
+          ),
+          description: "The likes, at most 500",
+        },
+      },
+      ["items"],
+    ),
+    run: ({ items }, ctx) => ctx.request("POST", "/v1/likes/import", { items }),
+  },
+  {
     name: "edit_track_tags",
     readOnly: false,
     categories: ["tags"],
@@ -700,6 +728,33 @@ export const TOOLS = [
       ["playIds"],
     ),
     run: ({ playIds, planHash }, ctx) => ctx.request("POST", "/v1/history/delete", { playIds, planHash }),
+  },
+  {
+    name: "import_plays",
+    readOnly: false,
+    categories: ["library"],
+    description:
+      "Add plays to the listening history — scrobbles the user has on another service (e.g. a Last.fm profile you read yourself; Vibo doesn't fetch it), each with when it was played. Up to 500 per call; send the rest in more calls. They count in play counts, ranks, History and Home like the user's own plays. " +
+      "A play already in the history at that exact second is skipped, so re-sending is safe and a second run imports 0 — after a failure just resend the batch. Nothing is scrobbled again, and the plays stay on this device. History stores no album. One bad item refuses the whole call and names it. " +
+      "Years of plays is a lot of pages: ask the user which period to import, newest first, and report the counts. Imported plays are removed only one by one with delete_history. Returns { imported, skipped }.",
+    inputSchema: obj(
+      {
+        items: {
+          type: "array",
+          items: obj(
+            {
+              title: str("Song title"),
+              artistName: str("Artist"),
+              playedAt: num("When it was played, unix SECONDS (not milliseconds)"),
+            },
+            ["title", "artistName", "playedAt"],
+          ),
+          description: "The plays, at most 500",
+        },
+      },
+      ["items"],
+    ),
+    run: ({ items }, ctx) => ctx.request("POST", "/v1/history/import", { items }),
   },
   {
     name: "get_lyrics",

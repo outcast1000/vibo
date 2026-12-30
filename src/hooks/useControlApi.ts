@@ -85,6 +85,8 @@ import {
   decidePlayPause,
   validateIndices,
   asNumberArray,
+  asImportedPlays,
+  type ImportedPlay,
   asStringArray,
   serializeQueue,
   serializeStatus,
@@ -167,6 +169,11 @@ export interface ControlApiDeps {
    *  resolves with how many went. Reached only through POST
    *  /v1/history/delete, under the same scope and confirmed-plan rule. */
   deleteHistoryPlays: (playIds: number[]) => Promise<number>;
+  /** Add plays to the listening history (the plugins' batch insert: a play
+   *  already there at that exact time is skipped, nothing is scrobbled) and
+   *  refresh what shows it. Reached only through POST /v1/history/import,
+   *  whose Rust handler has already checked every play. */
+  importHistoryPlays: (plays: ImportedPlay[]) => Promise<{ imported: number; skipped: number }>;
   plugins: {
     pluginStates: PluginState[];
     /** usePlugins.togglePlugin — set semantics, persists + reloads. */
@@ -1780,6 +1787,11 @@ export function useControlApi(deps: ControlApiDeps) {
         const ids = asNumberArray(payload.playIds);
         if (!ids) bad("playIds must be a non-empty array of numbers");
         return { deleted: await d.deleteHistoryPlays(ids) };
+      }
+
+      case "history.importPlays": {
+        const plays = asImportedPlays(payload.plays) ?? bad("plays must be a non-empty array of { title, artistName, playedAt }");
+        return await d.importHistoryPlays(plays);
       }
 
       // File-writing bulk edit — the canonical `bulk_update_tracks` path (the
