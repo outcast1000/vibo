@@ -84,6 +84,8 @@ interface FullscreenControlsProps {
   resolvedSource?: ResolvedSource | null;
   /** The source panel's Open folder — same callback as the docked bar's. */
   onShowSourceInFolder?: (path: string) => void;
+  /** The source panel's station website couldn't be opened: report it. */
+  onSourcePageOpenFailed?: (message: string) => void;
   /** Right-click on the bar: the docked bar's menu (App's npBar.onContextMenu). */
   onContextMenu?: (e: React.MouseEvent) => void;
   /** A song on a live station's timeline: open its menu. */
@@ -110,7 +112,7 @@ export function FullscreenControls({
   onPause, onStop, onNext, onPrevious,
   onSeek, onVolume, onMute,
   onToggleLike, onToggleDislike, onToggleFullscreen, showQueue, onToggleQueue, hasSubtitles, subtitlesOn, onToggleSubtitles, onNavigateToArtistByName, onNavigateToAlbumByName,
-  eq, bitPerfect = null, playerBarPins, onPlayerBarPinsChange, resolvedSource = null, onShowSourceInFolder, onContextMenu, onStationSongMenu, onStationSongLike,
+  eq, bitPerfect = null, playerBarPins, onPlayerBarPinsChange, resolvedSource = null, onShowSourceInFolder, onSourcePageOpenFailed, onContextMenu, onStationSongMenu, onStationSongLike,
   active = false,
 }: FullscreenControlsProps) {
   // Subscribed here (not passed from App) so the ~4 Hz position tick — and the
@@ -255,7 +257,7 @@ export function FullscreenControls({
                       where a stream is most likely to be misbehaving, so it is
                       the last place the "where is this coming from" answer
                       should disappear. */}
-                  <SourceIndicator track={currentTrack} resolvedSource={resolvedSource ?? null} onShowInFolder={onShowSourceInFolder} />
+                  <SourceIndicator track={currentTrack} resolvedSource={resolvedSource ?? null} onShowInFolder={onShowSourceInFolder} onPageOpenFailed={onSourcePageOpenFailed} />
                   {live ? <LiveSubtitle lines={live} linkClassName="fs-link" sepClassName="fs-sep" onNavigateToArtistByName={onNavigateToArtistByName} /> : <span className="fs-link" onClick={currentTrack.artist_name ? () => onNavigateToArtistByName(currentTrack.artist_name!) : undefined}>{currentTrack.artist_name || "Unknown"}</span>}
                   {currentTrack.album_title && (
                     <><span className="fs-sep"> — </span><span className="fs-link" onClick={() => onNavigateToAlbumByName(currentTrack.album_title!, currentTrack.album_artist_name ?? currentTrack.artist_name)}>{currentTrack.album_title}</span></>

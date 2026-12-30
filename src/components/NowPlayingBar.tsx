@@ -178,6 +178,8 @@ interface NowPlayingBarProps {
   resolvedSource?: ResolvedSource | null;
   /** The source panel's Open folder (App → showTrackInFolder). */
   onShowSourceInFolder?: (path: string) => void;
+  /** The source panel's station website couldn't be opened: report it. */
+  onSourcePageOpenFailed?: (message: string) => void;
   loadingTrack?: QueueTrack | null;
   /** A play still being built (useQueue). A switch shows a "Switching to…"
    *  chip with a cancel; with `playbackWaiting` the bar shows it's waiting. */
@@ -240,7 +242,7 @@ export const NowPlayingBar = memo(function NowPlayingBar({
   eqShowBarControl, onEqShowBarControlChange,
   onToggleLike, onToggleDislike, likeDisabled, onTrackClick,
   onNavigateToArtistByName, onNavigateToAlbumByName,
-  playbackError, resolvedSource, onShowSourceInFolder, loadingTrack, loadingPlay = null, playbackWaiting = false, onCancelLoadingPlay, onSkipError, bitPerfect = null, playerBarPins, onPlayerBarPinsChange,
+  playbackError, resolvedSource, onShowSourceInFolder, onSourcePageOpenFailed, loadingTrack, loadingPlay = null, playbackWaiting = false, onCancelLoadingPlay, onSkipError, bitPerfect = null, playerBarPins, onPlayerBarPinsChange,
   onContextMenu,
   onStationSongMenu,
   onStationSongLike,
@@ -704,7 +706,7 @@ export const NowPlayingBar = memo(function NowPlayingBar({
                 </span>
                 ) : (
                 <span className="now-subtitle">
-                  <SourceIndicator track={currentTrack} resolvedSource={resolvedSource ?? null} onShowInFolder={onShowSourceInFolder} />
+                  <SourceIndicator track={currentTrack} resolvedSource={resolvedSource ?? null} onShowInFolder={onShowSourceInFolder} onPageOpenFailed={onSourcePageOpenFailed} />
                   {/* The cycling Now Playing info line (the same items as the mini
                       player), or — with "Show in player bar" off, or nothing
                       enabled resolving for this track — a static, clickable

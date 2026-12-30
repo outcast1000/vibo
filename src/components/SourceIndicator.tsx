@@ -51,9 +51,12 @@ interface SourceIndicatorProps {
    *  reveal (useContextMenuActions.showTrackInFolder), which also shows its
    *  failure. Without it there is no Open folder button. */
   onShowInFolder?: (path: string) => void;
+  /** Report a station website the browser couldn't open (a notification) —
+   *  the same report the menus and the failure dialogs make. */
+  onPageOpenFailed?: (message: string) => void;
 }
 
-export function SourceIndicator({ track, resolvedSource, onShowInFolder }: SourceIndicatorProps) {
+export function SourceIndicator({ track, resolvedSource, onShowInFolder, onPageOpenFailed }: SourceIndicatorProps) {
   const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null);
   const [audioProps, setAudioProps] = useState<{ sample_rate?: number; bit_depth?: number; channels?: number; bitrate?: number } | null>(null);
@@ -136,6 +139,7 @@ export function SourceIndicator({ track, resolvedSource, onShowInFolder }: Sourc
           mediaInfo={mediaInfo}
           anchor={anchor}
           onShowInFolder={onShowInFolder}
+          onPageOpenFailed={onPageOpenFailed}
           onKeepOpen={() => {
             if (hoverTimerRef.current) { clearTimeout(hoverTimerRef.current); hoverTimerRef.current = null; }
           }}
@@ -154,6 +158,7 @@ interface SourcePanelProps {
   mediaInfo: EngineMediaInfo | null;
   anchor: { x: number; y: number };
   onShowInFolder?: (path: string) => void;
+  onPageOpenFailed?: (message: string) => void;
   onKeepOpen: () => void;
   onClose: () => void;
 }
@@ -218,7 +223,7 @@ export function describeSource(track: QueueTrack, resolvedSource: ResolvedSource
   return { path, server, isLocal, resolverName, sourceUrl, sourceLabel, displayPath, externalUrl, externalLabel };
 }
 
-function SourcePanel({ track, resolvedSource, audioProps, mediaInfo, anchor, onShowInFolder, onKeepOpen, onClose }: SourcePanelProps) {
+function SourcePanel({ track, resolvedSource, audioProps, mediaInfo, anchor, onShowInFolder, onPageOpenFailed, onKeepOpen, onClose }: SourcePanelProps) {
   const { isLocal, sourceUrl, sourceLabel, displayPath, externalUrl, externalLabel } = describeSource(track, resolvedSource);
   // A live station's own website (issue #181), named by the plugin that queued
   // it — not where the stream comes from, which is what the rest of the panel
@@ -328,7 +333,7 @@ function SourcePanel({ track, resolvedSource, audioProps, mediaInfo, anchor, onS
             <button
               className="ds-btn ds-btn--ghost ds-btn--sm"
               title={stationPage}
-              onClick={() => openPageUrl(stationPage)}
+              onClick={() => openPageUrl(stationPage, onPageOpenFailed)}
             >
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
               Station website
