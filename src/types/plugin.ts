@@ -357,10 +357,19 @@ export interface PluginManifestContributes {
    *  is what Settings → Playback → Auto-continue calls it. The host acts on
    *  the registration, not this. */
   autoContinue?: { name: string };
+  /** Declares that the plugin answers `api.playback.onOpenStation`. Needed as
+   *  well as the handler: it is what offers "Play this station" in Cmd/Ctrl+K. */
+  stationOpener?: { name: string };
   /** The plugin signs in to a service — see `PluginAccountAPI`. Settings →
    *  General → Accounts lists it and runs these actions from its own Sign in /
    *  Sign out buttons. */
   account?: PluginManifestAccount;
+}
+
+/** What `api.playback.onOpenStation` is asked about. */
+export interface StationAddress {
+  url: string;
+  name: string | null;
 }
 
 /** `contributes.account`. */
@@ -1507,6 +1516,20 @@ export interface PluginPlaybackAPI {
    *  Permission `playback:control` (what it returns is played). Feature-detect. */
   onAutoContinue?(
     handler: (request: PluginAutoContinueRequest) => PluginTrack[] | null | Promise<PluginTrack[] | null>,
+  ): () => void;
+  /** Turn radio stream addresses from outside Vibo into stations: a
+   *  `viboplr://station` link, a `.pls` / `.m3u` file (every entry, in file
+   *  order, mirrors included), an address pasted into Cmd/Ctrl+K. Each address
+   *  is http(s) and may itself be a remote `.pls` / `.m3u`; a `name` is only
+   *  what the link or file said. Return the stations, `path` the stream to
+   *  play: the host starts the first after the playing entry, queues the rest
+   *  behind it and keeps the queue — don't play anything yourself, and don't
+   *  save anything the user didn't ask to keep. Return `[]` when there is no
+   *  station; a throw's message is shown to the user. 120s. Asked only when the
+   *  manifest declares `contributes.stationOpener`; the first plugin in load
+   *  order answers. Permission `playback:control`. Feature-detect. */
+  onOpenStation?(
+    handler: (addresses: StationAddress[]) => PluginTrack[] | Promise<PluginTrack[]>,
   ): () => void;
   onStreamResolve(
     providerId: string,

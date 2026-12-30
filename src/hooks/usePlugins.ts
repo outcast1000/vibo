@@ -101,6 +101,7 @@ import type {
   PluginWaveformShareHandler,
   PluginDownloadInit,
   PluginAutoContinueRequest,
+  StationAddress,
   PluginDependencyInstalled,
   SyncedLike,
   SavedItem,
@@ -109,6 +110,7 @@ import type {
 } from "../types/plugin";
 import { fromRawSavedItem, groupSavedChanges, toRawSavedItem, type RawSyncedSavedItem } from "../utils/savedItems";
 import { sanitizePluginRms, type WaveformPluginBridge } from "../waveform/pluginProvider";
+import { openedStations, STATION_OPEN_TIMEOUT_MS } from "../utils/stationOpen";
 import { PLUGIN_AUTO_CONTINUE_TIMEOUT_MS, type AutoContinuePluginBridge } from "../utils/autoContinue";
 import { CONTINUITY_TIMEOUT_MS, pickContinuitySession, type ContinuitySession } from "../utils/continuity";
 import type { UiContext } from "../utils/uiContext";
@@ -162,6 +164,8 @@ const PLUGIN_SEARCH_TIMEOUT_MS = 60000;
  *  engine answers in a second or two, and the walk falls through to the next
  *  provider on a timeout, so a hung one shouldn't hold the caller for a minute. */
 const WEB_SEARCH_TIMEOUT_MS = 20000;
+
+type StationOpenHandler = (addresses: StationAddress[]) => PluginTrack[] | Promise<PluginTrack[]>;
 
 type PluginAutoContinueHandler = (request: PluginAutoContinueRequest) => PluginTrack[] | null | Promise<PluginTrack[] | null>;
 
@@ -317,6 +321,8 @@ interface LoadedPlugin {
   waveformShareHandler: PluginWaveformShareHandler | null;
   /** `api.playback.onAutoContinue` — one per plugin, last wins. */
   autoContinueHandler: PluginAutoContinueHandler | null;
+  /** `api.playback.onOpenStation` — one per plugin, last wins. */
+  stationOpenHandler: StationOpenHandler | null;
   /** `api.continuity.onFetch` — one per plugin, last wins. */
   continuityHandler: (() => unknown) | null;
   schedulerHandlers: Map<string, () => void>;
@@ -1542,6 +1548,14 @@ export function usePlugins(
             loaded.autoContinueHandler = handler;
             const unsub = () => {
               if (loaded.autoContinueHandler === handler) loaded.autoContinueHandler = null;
+            };
+            trackUnsubscribe(unsub);
+            return unsub;
+          },
+          onOpenStation(handler) {
+            loaded.stationOpenHandler = handler;
+            const unsub = () => {
+              if (loaded.stationOpenHandler === handler) loaded.stationOpenHandler = null;
             };
             trackUnsubscribe(unsub);
             return unsub;
@@ -2981,6 +2995,7 @@ export function usePlugins(
     loaded.waveformLookupHandler = null;
     loaded.waveformShareHandler = null;
     loaded.autoContinueHandler = null;
+    loaded.stationOpenHandler = null;
     if (loaded.continuityHandler) {
       loaded.continuityHandler = null;
       setContinuityVersion((v) => v + 1);
@@ -3067,6 +3082,7 @@ export function usePlugins(
         waveformLookupHandler: null,
         waveformShareHandler: null,
         autoContinueHandler: null,
+        stationOpenHandler: null,
         continuityHandler: null,
         schedulerHandlers: new Map(),
         visualizerFactories: new Map(),
@@ -5026,6 +5042,34 @@ export function usePlugins(
     };
   }, []);
 
+  // A radio station opened from outside the app (`api.playback.onOpenStation`,
+  // utils/stationOpen.ts): the first plugin in load order that declares and
+  // registered it answers. Null when there is none; rejects with the plugin's
+  // own message when it fails.
+  const openStation = useCallback(async (addresses: StationAddress[]): Promise<PluginTrack[] | null> => {
+    const lp = [...loadedPluginsRef.current.values()].find((p) => p.stationOpenHandler && p.manifest.contributes?.stationOpener);
+    const handler = lp?.stationOpenHandler;
+    if (!handler) return null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return openedStations(await Promise.race([
+        Promise.resolve().then(() => handler(addresses)),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("it took too long to answer")), STATION_OPEN_TIMEOUT_MS);
+        }),
+      ]));
+    } finally {
+      clearTimeout(timer);
+    }
+  }, []);
+
+  // The declaration is the reactive signal, as for auto-continue below: it
+  // decides whether Cmd/Ctrl+K offers to play a pasted address.
+  const canOpenStations = useMemo(
+    () => pluginStates.some((p) => p.enabled && p.status === "active" && p.manifest.contributes?.stationOpener),
+    [pluginStates],
+  );
+
   // The session another of the user's devices left (`api.continuity.onFetch`):
   // every registered plugin is asked at once, each for at most `timeoutMs`; the
   // first well-formed answer in plugin load order wins. A throw, a timeout or
@@ -5158,6 +5202,8 @@ export function usePlugins(
     waveformBridge,
     autoContinueBridge,
     autoContinueProviders,
+    openStation,
+    canOpenStations,
     fetchContinuitySession,
     continuityVersion,
     invokeHomeShelf,

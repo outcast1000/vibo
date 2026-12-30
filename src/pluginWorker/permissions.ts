@@ -119,6 +119,7 @@ export const PERMISSION_TABLE: Record<string, PermissionCheck | null> = {
   // Its answer is queued and played, so it needs the grant that plays things
   // (it is also told what's playing — a control plugin can see that anyway).
   "playback.onAutoContinue": need("playback:control"),
+  "playback.onOpenStation": need("playback:control"),
   "playback.playTrack": need("playback:control"),
   "playback.playTracks": need("playback:control"),
   "playback.insertTrack": need("playback:control"),
