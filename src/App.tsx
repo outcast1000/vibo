@@ -5887,6 +5887,9 @@ function App() {
     // The source panel's Open folder: the file the track is actually playing
     // from, through the one track reveal (its failure dialog included).
     onShowSourceInFolder: (path: string) => { void contextMenuActions.showTrackInFolder({ path }); },
+    // The source panel's Station website: a failure to open is a notification,
+    // as from the bar menu and the failure dialogs.
+    onSourcePageOpenFailed: (message: string) => notify(message, { kind: "error" }),
     onContextMenu: (e: React.MouseEvent) => {
       // React bubbles events out of portals: a right-click in the bar's own
       // popovers (the EQ panel, the source panel) or on a text field keeps the
@@ -6106,6 +6109,7 @@ function App() {
     onPlayerBarPinsChange: setPlayerBarPins,
     resolvedSource,
     onShowSourceInFolder: npBar.onShowSourceInFolder,
+    onSourcePageOpenFailed: npBar.onSourcePageOpenFailed,
     // The docked bar's right-click menu (not mini mode here, so no mini rows).
     onContextMenu: npBar.onContextMenu,
     onStationSongMenu: npBar.onStationSongMenu,
@@ -7959,6 +7963,7 @@ function App() {
         onNavigateToAlbumByName={npBar.onNavigateToAlbumByName}
         resolvedSource={resolvedSource}
         onShowSourceInFolder={npBar.onShowSourceInFolder}
+        onSourcePageOpenFailed={npBar.onSourcePageOpenFailed}
         loadingTrack={playback.loadingTrack}
         loadingPlay={queueHook.loadingPlay}
         playbackWaiting={queueHook.playbackWaiting}
