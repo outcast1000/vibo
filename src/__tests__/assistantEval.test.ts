@@ -261,7 +261,7 @@ describe("cases.json", () => {
 
   it("has unique ids and names only real tools", () => {
     expect(new Set(cases.map((c: { id: string }) => c.id)).size).toBe(cases.length);
-    // A plugin's own tool (`lastfm__top_charts`) comes from the running app's
+    // A plugin's own tool (`lastfm__account_status`) comes from the running app's
     // roster, not the catalog; it must name a plugin bundled with the app.
     const bundled = new Set(readdirSync(join(ROOT, "src-tauri", "plugins")));
     for (const c of cases) {

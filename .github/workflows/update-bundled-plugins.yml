@@ -92,14 +92,14 @@ jobs:
         run: npm ci
 
       # The two tests that touch the bundled copy: byte-exact + signed + the
-      # updateUrl (bundledPlugins), and the like/scrobble contract the host
-      # relies on (lastfmLoveSync). Recorded, not fatal, so a failing release
+      # updateUrl (bundledPlugins), and the scrobble contract the host
+      # relies on (lastfmScrobble). Recorded, not fatal, so a failing release
       # still produces a (draft) PR that says why.
       - name: Test the bundled copy
         if: steps.diff.outputs.changed == 'true'
         id: tests
         run: |
-          if npx vitest run src/__tests__/bundledPlugins.test.ts src/__tests__/lastfmLoveSync.test.ts; then
+          if npx vitest run src/__tests__/bundledPlugins.test.ts src/__tests__/lastfmScrobble.test.ts; then
             echo "result=success" >> "$GITHUB_OUTPUT"
           else
             echo "result=failure" >> "$GITHUB_OUTPUT"

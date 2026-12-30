@@ -1011,11 +1011,14 @@
     {
       "id": "lastfm-charts",
       "category": "plugins",
-      "prompt": "What are the top artists on Last.fm right now?",
+      "prompt": "What were my top artists on Last.fm this month?",
       "expect": {
         "calls": [
-          "lastfm__top_charts"
-        ]
+          "lastfm__account_status"
+        ],
+        "answer": {
+          "matches": "browser|last\\.fm/user|not signed|not connected|can't read|cannot read|can not read"
+        }
       }
     },
     {

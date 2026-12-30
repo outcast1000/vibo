@@ -333,7 +333,7 @@ library or not:
 Both are safe to repeat, so after a failure the assistant just sends the batch
 again — with one limit: Vibo keeps no record of a cleared rating, so a song the
 user un-liked since the last import gets its like back. Neither is the user
-acting now: no plugin hears of an imported like as it happens (Last.fm love),
+acting now: no plugin hears of an imported like as it happens (Community does not sync it),
 and nothing is scrobbled again. One bad item (blank name, a time in milliseconds or in the future)
 refuses the whole call and names it. Like `set_like` and `rename_history` they
 need no permission switch; they are refused while the assistant is paused and

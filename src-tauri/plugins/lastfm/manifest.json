@@ -1,9 +1,9 @@
 {
   "id": "lastfm",
   "name": "Last.fm",
-  "version": "1.12.1",
+  "version": "2.0.0",
   "author": "Vibo",
-  "description": "Scrobbling, now playing, history import, and metadata from Last.fm",
+  "description": "Scrobbling and Now Playing on Last.fm",
   "icon": "M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9z",
   "homepage": "https://github.com/outcast1000/viboplr-lastfm",
   "updateUrl": "https://github.com/outcast1000/viboplr-lastfm/releases/latest/download/update.json",
@@ -13,204 +13,30 @@
     "network:ws.audioscrobbler.com",
     "system:open",
     "playback:read",
-    "playback:control",
-    "library:read",
-    "library:write",
     "env:LASTFM_API_KEY",
-    "env:LASTFM_API_SECRET",
-    "plugins:call"
+    "env:LASTFM_API_SECRET"
   ],
   "permissionReasons": {
-    "network:ws.audioscrobbler.com": "Talk to Last.fm: scrobbles, bios, similar artists and tracks, tags",
+    "network:ws.audioscrobbler.com": "Send your plays and Now Playing to Last.fm, and sign in",
     "system:open": "Open the Last.fm sign-in page and your Last.fm profile in your browser",
     "playback:read": "See what's playing, to scrobble it and update Now Playing on Last.fm",
-    "playback:control": "Play an album's full tracklist or a radio of similar songs when you ask, and suggest a similar song when auto-continue runs out of library",
-    "library:read": "Love or unlove a track on Last.fm when you like it, and base mixes on what you've played",
-    "library:write": "Import your Last.fm scrobbles into History and your loved tracks as likes",
     "env:LASTFM_API_KEY": "Use Vibo's Last.fm API key",
-    "env:LASTFM_API_SECRET": "Sign requests to Last.fm with Vibo's API secret",
-    "plugins:call": "Check that a source such as yt-dlp is installed before offering radio and mixes of songs you don't own"
+    "env:LASTFM_API_SECRET": "Sign requests to Last.fm with Vibo's API secret"
   },
   "contributes": {
     "assistant": {
-      "instructions": "Last.fm scrobbling + account data. Public data (artist bios, similar artists/tracks, top tracks, tags) is served through the info types — use get_entity_info, optionally with pluginId=lastfm. These tools cover the ACCOUNT half the local library can't know: cross-device listening from the user's Last.fm profile. All of them need the user to be connected (check account_status first).",
+      "instructions": "Last.fm in Vibo only SCROBBLES the user's plays (and sends Now Playing). The app cannot read anything back from Last.fm: since 2026-12-01 Last.fm refuses API reads without a paid plan. For the user's Last.fm data (recent scrobbles, loved tracks, top artists/albums/tracks, tags), use a web browser on last.fm, not this app. Get the profile URL from account_status, then read its pages: <profile>/library (recent scrobbles), <profile>/loved, <profile>/library/artists, /library/albums and /library/tracks, each with ?date_preset=LAST_7_DAYS|LAST_30_DAYS|LAST_90_DAYS|LAST_180_DAYS|LAST_365_DAYS|ALL. They are public for a public profile; a private one needs the user signed in on last.fm in that browser. Public artist, album and track information comes from the app's other providers: get_entity_info WITHOUT pluginId=lastfm (this plugin serves no information types), or last.fm in the browser. To bring that data into Vibo, use the app's own import tools (import_likes for loved tracks, import_plays for scrobbles), never this plugin.",
       "tools": [
         {
           "name": "account_status",
           "readOnly": true,
-          "description": "Whether Last.fm is connected, and as which username",
+          "description": "Whether Last.fm is connected, as which username, and the profile URL (https://www.last.fm/user/<name>) to open in a browser for the user's Last.fm data",
           "categories": [
             "info"
           ]
-        },
-        {
-          "name": "recent_scrobbles",
-          "readOnly": true,
-          "description": "The user's latest scrobbles from their Last.fm account — includes plays from OTHER devices/apps, unlike the local history",
-          "categories": [
-            "info"
-          ],
-          "inputSchema": {
-            "type": "object",
-            "properties": {
-              "limit": {
-                "type": "number",
-                "description": "1-200, default 20"
-              }
-            }
-          }
-        },
-        {
-          "name": "top_charts",
-          "readOnly": true,
-          "description": "The user's personal Last.fm charts (account-wide, cross-device)",
-          "categories": [
-            "info"
-          ],
-          "inputSchema": {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "artists",
-                  "albums",
-                  "tracks"
-                ]
-              },
-              "period": {
-                "type": "string",
-                "enum": [
-                  "overall",
-                  "7day",
-                  "1month",
-                  "3month",
-                  "6month",
-                  "12month"
-                ]
-              },
-              "limit": {
-                "type": "number",
-                "description": "1-200, default 25"
-              }
-            },
-            "required": [
-              "kind"
-            ]
-          }
         }
       ]
     },
-    "informationTypes": [
-      {
-        "id": "artist_stats",
-        "name": "Stats",
-        "description": "Listener count and play statistics",
-        "entity": "artist",
-        "displayKind": "title_line",
-        "ttl": 604800
-      },
-      {
-        "id": "artist_bio",
-        "name": "About",
-        "description": "Biography and background information",
-        "entity": "artist",
-        "displayKind": "rich_text",
-        "ttl": 7776000
-      },
-      {
-        "id": "artist_top_tracks",
-        "name": "Top Songs",
-        "description": "Most popular songs by play count",
-        "entity": "artist",
-        "displayKind": "ranked_list",
-        "ttl": 604800
-      },
-      {
-        "id": "similar_artists",
-        "name": "Similar Artists",
-        "description": "Artists with a similar sound or style",
-        "entity": "artist",
-        "displayKind": "entity_cards",
-        "ttl": 7776000
-      },
-      {
-        "id": "album_wiki",
-        "name": "Review",
-        "description": "Album description and review",
-        "entity": "album",
-        "displayKind": "rich_text",
-        "ttl": 7776000
-      },
-      {
-        "id": "album_track_popularity",
-        "name": "Track Popularity",
-        "description": "Track popularity within this album",
-        "entity": "album",
-        "displayKind": "ranked_list",
-        "ttl": 604800
-      },
-      {
-        "id": "track_info",
-        "name": "Track Stats",
-        "description": "Play count and listener statistics",
-        "entity": "track",
-        "displayKind": "title_line",
-        "ttl": 604800
-      },
-      {
-        "id": "track_tags",
-        "name": "Community Tags",
-        "description": "Community-submitted genre and mood tags",
-        "entity": "track",
-        "displayKind": "tag_list",
-        "ttl": 604800
-      },
-      {
-        "id": "similar_tracks",
-        "name": "Similar Tracks",
-        "description": "Tracks with a similar sound",
-        "entity": "track",
-        "displayKind": "ranked_list",
-        "ttl": 7776000
-      }
-    ],
-    "contextMenuItems": [
-      {
-        "id": "play-full-album",
-        "label": "Play the Full Album",
-        "targets": [
-          "track"
-        ],
-        "action": "play-full-album"
-      },
-      {
-        "id": "lastfm-radio",
-        "label": "Start radio",
-        "targets": [
-          "track",
-          "artist"
-        ],
-        "action": "radio"
-      }
-    ],
-    "autoContinue": {
-      "name": "Last.fm"
-    },
-    "homeShelves": [
-      {
-        "id": "lastfm-mixes",
-        "title": "From Last.fm",
-        "displayKind": "playlist-cards",
-        "limit": 10
-      }
-    ],
-    "searchProviders": [
-      {
-        "id": "lastfm",
-        "name": "Last.fm"
-      }
-    ],
     "eventHooks": [
       "track:started",
       "track:scrobbled"
