@@ -960,6 +960,12 @@ pub struct BundleTrack {
     /// restored queue still reconnects it. Absent means no.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_live: Option<bool>,
+    /// The web page behind the entry — a live station's website — when the
+    /// plugin that queued it named one (`QueueTrack.page_url`, issue #181).
+    /// Queue-only like `image_url`: a mixtape export never sets it. The
+    /// frontend checks it is http(s) again on restore (`cleanPageUrl`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_url: Option<String>,
     // No `file_size`: the queue row looks the size up (`queue_entry_file_size`)
     // rather than trusting a copy. Manifests written while the field existed
     // still carry it; serde ignores it.
@@ -1259,9 +1265,11 @@ mod bundle_track_wire_tests {
             image_url: None,
             media_type: None,
             is_live: None,
+            page_url: None,
         };
         let json = serde_json::to_string(&exported).unwrap();
         assert!(!json.contains("image_url"), "leaked image_url: {json}");
+        assert!(!json.contains("page_url"), "leaked page_url: {json}");
     }
 
     /// The live queue's own manifest does carry `image_url`, a manifest written
@@ -1281,15 +1289,19 @@ mod bundle_track_wire_tests {
             format: None,
             image_url: Some("https://cdn.example/art.jpg".into()),
             media_type: None,
-            is_live: None,
+            is_live: Some(true),
+            page_url: Some("https://www.offradio.gr/".into()),
         };
         let json = serde_json::to_string(&queued).unwrap();
         let back: BundleTrack = serde_json::from_str(&json).unwrap();
         assert_eq!(back.image_url.as_deref(), Some("https://cdn.example/art.jpg"));
+        assert_eq!(back.is_live, Some(true));
+        assert_eq!(back.page_url.as_deref(), Some("https://www.offradio.gr/"));
 
         let legacy: BundleTrack =
             serde_json::from_str(r#"{"title":"T","artist":"A"}"#).unwrap();
         assert_eq!(legacy.image_url, None);
+        assert_eq!(legacy.page_url, None);
 
         let with_old_size: BundleTrack =
             serde_json::from_str(r#"{"title":"T","artist":"A","file_size":5242880}"#).unwrap();

@@ -636,6 +636,9 @@ export interface TrackRowItem {
   // The row is a live stream — same claim as PluginTrack.is_live, so playing
   // or dragging the row queues a station.
   isLive?: boolean;
+  // The web page behind the row (a station's website) — same as
+  // PluginTrack.page_url, so a station played from the row keeps it.
+  pageUrl?: string;
   // A short state word ("Waiting", "Failed", "Ready") drawn as a chip at the
   // start of the subtitle line, so a list can be scanned for state instead of
   // read row by row. The variant is a colour hint over skin tokens; the label
@@ -1645,6 +1648,13 @@ export interface PluginTrack {
    * looks up the station as a song — the song on the air comes from the stream's
    * own title (`api.playback.onStreamTitle`). Older hosts ignore it. */
   is_live?: boolean;
+  /** The web page behind the track — for a live station, the station's
+   * website. http(s) only; anything else is dropped. The host keeps it with
+   * the queue entry (saved queue included) and, for a station, offers "Visit
+   * station website" in the player and queue menus, the source panel and the
+   * playback failure dialogs, opening it in the system browser. Older hosts
+   * ignore it. */
+  page_url?: string | null;
 }
 
 export interface PluginCollectionsAPI {

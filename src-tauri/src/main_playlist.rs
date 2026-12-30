@@ -573,6 +573,7 @@ mod tests {
                 image_url: None,
                 media_type: None,
                 is_live: None,
+                page_url: None,
             },
             crate::models::BundleTrack {
                 title: "No file".into(),
@@ -586,6 +587,7 @@ mod tests {
                 image_url: None,
                 media_type: None,
                 is_live: None,
+                page_url: None,
             },
         ];
         write(t.path(), Some(&m), None).unwrap();
@@ -680,6 +682,7 @@ mod tests {
             image_url: None,
             media_type: None,
             is_live: None,
+            page_url: None,
         }
     }
 
@@ -728,6 +731,7 @@ mod tests {
             image_url: None,
             media_type: None,
             is_live: None,
+            page_url: None,
         });
         write(t.path(), Some(&m), None).unwrap();
         gc(t.path()).unwrap();
@@ -763,6 +767,7 @@ mod tests {
             image_url: None,
             media_type: None,
             is_live: None,
+            page_url: None,
         });
         write(t.path(), Some(&m), None).unwrap();
         gc(t.path()).unwrap();

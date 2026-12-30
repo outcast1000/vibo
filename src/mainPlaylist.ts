@@ -1,6 +1,7 @@
 import type { QueueTrack, QueueMode } from "./types";
 import type { PlaylistContext } from "./hooks/useQueue";
 import { nextQueueKey } from "./queueEntry";
+import { pageUrlField } from "./utils/pageUrl";
 
 export interface ManifestTrack {
   title: string;
@@ -23,6 +24,9 @@ export interface ManifestTrack {
   media_type?: string | null;
   /** A live stream (`QueueTrack.is_live`). Optional, as above. */
   is_live?: boolean | null;
+  /** The web page behind the entry (`QueueTrack.page_url`, a station's
+   *  website). Optional, as above; checked again on restore. */
+  page_url?: string | null;
   // No `file_size`: the queue row looks it up instead. Manifests written while
   // it existed still carry one; it is ignored.
 }
@@ -163,6 +167,7 @@ export function buildManifest(queue: QueueTrack[], context: PlaylistContext | nu
       format: t.format,
       ...(t.media_type ? { media_type: t.media_type } : {}),
       ...(t.is_live ? { is_live: true } : {}),
+      ...(t.page_url ? { page_url: t.page_url } : {}),
       // Persisted so a **path-less** entry keeps its art across a restart —
       // that entry can have no cached thumb, because the thumb filename is
       // derived from the file URI and there is no URI to key one under (see the
@@ -224,6 +229,9 @@ export function tracksFromManifest(manifest: Manifest): QueueTrack[] {
     format: m.format ?? null,
     media_type: m.media_type === "video" || m.media_type === "audio" ? m.media_type : null,
     ...(m.is_live === true ? { is_live: true } : {}),
+    // A manifest is a file on disk: the address is checked again, as when a
+    // plugin first named it, so only an http(s) page can reach the browser.
+    ...pageUrlField(m.page_url),
     // Seeded from the entry's OWN `image_url`, never from `m.thumb`: the on-disk
     // thumbnail is resolved separately through `thumbInfo` (seeded from
     // `main_playlist_read` on restore, and from `main-playlist-thumb-ready`

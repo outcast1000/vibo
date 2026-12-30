@@ -127,6 +127,12 @@ export interface QueueTrack {
    *  Set by whoever adds the entry (`PluginTrack.is_live`). Persisted. See
    *  `utils/liveStream.ts`. */
   is_live?: boolean;
+  /** The web page behind this entry — a live station's website — when whoever
+   *  added it named one (`PluginTrack.page_url`). http(s) only (`cleanPageUrl`,
+   *  `utils/pageUrl.ts`), opened in the system browser, never in the webview.
+   *  Persisted. Surfaced for live stations only: the bar and queue-row menus,
+   *  the source panel and the failure dialogs. */
+  page_url?: string;
   // No `liked`, deliberately: a like belongs to the song, not to a queue entry.
   // Read it from the track-like store (`useTrackLike`, `TrackLikeStore.lookup`)
   // by title + artist — the one answer every surface shares.

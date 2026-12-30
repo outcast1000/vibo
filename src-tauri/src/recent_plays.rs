@@ -146,6 +146,7 @@ mod tests {
                     image_url: None,
                     media_type: None,
                     is_live: None,
+                    page_url: None,
                 })
                 .collect(),
         }
