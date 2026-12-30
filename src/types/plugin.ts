@@ -1417,6 +1417,13 @@ export interface PluginPlaybackAPI {
   playTracks(tracks: PluginTrack[], startIndex?: number, context?: PluginPlayContext): void;
   insertTrack(track: PluginTrack, position: number): void;
   insertTracks(tracks: PluginTrack[], position: number): void;
+  /** Play this track now without replacing the queue: the host inserts it
+   *  right after the playing entry and starts it, and the rest of the queue
+   *  stays as it was (what a `viboplr://play` link does). Use it for a "play
+   *  this" action on a single track — `playTrack` replaces the whole queue.
+   *  Permission `playback:control`. Feature-detect: `typeof
+   *  api.playback.playNext === "function"` (older hosts lack it). */
+  playNext?(track: PluginTrack): void;
   /** Start playing the track(s) you already know NOW, and hand the rest over
    *  when your slow work finishes — instead of making the user wait for the
    *  whole list. Use it when a play's opening track is known up front but the

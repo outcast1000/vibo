@@ -123,6 +123,7 @@ export const PERMISSION_TABLE: Record<string, PermissionCheck | null> = {
   "playback.playTracks": need("playback:control"),
   "playback.insertTrack": need("playback:control"),
   "playback.insertTracks": need("playback:control"),
+  "playback.playNext": need("playback:control"),
   "playback.playWithBackfill": need("playback:control"),
   // Ticks on the playing track's seek bar. Not playback:read — drawing on the
   // bar is a separate ask from seeing what plays (and needs that one anyway to

@@ -71,7 +71,7 @@ Each entry documents the gold standard implementation for a repeated user action
 
 - **Canonical:** `useQueue.ts` -> `playTracks()` / `enqueueTracks()` / `playNextInQueue()`
 - Enqueue adds duplicates without asking — there is no duplicate prompt; only the control API leaves them out (`skipDuplicates`). See queue.md "Duplicate Detection"
-- Callers outside the queue's own UI (plugin bridge, Cmd+K plugin results, control API) use `utils/queueOps.ts` → `playNow()` / `addToQueue()` / `playWithBackfill()`, which apply the duplicate policy uniformly — see queue.md "Duplicate Detection".
+- Callers outside the queue's own UI (plugin bridge, Cmd+K plugin results, control API) use `utils/queueOps.ts` → `playNow()` / `addToQueue()` / `playWithBackfill()` / `playNext()`, which apply the duplicate policy uniformly — see queue.md "Duplicate Detection". `playNext()` is `useQueue.insertNextAndPlay` (insert after the playing entry and start it, the queue kept — what `viboplr://play` runs); plugins reach it as `api.playback.playNext`.
 - `playTracks()` returns the **play generation** of the session it started — the token `appendToPlaySession()` needs. Ignore it for ordinary plays.
 
 ### Play / Open from a web link (`viboplr://play`, `viboplr://open`)
