@@ -1,5 +1,6 @@
 ; Registers Vibo as an "Open with" choice for the audio and video it plays
-; (`scanner::AUDIO_EXTENSIONS` / `VIDEO_EXTENSIONS`; the lists below are pinned
+; (`scanner::AUDIO_EXTENSIONS` / `VIDEO_EXTENSIONS`) and for the radio station
+; files it opens (`station_file::STATION_FILE_EXTENSIONS`; the lists below are pinned
 ; to those by `media_open::tests`). Never as the default: Tauri's own
 ; `fileAssociations` would write each `.ext`'s default value (APP_ASSOCIATE),
 ; quietly taking mp3 & co. from whatever handled them. This writes only
@@ -29,6 +30,7 @@
 !macro NSIS_HOOK_POSTINSTALL
   !insertmacro VIBO_MEDIA_CLASS "Viboplr.Audio" "Audio file"
   !insertmacro VIBO_MEDIA_CLASS "Viboplr.Video" "Video file"
+  !insertmacro VIBO_MEDIA_CLASS "Viboplr.Station" "Radio station or playlist"
   WriteRegStr SHCTX "Software\Classes\Applications\${MAINBINARYNAME}.exe" "FriendlyAppName" "${PRODUCTNAME}"
   WriteRegStr SHCTX "Software\Classes\Applications\${MAINBINARYNAME}.exe\shell\open\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" "%1"'
   WriteRegStr SHCTX "Software\Viboplr\Capabilities" "ApplicationName" "${PRODUCTNAME}"
@@ -63,6 +65,8 @@
   !insertmacro VIBO_OPEN_WITH "mkv" "Viboplr.Video"
   !insertmacro VIBO_OPEN_WITH "avi" "Viboplr.Video"
   !insertmacro VIBO_OPEN_WITH "wmv" "Viboplr.Video"
+  !insertmacro VIBO_OPEN_WITH "pls" "Viboplr.Station"
+  !insertmacro VIBO_OPEN_WITH "m3u" "Viboplr.Station"
   System::Call "shell32::SHChangeNotify(i,i,i,i) (0x08000000, 0x1000, 0, 0)"
 !macroend
 
@@ -99,8 +103,11 @@
   !insertmacro VIBO_REMOVE_OPEN_WITH "mkv" "Viboplr.Video"
   !insertmacro VIBO_REMOVE_OPEN_WITH "avi" "Viboplr.Video"
   !insertmacro VIBO_REMOVE_OPEN_WITH "wmv" "Viboplr.Video"
+  !insertmacro VIBO_REMOVE_OPEN_WITH "pls" "Viboplr.Station"
+  !insertmacro VIBO_REMOVE_OPEN_WITH "m3u" "Viboplr.Station"
     DeleteRegKey SHCTX "Software\Classes\Viboplr.Audio"
     DeleteRegKey SHCTX "Software\Classes\Viboplr.Video"
+    DeleteRegKey SHCTX "Software\Classes\Viboplr.Station"
     DeleteRegKey SHCTX "Software\Classes\Applications\${MAINBINARYNAME}.exe"
     DeleteRegValue SHCTX "Software\RegisteredApplications" "${PRODUCTNAME}"
     DeleteRegKey SHCTX "Software\Viboplr"

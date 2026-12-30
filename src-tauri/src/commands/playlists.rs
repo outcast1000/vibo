@@ -21,8 +21,9 @@ pub fn save_playlist_entries(
 pub fn load_playlist(
     path: String,
 ) -> Result<PlaylistLoadResult, String> {
-    let content = std::fs::read_to_string(&path)
+    let bytes = std::fs::read(&path)
         .map_err(|e| format!("Failed to read playlist: {}", e))?;
+    let content = crate::station_file::decode_text(&bytes);
     let playlist_path = std::path::Path::new(&path);
     let parent_dir = playlist_path.parent();
 

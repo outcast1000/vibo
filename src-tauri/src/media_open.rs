@@ -14,7 +14,9 @@
 //! `windows/media-associations.nsh` (an installer hook — Tauri's own Windows
 //! association would overwrite each extension's default handler, which is a
 //! takeover nobody asked for). Both extension lists are pinned to
-//! `scanner::AUDIO_EXTENSIONS` / `VIDEO_EXTENSIONS` by the tests below.
+//! `scanner::AUDIO_EXTENSIONS` / `VIDEO_EXTENSIONS` by the tests below, and the
+//! radio station files (`.pls` / `.m3u`) to
+//! `station_file::STATION_FILE_EXTENSIONS`; those have a stash of their own.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -53,16 +55,54 @@ pub fn take_pending_media_open(pending: tauri::State<'_, PendingMediaOpen>) -> V
     pending.take()
 }
 
+/// Nudge to call `take_pending_station_files`.
+pub const STATION_FILES_OPENED_EVENT: &str = "station-files-opened";
+
+/// `.pls` / `.m3u` files the OS asked us to open, apart from the media ones:
+/// those replace the queue, a station keeps it (`station_file.rs`). Same
+/// pull-once stash, one path per file.
+#[derive(Default)]
+pub struct PendingStationFiles(pub Mutex<Vec<String>>);
+
+impl PendingStationFiles {
+    pub fn stash(&self, paths: Vec<String>) {
+        if let Ok(mut pending) = self.0.lock() {
+            pending.extend(paths);
+        }
+    }
+
+    pub fn take(&self) -> Vec<String> {
+        self.0.lock().map(|mut p| std::mem::take(&mut *p)).unwrap_or_default()
+    }
+}
+
+#[tauri::command]
+pub fn take_pending_station_files(pending: tauri::State<'_, PendingStationFiles>) -> Vec<String> {
+    pending.take()
+}
+
 /// The media file paths in a launch argv, made absolute against `cwd` (the
 /// directory the launch came from). Windows associations launch
 /// `viboplr.exe "<path>"`, so each path is a plain argument. `argv[0]` (the
 /// executable) and flags are skipped; a `.mixtape` is not media (it has its own
 /// path, `mixtape::mixtape_path_from_argv`).
 pub fn media_paths_from_argv(argv: &[String], cwd: Option<&Path>) -> Vec<String> {
+    paths_from_argv(argv, cwd, crate::scanner::is_media_file)
+}
+
+/// The `.pls` / `.m3u` paths in a launch argv, resolved the same way. An
+/// address (`https://…/listen.pls`) is not a file.
+pub fn station_files_from_argv(argv: &[String], cwd: Option<&Path>) -> Vec<String> {
+    paths_from_argv(argv, cwd, |p| {
+        crate::station_file::is_station_file(p) && !p.to_string_lossy().contains("://")
+    })
+}
+
+fn paths_from_argv(argv: &[String], cwd: Option<&Path>, wanted: impl Fn(&Path) -> bool) -> Vec<String> {
     argv.iter()
         .skip(1)
         .filter(|a| !a.starts_with("--"))
-        .filter(|a| crate::scanner::is_media_file(Path::new(a)))
+        .filter(|a| wanted(Path::new(a)))
         .map(|a| absolute_from(a, cwd))
         .collect()
 }
@@ -86,6 +126,7 @@ pub fn absolute_from(arg: &str, cwd: Option<&Path>) -> String {
 mod tests {
     use super::*;
     use crate::scanner::{AUDIO_EXTENSIONS, VIDEO_EXTENSIONS};
+    use crate::station_file::STATION_FILE_EXTENSIONS;
 
     fn argv(args: &[&str]) -> Vec<String> {
         args.iter().map(|s| s.to_string()).collect()
@@ -134,6 +175,20 @@ mod tests {
     }
 
     #[test]
+    fn station_files_are_taken_apart_from_media() {
+        let (pls, song) = (abs("listen.PLS"), abs("song.mp3"));
+        let args = argv(&["viboplr", &pls, &song, "radio.m3u", "list.m3u8", "https://a.example/listen.pls", "viboplr://station?url=http://a/b.m3u"]);
+        assert_eq!(station_files_from_argv(&args, Some(Path::new(ABS_DIR))), vec![pls, abs("radio.m3u")]);
+        assert_eq!(media_paths_from_argv(&args, None), vec![song]);
+
+        let p = PendingStationFiles::default();
+        p.stash(vec!["/a.pls".into()]);
+        p.stash(vec!["/b.m3u".into()]);
+        assert_eq!(p.take(), vec!["/a.pls".to_string(), "/b.m3u".into()]);
+        assert!(p.take().is_empty());
+    }
+
+    #[test]
     fn stash_keeps_deliveries_apart_and_take_drains() {
         let p = PendingMediaOpen::default();
         p.stash(vec!["/a.mp3".into(), "/b.mp3".into()]);
@@ -166,6 +221,7 @@ mod tests {
         };
         assert_eq!(exts_of("Viboplr.Audio"), sorted(AUDIO_EXTENSIONS));
         assert_eq!(exts_of("Viboplr.Video"), sorted(VIDEO_EXTENSIONS));
+        assert_eq!(exts_of("Viboplr.Station"), sorted(STATION_FILE_EXTENSIONS));
         // The macOS file replaces the base list wholesale (JSON merge patch),
         // so it must carry the mixtape association too.
         assert!(assoc.iter().any(|a| a["ext"].as_array().unwrap().iter().any(|e| e == "mixtape")));
@@ -189,8 +245,9 @@ mod tests {
         };
         assert_eq!(exts_of("Viboplr.Audio"), sorted(AUDIO_EXTENSIONS));
         assert_eq!(exts_of("Viboplr.Video"), sorted(VIDEO_EXTENSIONS));
+        assert_eq!(exts_of("Viboplr.Station"), sorted(STATION_FILE_EXTENSIONS));
         // Install and uninstall must list the same extensions.
         let removed: Vec<&str> = nsh.lines().filter(|l| l.trim().starts_with("!insertmacro VIBO_REMOVE_OPEN_WITH")).collect();
-        assert_eq!(removed.len(), AUDIO_EXTENSIONS.len() + VIDEO_EXTENSIONS.len());
+        assert_eq!(removed.len(), AUDIO_EXTENSIONS.len() + VIDEO_EXTENSIONS.len() + STATION_FILE_EXTENSIONS.len());
     }
 }
