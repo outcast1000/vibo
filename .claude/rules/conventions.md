@@ -74,12 +74,22 @@ Each entry documents the gold standard implementation for a repeated user action
 - Callers outside the queue's own UI (plugin bridge, Cmd+K plugin results, control API) use `utils/queueOps.ts` → `playNow()` / `addToQueue()` / `playWithBackfill()` / `playNext()`, which apply the duplicate policy uniformly — see queue.md "Duplicate Detection". `playNext()` is `useQueue.insertNextAndPlay` (insert after the playing entry and start it, the queue kept — what `viboplr://play` runs); plugins reach it as `api.playback.playNext`.
 - `playTracks()` returns the **play generation** of the session it started — the token `appendToPlaySession()` needs. Ignore it for ordinary plays.
 
-### Play / Open from a web link (`viboplr://play`, `viboplr://open`)
+### Play / Open from a web link (`viboplr://play`, `viboplr://open`, `viboplr://station`)
 
 - **Canonical:** `utils/appLinks.ts` → `parseAppLink()` (pure, `__tests__/appLinks.test.ts`), run by App.tsx `runAppLinkRef` from `handleDeepLink`. The links behind the Community site's "Play in Vibo" / "Open in Vibo" buttons, usable by any page: `viboplr://play?title=…&artist=…[&album=…]` (songs only) and `viboplr://open?kind=artist|album&name=…[&artist=…]` (artists and albums only — there is no song open and no `enqueue` verb, by owner decision).
 - **Names, never ids.** Play resolves via `find_track_by_metadata` (library copy wins), else a metadata-only `buildExternalQueueTrack` for the stream resolvers; open goes through `navigateTo*ByName`.
 - **Nothing destructive (hard rule).** Any page can fire these, and the browser stops asking after "always allow". Play therefore runs `useQueue.insertNextAndPlay` — insert after the playing entry and start it, the rest of the queue kept — never `playTracks`. Don't add a verb that replaces, removes or writes.
+- **A station link is a host verb, not a plugin's** (`viboplr://station?url=…[&name=…]`, owner decision, issue #193): it goes to "Open a Radio Station" below. An unusable address still parses (`address: null`), so the user is told instead of the link being broadcast to plugins.
 - **Startup:** a link that launches the app waits in `pendingAppLinksRef` until the restored queue is applied (same reason as a launch-time mixtape), else the restore would replace it. `handleDeepLink` drops a repeat of the same URL only within `DEEP_LINK_REPEAT_MS` (the launch event + `getDeepLinkCurrent` double delivery) — a second click later is a real request.
+
+### Open a Radio Station (link, `.pls` / `.m3u` file, pasted address)
+
+- **Canonical:** `hooks/useStationOpener.ts` (`openAddress` / `openFile`) + the pure `utils/stationOpen.ts`. Entry points: a `viboplr://station` link, a `.pls` / `.m3u` from "Open with" (`media_open.rs`) or dropped on the window (`useFileDrop`), and Cmd/Ctrl+K's "Play this station" row, shown first for any `http(s)://` query while a plugin opens stations — nothing is fetched until it is picked.
+- **The host owns the address check and the queue, a plugin the station** (`api.playback.onOpenStation`, `contributes.stationOpener`; Live Radio). Only `http(s)` addresses up to 2048 characters go through; names are cut to one plain line. The plugin's answer is always queued as `is_live`.
+- **The queue is kept (hard rule):** `queueOps.playNext(first, rest)` — the first station plays after the current entry, a file's other stations go right behind it. Entries with the same name, or no name, are mirrors, and only the first is used (the plugin decides this). Nothing is added to favorites.
+- **A file is a station only if every entry is an `http(s)` address with no length** (`station_file.rs`; `0` and `-1` mean no length). Any other `.m3u` is a playlist and replaces the queue like Load playlist (`useQueue.loadPlaylistFile`), dropped ones included. Known edge: a Vibo-saved `.m3u` of only web tracks with no known lengths reads as stations. `.m3u8` files are not opened this way.
+- **It waits** for the restored queue *and* the first plugin load; the newest open wins. No plugin → a warning naming Live Radio with **Open Extensions**; a bad address, a file with no stream or a plugin failure → an error. The queue is untouched in all of these.
+- Accepted risk: any page can make Vibo request an address, local network included.
 
 ### Start Radio
 
