@@ -30,9 +30,11 @@ describe("useCommunityTags", () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.tags.map((t) => t.name)).toEqual(["trip-hop", "electronic"]);
     expect(result.current.noProvider).toBe(false);
-    const [opts] = fetchInfoValue.mock.calls[0] as [{ typeId: string; entity: InfoEntity; pluginId?: string }];
+    const [opts] = fetchInfoValue.mock.calls[0] as [{ typeId: string; entity: InfoEntity; pluginId?: string; cacheErrors?: boolean }];
     expect(opts.typeId).toBe("track_tags");
     expect(opts.pluginId).toBeUndefined();
+    // A failed side lookup must not blank the track page's tab for an hour.
+    expect(opts.cacheErrors).toBe(false);
     expect(opts.entity).toMatchObject({ kind: "track", name: "Teardrop", artistName: "Massive Attack" });
     // The chain calls the providers; the hook never calls one itself.
     expect(invokeInfoFetch).not.toHaveBeenCalled();
@@ -48,6 +50,13 @@ describe("useCommunityTags", () => {
     expect(result.current.loading).toBe(false);
     expect(error).not.toHaveBeenCalled();
     error.mockRestore();
+  });
+
+  it("drops entries without a name instead of crashing on any plugin's value", async () => {
+    fetchInfoValue.mockResolvedValue(ok({ tags: ["rock", { name: "  indie " }, { name: 3 }, null], artistTags: "nope" }));
+    const { result } = renderHook(() => useCommunityTags({ title: "T", artistName: "A", invokeInfoFetch }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.tags).toEqual([{ name: "indie" }]);
   });
 
   it("treats a provider that failed as having nothing, not as missing", async () => {

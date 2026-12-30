@@ -148,6 +148,27 @@ describe("fetchInfoValue", () => {
     expect(out).toMatchObject({ status: "error", source: "fetch", value: null });
   });
 
+  it("cacheErrors: false keeps a failure out of the cache and says nothing, but still caches answers", async () => {
+    const seen: Array<[string, string]> = [];
+    const off = onInfoValueChanged((key, type) => seen.push([key, type]));
+    try {
+      const { upserts } = setupBackend();
+      const failing = providerReturning({ lastfm: { status: "error", message: "rate limited" }, other: { status: "error" } });
+      const out = await fetchInfoValue({ typeId: "album_wiki", entity: album, invokeInfoFetch: failing, cacheErrors: false });
+      expect(out.status).toBe("error");
+      expect(upserts).toEqual([]);
+      expect(invoke.mock.calls.some(([cmd]) => cmd === "info_delete_value")).toBe(false);
+      expect(seen).toEqual([]);
+
+      const answering = providerReturning({ other: { status: "ok", value: { summary: "s" } } });
+      await fetchInfoValue({ typeId: "album_wiki", entity: album, invokeInfoFetch: answering, cacheErrors: false });
+      expect(upserts).toEqual([expect.objectContaining({ informationTypeId: 12, status: "ok" })]);
+      expect(seen).toEqual([[buildEntityKey(album), "album_wiki"]]);
+    } finally {
+      off();
+    }
+  });
+
   it("throws InfoFetchRequestError for an unknown type, naming the available ones", async () => {
     setupBackend();
     await expect(

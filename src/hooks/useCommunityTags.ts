@@ -25,6 +25,22 @@ interface TrackTagsValue {
   artistTags?: CommunityTagLike[];
 }
 
+/** A `track_tags` value's tag lists, keeping only entries with a name: the
+ *  value may come from any plugin (or a cache one filled), and the editors
+ *  call string methods on every name. */
+export function readTrackTags(value: unknown): TrackTagsValue | null {
+  if (!value || typeof value !== "object") return null;
+  const v = value as { tags?: unknown; artistTags?: unknown };
+  const list = (raw: unknown): CommunityTagLike[] =>
+    Array.isArray(raw)
+      ? raw
+        .map((t) => (t && typeof t === "object" ? (t as { name?: unknown }).name : null))
+        .filter((n): n is string => typeof n === "string" && n.trim() !== "")
+        .map((name) => ({ name: name.trim() }))
+      : [];
+  return { tags: list(v.tags), artistTags: list(v.artistTags) };
+}
+
 type TagLookup =
   | { kind: "value"; value: TrackTagsValue | null }
   | { kind: "no-provider" };
@@ -37,8 +53,10 @@ type TagLookup =
 async function lookUpTrackTags(invokeInfoFetch: InvokeInfoFetch, title: string, artistName: string): Promise<TagLookup> {
   const entity: InfoEntity = { kind: "track", name: title, id: 0, artistName };
   try {
-    const out = await fetchInfoValue({ typeId: "track_tags", entity, invokeInfoFetch });
-    return { kind: "value", value: out.status === "ok" ? (out.value as TrackTagsValue) : null };
+    // A provider that fails here must not blank the track page's Community
+    // Tags tab for an hour: failures stay out of the shared cache.
+    const out = await fetchInfoValue({ typeId: "track_tags", entity, invokeInfoFetch, cacheErrors: false });
+    return { kind: "value", value: out.status === "ok" ? readTrackTags(out.value) : null };
   } catch (e) {
     if (e instanceof InfoFetchRequestError) return { kind: "no-provider" };
     console.error("Failed to load community tags:", e);
