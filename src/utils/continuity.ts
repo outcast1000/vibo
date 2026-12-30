@@ -100,12 +100,10 @@ export interface ContinuityPlan {
   tracks: QueueTrack[];
   /** The entry the other device was on. */
   startIndex: number;
-  /** Where to start it: the paused position, else 0 (a playing session's
-   *  position is only as fresh as its last update — `ContinuitySession`
-   *  says it is meaningful when paused). */
+  /** Where to start playing it: the paused position, else 0 (a playing
+   *  session's position is only as fresh as its last update —
+   *  `ContinuitySession` says it is meaningful when paused). */
   seekSecs: number;
-  /** Start cued (the other device was paused) rather than playing. */
-  paused: boolean;
   /** How many entries play the very same server file. */
   serverMatched: number;
 }
@@ -128,7 +126,6 @@ export function continuityPlan(
     tracks,
     startIndex: session.index,
     seekSecs,
-    paused,
     serverMatched: tracks.filter((t) => t.path != null).length,
   };
 }
@@ -166,7 +163,7 @@ export function continuityAgo(updatedAt: number, nowSecs: number): string {
 /** The card's last line: playing / paused at, and when. */
 export function continuitySubtitle(session: ContinuitySession, plan: ContinuityPlan, nowSecs: number): string {
   const parts: string[] = [];
-  parts.push(plan.paused ? (plan.seekSecs > 0 ? `Paused at ${formatClock(plan.seekSecs)}` : "Paused") : "Was playing");
+  parts.push(session.state === "paused" ? (plan.seekSecs > 0 ? `Paused at ${formatClock(plan.seekSecs)}` : "Paused") : "Was playing");
   const n = session.entries.length;
   parts.push(`${n} ${n === 1 ? "song" : "songs"}`);
   if (Number.isFinite(session.updatedAt) && session.updatedAt > 0) parts.push(continuityAgo(session.updatedAt, nowSecs));

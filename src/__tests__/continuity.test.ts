@@ -86,9 +86,9 @@ describe("continuity sessions", () => {
     expect(plan.serverMatched).toBe(0);
   });
 
-  it("a paused session starts cued at its position; a playing one plays from the top", () => {
-    expect(continuityPlan(session(), [])).toMatchObject({ paused: true, seekSecs: 83 });
-    expect(continuityPlan(session({ state: "playing" }), [])).toMatchObject({ paused: false, seekSecs: 0 });
+  it("a paused session plays from its position; a playing one from the top", () => {
+    expect(continuityPlan(session(), []).seekSecs).toBe(83);
+    expect(continuityPlan(session({ state: "playing" }), []).seekSecs).toBe(0);
     // A position at the end would end the song at once.
     expect(continuityPlan(session({ positionSecs: 379 }), []).seekSecs).toBe(0);
     expect(continuityPlan(session({ positionSecs: Number.NaN }), []).seekSecs).toBe(0);
