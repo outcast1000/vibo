@@ -266,6 +266,12 @@ export function PluginSearchInput({
   onAction?: (actionId: string, data?: unknown) => void;
 }) {
   const [query, setQuery] = useState(seed?.text ?? value ?? "");
+  // The query the plugin last heard (submitted, seeded, pasted, or the
+  // `value` it drew the box with). A submit-only box tells the plugin about a
+  // clear only when this is non-empty: its results are filtered by it, and
+  // clearing must bring back the unfiltered list (issue #180). Typing and
+  // deleting without submitting changed nothing, so it asks nothing.
+  const [applied, setApplied] = useState(seed?.text ?? value ?? "");
   // A new seed replaces the text (previous-value-in-state form, same as the
   // stateKey resync below) — the submit itself is a side effect and fires from
   // the effect further down.
@@ -273,6 +279,7 @@ export function PluginSearchInput({
   if (seed !== undefined && prevSeedNonce !== seed.nonce) {
     setPrevSeedNonce(seed.nonce);
     setQuery(seed.text);
+    setApplied(seed.text);
   }
   const firedSeedRef = useRef<number | null>(null);
   useEffect(() => {
@@ -287,23 +294,31 @@ export function PluginSearchInput({
   // change, stash the outgoing key's text and restore the incoming key's,
   // falling back to the plugin-provided `value` (render-phase derived-state
   // adjustment; the ref writes are idempotent under a double render).
-  const stashRef = useRef<Map<string, string>>(new Map());
+  const stashRef = useRef<Map<string, { text: string; applied: string }>>(new Map());
   const [prevKey, setPrevKey] = useState(stateKey);
   if (prevKey !== stateKey) {
-    if (prevKey !== undefined) stashRef.current.set(prevKey, query);
+    if (prevKey !== undefined) stashRef.current.set(prevKey, { text: query, applied });
     setPrevKey(stateKey);
-    setQuery((stateKey !== undefined ? stashRef.current.get(stateKey) : undefined) ?? value ?? "");
+    const restored = stateKey !== undefined ? stashRef.current.get(stateKey) : undefined;
+    setQuery(restored?.text ?? value ?? "");
+    setApplied(restored?.applied ?? value ?? "");
   }
   // A search button makes the input submit-only: changes never fire the action,
-  // only Enter or an explicit button click do.
+  // only Enter or an explicit button click do — except a clear (×, Escape,
+  // deleting the text) while a query is applied, which resets the results.
   const submitOnlyEffective = submitOnly || !!buttonLabel;
   const handleChange = useCallback((q: string) => {
     setQuery(q);
     if (!submitOnlyEffective) {
+      setApplied(q);
       onAction?.(action, { query: q });
+    } else if (!q.trim() && applied.trim()) {
+      setApplied("");
+      onAction?.(action, { query: "" });
     }
-  }, [action, onAction, submitOnlyEffective]);
+  }, [action, onAction, submitOnlyEffective, applied]);
   const handleSubmit = useCallback(() => {
+    setApplied(query);
     onAction?.(action, { query });
   }, [action, query, onAction]);
   // Paste-and-submit: fill the input from the clipboard and fire the action in
@@ -315,6 +330,7 @@ export function PluginSearchInput({
         const pasted = (text ?? "").trim();
         if (!pasted) return;
         setQuery(pasted);
+        setApplied(pasted);
         onAction?.(action, { query: pasted });
       })
       .catch((e) => console.error("Failed to read clipboard text:", e));
