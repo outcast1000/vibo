@@ -61,7 +61,7 @@ function mount(fromHints: Track[] | Error, opts: { live?: boolean } = {}) {
 }
 
 const seed = { title: "Nimerudi", artistName: "Goat, MC Yallah", coverPath: null };
-const hints: RadioHints = { seedArtists: ["Goat", "MC Yallah"], similarArtists: ["Gnoomes"], tags: ["psychedelic"] };
+const hints: RadioHints = { seedArtists: ["Goat", "MC Yallah"], similarArtists: ["Gnoomes"], tags: ["psychedelic"], missing: [] };
 
 describe("startRadio from hints", () => {
   it("builds the station from the hints and opens it with the seed, as a switch", async () => {
@@ -92,11 +92,40 @@ describe("startRadio from hints", () => {
   });
 
   it("doesn't ask the backend when the providers knew nothing", async () => {
-    gatherRadioHints.mockResolvedValue({ seedArtists: [], similarArtists: [], tags: [] });
+    gatherRadioHints.mockResolvedValue({ seedArtists: [], similarArtists: [], tags: [], missing: [] });
     const { startRadio, notify } = mount([]);
     expect(await startRadio(seed)).toBeNull();
     expect(vi.mocked(invoke)).not.toHaveBeenCalledWith("build_radio_from_hints", expect.anything());
     expect(notify).toHaveBeenCalledWith(expect.stringContaining("nothing like"), { kind: "warning" });
+  });
+
+  it("names the missing sources when nothing matched and nobody could be asked", async () => {
+    gatherRadioHints.mockResolvedValue({ seedArtists: ["Goat", "MC Yallah"], similarArtists: [], tags: [], missing: ["track_tags", "similar_artists"] });
+    const { startRadio, notify } = mount([]);
+    expect(await startRadio(seed)).toBeNull();
+    expect(notify).toHaveBeenCalledWith(
+      "Couldn't start radio — nothing like \"Nimerudi\" is in your library (no source for similar artists or tags is installed).",
+      { kind: "warning" },
+    );
+  });
+
+  it("says a station that landed was built without tags", async () => {
+    gatherRadioHints.mockResolvedValue({ ...hints, tags: [], missing: ["track_tags"] });
+    const station = Array.from({ length: 12 }, (_, i) => libTrack(i + 1, `T${i}`));
+    const { startRadio, notify } = mount(station);
+    expect(await startRadio(seed)).toBe(13);
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith("Radio from similar artists only — no tag source installed.");
+  });
+
+  it("folds the missing source into the small-station toast instead of raising two", async () => {
+    gatherRadioHints.mockResolvedValue({ ...hints, tags: [], missing: ["track_tags"] });
+    const { startRadio, notify } = mount([libTrack(1, "T1"), libTrack(2, "T2")]);
+    expect(await startRadio(seed)).toBe(3);
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith(
+      "Radio: only found 3 tracks similar to \"Nimerudi\". Radio from similar artists only — no tag source installed.",
+    );
   });
 
   it("reports a failed build as an error", async () => {

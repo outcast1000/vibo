@@ -60,6 +60,7 @@ function renderModal(
 afterEach(() => {
   cleanup();
   invoke.mockClear();
+  invoke.mockImplementation(defaultInvoke);
   saveSongLyrics.mockClear();
   clearSongLyrics.mockClear();
   readLocalLyrics.mockClear();
@@ -320,8 +321,13 @@ describe("BulkEditModal", () => {
   });
 
   it("some files failing still reports the change on Close, and nothing is written twice", async () => {
-    invoke.mockImplementationOnce(async (cmd: string) => (cmd === "get_tag_counts_for_tracks" ? [] : null));
-    invoke.mockImplementationOnce(async () => ["/m/A.flac: read-only"]);
+    // Keyed by command, not call order: the modal also asks other things
+    // (the community tag lookup) in between.
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "get_tag_counts_for_tracks") return [];
+      if (cmd === "bulk_update_tracks") return ["/m/A.flac: read-only"];
+      return null;
+    });
     const onSave = renderModal([track(1, "A")]);
     fireEvent.change(screen.getByLabelText("Album"), { target: { value: "New LP" } });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
@@ -329,5 +335,6 @@ describe("BulkEditModal", () => {
     expect((screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ albumChanged: true, newAlbum: "New LP" }));
+    expect(invoke.mock.calls.filter(([cmd]) => cmd === "bulk_update_tracks")).toHaveLength(1);
   });
 });

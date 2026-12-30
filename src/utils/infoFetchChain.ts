@@ -145,6 +145,11 @@ export interface FetchChainOpts {
    *  one type, and readers keep whichever the map met last. Defaults to
    *  `providers`. */
   allProviders?: Array<[string, number]>;
+  /** `false`: a walk that ends in an error writes nothing — no error row, no
+   *  stale-row cleanup. For a side lookup (tag suggestions) whose failure must
+   *  not blank the detail page's tab for `ERROR_TTL`. Answers (`ok`,
+   *  `not_found`) are cached either way. Default `true`. */
+  cacheErrors?: boolean;
 }
 
 /** A provider the walk asked that came back with an error (or threw). */
@@ -191,6 +196,7 @@ export async function fetchInfoThroughChain(
 ): Promise<{ result: InfoFetchResult; usedIntegerId: number; failures: InfoFetchFailure[]; answeredBy: InfoFetchProvider | null }> {
   const { typeId, providers, entity, entityKey, invokeInfoFetch, pluginNames, onProgress } = opts;
   const allProviders = opts.allProviders ?? providers;
+  const cacheErrors = opts.cacheErrors ?? true;
   let usedIntegerId = providers[0]?.[1] ?? 0;
   let usedPluginId: string | null = providers[0]?.[0] ?? null;
   const steps: FetchProgressEntry[] = [];
@@ -240,6 +246,10 @@ export async function fetchInfoThroughChain(
       usedPluginId = fallback.pluginId;
     }
 
+    if (result.status === "error" && !cacheErrors) {
+      return { result, usedIntegerId, failures, answeredBy: null };
+    }
+
     await invoke("info_upsert_value", {
       informationTypeId: usedIntegerId,
       entityKey,
@@ -271,7 +281,7 @@ export async function fetchInfoThroughChain(
     return { result, usedIntegerId, failures, answeredBy };
   } catch (e) {
     console.error(`Info fetch chain for "${typeId}" (${entityKey}) failed:`, e);
-    await invoke("info_upsert_value", {
+    if (cacheErrors) await invoke("info_upsert_value", {
       informationTypeId: usedIntegerId,
       entityKey,
       value: "{}",
@@ -317,6 +327,8 @@ export interface FetchInfoValueOpts {
   force?: boolean;
   invokeInfoFetch: InvokeInfoFetch;
   pluginNames?: Map<string, string>;
+  /** See `FetchChainOpts.cacheErrors`. Default `true`. */
+  cacheErrors?: boolean;
 }
 
 export interface FetchInfoValueOutcome {
@@ -527,7 +539,7 @@ export async function saveOwnInfoValue(opts: { pluginId: string; typeId: string;
  * failure comes back as `status: "error"`.
  */
 export async function fetchInfoValue(opts: FetchInfoValueOpts): Promise<FetchInfoValueOutcome> {
-  const { typeId, entity, pluginId: targetPlugin, force, invokeInfoFetch, pluginNames } = opts;
+  const { typeId, entity, pluginId: targetPlugin, force, invokeInfoFetch, pluginNames, cacheErrors = true } = opts;
   const entityKey = buildEntityKey(entity);
   const types = await invoke<InfoTypeRow[]>("info_get_types_for_entity", { entity: entity.kind });
   const row = types.find(([id]) => id === typeId);
@@ -561,13 +573,13 @@ export async function fetchInfoValue(opts: FetchInfoValueOpts): Promise<FetchInf
     throw new InfoFetchRequestError(`no providers registered for "${typeId}" — is the plugin enabled?`);
   }
   const { result, failures, answeredBy } = await fetchInfoThroughChain({
-    typeId, providers: chain, allProviders: providers, entity, entityKey, invokeInfoFetch, pluginNames,
+    typeId, providers: chain, allProviders: providers, entity, entityKey, invokeInfoFetch, pluginNames, cacheErrors,
   });
   // A plugin or the control API changed what this entity shows — tell any open
   // detail page / Now Playing view, which otherwise re-reads only when its
   // entity changes. (The pages' own walks don't announce: they render what
-  // they fetched themselves.)
-  emitInfoValueChanged(entityKey, typeId);
+  // they fetched themselves.) A failure kept out of the cache changed nothing.
+  if (cacheErrors || result.status !== "error") emitInfoValueChanged(entityKey, typeId);
   return {
     typeId,
     name,

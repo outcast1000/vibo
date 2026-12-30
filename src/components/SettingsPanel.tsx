@@ -1625,7 +1625,7 @@ interface SettingsPanelProps {
   autoContinueWeights: AutoContinueWeights;
   onAdjustAutoContinueWeight: (key: keyof AutoContinueWeights, value: number) => void;
   onResetAutoContinueWeights: () => void;
-  /** Plugins that answer `api.playback.onAutoContinue` (e.g. Last.fm). */
+  /** Plugins that answer `api.playback.onAutoContinue`. */
   autoContinueProviders: Array<{ pluginId: string; name: string }>;
   /** "Keep in bar" pins for the playback bars' advanced audio controls. */
   playerBarPins: PlayerBarPins;
@@ -2430,7 +2430,7 @@ export function SettingsPanel({
                           // over from a removed provider stays movable, or it
                           // could never be brought back to 0.
                           const noProvider = key === "similar" && autoContinueProviders.length === 0;
-                          const rowLabel = key === "similar" && !noProvider ? `Similar · ${providerNames}` : label;
+                          const rowLabel = key !== "similar" ? label : noProvider ? "Similar · no plugin installed" : `Similar · ${providerNames}`;
                           return (
                             <Fragment key={key}>
                               <label className="settings-description" htmlFor={`ac-weight-${key}`}>{rowLabel}</label>
@@ -2452,7 +2452,7 @@ export function SettingsPanel({
                       <span className="settings-description">
                         {autoContinueProviders.length > 0
                           ? `"Similar" asks ${providerNames} for a song like the one playing, which may not be in your library. With no library, or nothing of the right format, auto-continue asks them anyway.`
-                          : "Install a plugin such as Last.fm to let auto-continue suggest songs that aren't in your library."}
+                          : "No installed plugin suggests similar songs, so \"Similar\" has nobody to ask and auto-continue picks from your library only. A plugin that suggests songs turns it on."}
                       </span>
                       <div>
                         <button className="ds-btn ds-btn--ghost ds-btn--sm" onClick={onResetAutoContinueWeights}>Reset to defaults</button>

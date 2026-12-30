@@ -6,13 +6,41 @@
 // answers `track_tags` / `similar_artists` serves it and the values land in
 // the cache the detail pages read. See conventions.md "Start Radio".
 import type { InfoEntity } from "../types/informationTypes";
-import { fetchInfoValue, type InvokeInfoFetch } from "./infoFetchChain";
+import { fetchInfoValue, InfoFetchRequestError, type InvokeInfoFetch } from "./infoFetchChain";
+
+/** The info types radio asks for hints. */
+export type RadioHintType = "track_tags" | "similar_artists";
 
 export interface RadioHints {
   /** The seed's credit, split: "Goat, MC Yallah" → ["Goat", "MC Yallah"]. */
   seedArtists: string[];
   similarArtists: string[];
   tags: string[];
+  /** The hint types no enabled plugin provides — nobody was asked, so the
+   *  station was built without them (empty when every type had a provider,
+   *  whatever they answered). */
+  missing: RadioHintType[];
+}
+
+/** "no source for similar artists or tags is installed" — what the toasts say
+ *  is missing, for the types `missing` lists. Empty for none. */
+/** What a station that DID land says about the hints it was built without:
+ *  "Radio from similar artists only — no tag source installed". `null` when
+ *  nothing was missing. */
+export function partialStationNote(missing: RadioHintType[]): string | null {
+  const noTags = missing.includes("track_tags");
+  const noSimilar = missing.includes("similar_artists");
+  if (noTags && noSimilar) return "Radio from the credited artists only — no source for similar artists or tags is installed.";
+  if (noTags) return "Radio from similar artists only — no tag source installed.";
+  if (noSimilar) return "Radio from tags only — no similar-artist source installed.";
+  return null;
+}
+
+export function missingHintSources(missing: RadioHintType[]): string {
+  const names = (["similar_artists", "track_tags"] as const)
+    .filter((t) => missing.includes(t))
+    .map((t) => (t === "track_tags" ? "tags" : "similar artists"));
+  return names.length === 0 ? "" : `no source for ${names.join(" or ")} is installed`;
 }
 
 /** How long the hint lookups may take, all together. Radio waits on them with
@@ -82,14 +110,16 @@ interface GatherOpts {
   deadlineMs?: number;
 }
 
-/** One info value through the chain, `null` for anything but an answer — a
- *  type nobody registered (no provider installed) included. */
-async function infoValue(opts: GatherOpts, typeId: string, entity: InfoEntity): Promise<unknown> {
+/** One info value through the chain, `null` for anything but an answer. A
+ *  type nobody registered (no provider installed) is noted in `missing`. */
+async function infoValue(opts: GatherOpts, typeId: RadioHintType, entity: InfoEntity, missing: Set<RadioHintType>): Promise<unknown> {
   try {
     const out = await fetchInfoValue({ typeId, entity, invokeInfoFetch: opts.invokeInfoFetch, pluginNames: opts.pluginNames });
     return out.status === "ok" ? out.value : null;
   } catch (e) {
-    console.error(`Failed to fetch ${typeId} for a radio station:`, e);
+    // Refused before anyone was asked: no enabled plugin provides the type.
+    if (e instanceof InfoFetchRequestError) missing.add(typeId);
+    else console.error(`Failed to fetch ${typeId} for a radio station:`, e);
     return null;
   }
 }
@@ -98,7 +128,8 @@ async function infoValue(opts: GatherOpts, typeId: string, entity: InfoEntity): 
  *  providers answered by the deadline. Never rejects. */
 export async function gatherRadioHints(opts: GatherOpts): Promise<RadioHints> {
   const seedArtists = splitArtistCredit(opts.artistName);
-  if (seedArtists.length === 0) return { seedArtists, similarArtists: [], tags: [] };
+  if (seedArtists.length === 0) return { seedArtists, similarArtists: [], tags: [], missing: [] };
+  const missing = new Set<RadioHintType>();
 
   const late = Symbol("late");
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -115,9 +146,9 @@ export async function gatherRadioHints(opts: GatherOpts): Promise<RadioHints> {
   const tagsP = byDeadline((async () => {
     const entity = (artistName: string): InfoEntity => ({ kind: "track", name: opts.title, id: 0, artistName });
     const whole = opts.artistName!.trim();
-    let tags = tagsFromTrackTags(await infoValue(opts, "track_tags", entity(whole)));
-    if (tags.length === 0 && seedArtists[0] !== whole) {
-      tags = tagsFromTrackTags(await infoValue(opts, "track_tags", entity(seedArtists[0])));
+    let tags = tagsFromTrackTags(await infoValue(opts, "track_tags", entity(whole), missing));
+    if (tags.length === 0 && seedArtists[0] !== whole && !missing.has("track_tags")) {
+      tags = tagsFromTrackTags(await infoValue(opts, "track_tags", entity(seedArtists[0]), missing));
     }
     return tags;
   })());
@@ -125,7 +156,7 @@ export async function gatherRadioHints(opts: GatherOpts): Promise<RadioHints> {
   // a credit split where it shouldn't have been still gets its real lookup.
   const lookups = uniqueNames([opts.artistName!, ...seedArtists]).slice(0, MAX_SIMILAR_LOOKUPS);
   const similarP = Promise.all(lookups.map((name) =>
-    byDeadline(infoValue(opts, "similar_artists", { kind: "artist", name, id: 0 }).then(artistsFromSimilar))));
+    byDeadline(infoValue(opts, "similar_artists", { kind: "artist", name, id: 0 }, missing).then(artistsFromSimilar))));
 
   try {
     const [tags, similar] = await Promise.all([tagsP, similarP]);
@@ -141,6 +172,7 @@ export async function gatherRadioHints(opts: GatherOpts): Promise<RadioHints> {
       seedArtists,
       similarArtists: uniqueNames(interleaved).filter((n) => !credited.has(n.toLocaleLowerCase())).slice(0, MAX_SIMILAR_ARTISTS),
       tags: uniqueNames(tags ?? []).slice(0, MAX_TAGS),
+      missing: (["track_tags", "similar_artists"] as const).filter((t) => missing.has(t)),
     };
   } finally {
     clearTimeout(timer);

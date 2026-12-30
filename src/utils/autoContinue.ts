@@ -29,7 +29,7 @@ export interface AutoContinueWeights {
   sameTag: number;
   mostPlayed: number;
   liked: number;
-  /** "Similar (plugins)": ask the auto-continue plugins (Last.fm) for a song
+  /** "Similar (plugins)": ask the auto-continue plugins for a song
    *  like the current one. Default 0 — plugins are otherwise only asked when
    *  the library has nothing to offer. */
   similar: number;
