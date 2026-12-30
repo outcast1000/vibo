@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { isMixtapePath } from "../hooks/useFileDrop";
+import { isMixtapePath, isStationFilePath } from "../hooks/useFileDrop";
 
 // A dropped .mixtape is played by App; the queue's file-drop path must skip it,
 // or it reports "No playable media found" over the mixtape that is starting.
@@ -13,5 +13,13 @@ describe("isMixtapePath", () => {
     expect(isMixtapePath("/Music/song.mp3")).toBe(false);
     expect(isMixtapePath("/Music/song.mixtape.mp3")).toBe(false);
     expect(isMixtapePath("/Music/mixtape")).toBe(false);
+  });
+});
+
+describe("isStationFilePath", () => {
+  it("takes .pls and .m3u, not .m3u8", () => {
+    expect(isStationFilePath("/a/listen.PLS")).toBe(true);
+    expect(isStationFilePath("C:\\radio.m3u")).toBe(true);
+    expect(isStationFilePath("/a/list.m3u8")).toBe(false);
   });
 });

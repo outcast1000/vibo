@@ -183,6 +183,9 @@ export interface SearchAllResults {
 }
 
 export type SearchResultItem =
+  // The query is a web address and a plugin opens stations: always the first
+  // row. Nothing is fetched until it is picked.
+  | { kind: "play-station"; url: string }
   | { kind: "artist"; data: Artist }
   | { kind: "album"; data: Album }
   | { kind: "track"; data: Track }

@@ -1,0 +1,164 @@
+// Radio stations opened from outside the app: links, .pls / .m3u files, pasted
+// addresses. The queue is only ever touched through `playStations` (insert) or,
+// for an .m3u of songs, `loadPlaylistFile`.
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { renderHook, act, cleanup } from "@testing-library/react";
+import type { PluginTrack, StationAddress } from "../types/plugin";
+
+const invoke = vi.fn();
+vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
+let nudge: (() => void) | null = null;
+vi.mock("../utils/tauriEvents", () => ({
+  subscribe: (event: string, handler: () => void) => {
+    if (event === "station-files-opened") nudge = handler;
+    return () => {};
+  },
+}));
+
+import { OPENING_NOTICE_MS, useStationOpener } from "../hooks/useStationOpener";
+import { MAX_OPENED_STATIONS, openedStations } from "../utils/stationOpen";
+
+const at = (url: string): StationAddress => ({ url, name: null });
+const track = (url: string): PluginTrack => ({ path: url, title: url, is_live: true });
+const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+function setup({ restored = true, pluginsReady = true } = {}) {
+  const restoreAppliedRef = { current: restored };
+  const fns = {
+    askPlugin: vi.fn(async (a: StationAddress[]): Promise<PluginTrack[] | null> => a.map((x) => track(x.url))),
+    playStations: vi.fn(),
+    loadPlaylistFile: vi.fn(async () => 2),
+    onOpenExtensions: vi.fn(),
+    notify: vi.fn(),
+  };
+  const hook = renderHook(
+    (p: { pluginsReady: boolean }) => useStationOpener({ ...fns, ...p, restoreAppliedRef }),
+    { initialProps: { pluginsReady } },
+  );
+  return { ...fns, ...hook, restoreAppliedRef };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  invoke.mockReset();
+  invoke.mockResolvedValue([]);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe("useStationOpener", () => {
+  it("a link that launches the app waits for the queue and the plugins", async () => {
+    const h = setup({ restored: false, pluginsReady: false });
+    act(() => h.result.current.openAddress(at("http://a/1")));
+    h.restoreAppliedRef.current = true;
+    act(() => h.result.current.onRestoreApplied());
+    await settle();
+    expect(h.askPlugin).not.toHaveBeenCalled();
+    h.rerender({ pluginsReady: true });
+    await settle();
+    expect(h.playStations).toHaveBeenCalledExactlyOnceWith([track("http://a/1")]);
+  });
+
+  it("plugins ready first: waits for the restore", async () => {
+    const h = setup({ restored: false });
+    act(() => h.result.current.openAddress(at("http://a/1")));
+    await settle();
+    expect(h.askPlugin).not.toHaveBeenCalled();
+    h.restoreAppliedRef.current = true;
+    act(() => h.result.current.onRestoreApplied());
+    await settle();
+    expect(h.playStations).toHaveBeenCalledTimes(1);
+  });
+
+  it("says Live Radio is needed when no plugin opens stations", async () => {
+    const h = setup();
+    h.askPlugin.mockResolvedValue(null);
+    act(() => h.result.current.openAddress(at("http://a/1")));
+    await settle();
+    const [message, options] = h.notify.mock.calls[0];
+    expect(message).toContain("Live Radio");
+    options.action.run();
+    expect(h.onOpenExtensions).toHaveBeenCalled();
+    expect(h.playStations).not.toHaveBeenCalled();
+  });
+
+  it("reports a bad address, an empty answer and a failure, and plays nothing", async () => {
+    const h = setup();
+    act(() => h.result.current.openAddress(null));
+    await settle();
+    expect(h.askPlugin).not.toHaveBeenCalled();
+    h.askPlugin.mockResolvedValueOnce([]);
+    act(() => h.result.current.openAddress(at("http://a/1")));
+    await settle();
+    h.askPlugin.mockRejectedValueOnce(new Error("no stream address in the playlist file"));
+    act(() => h.result.current.openAddress(at("http://a/2")));
+    await settle();
+    expect(h.notify.mock.calls.map((c) => c[1].kind)).toEqual(["error", "error", "error"]);
+    expect(h.notify.mock.calls[2][0]).toContain("no stream address");
+    expect(h.playStations).not.toHaveBeenCalled();
+  });
+
+  it("opens a station file with its usable entries", async () => {
+    const h = setup();
+    invoke.mockResolvedValue({ kind: "stations", entries: [{ url: "http://a/1", name: "One" }, { url: "ftp://x", name: null }] });
+    act(() => h.result.current.openFile("/a.pls"));
+    await settle();
+    expect(h.askPlugin).toHaveBeenCalledWith([{ url: "http://a/1", name: "One" }]);
+    expect(h.loadPlaylistFile).not.toHaveBeenCalled();
+  });
+
+  it("opens an .m3u of songs as a playlist, without asking any plugin", async () => {
+    const h = setup();
+    invoke.mockResolvedValue({ kind: "playlist" });
+    act(() => h.result.current.openFile("/a.m3u"));
+    await settle();
+    expect(h.loadPlaylistFile).toHaveBeenCalledWith("/a.m3u");
+    expect(h.askPlugin).not.toHaveBeenCalled();
+  });
+
+  it("a file naming no stream is an error", async () => {
+    const h = setup();
+    invoke.mockResolvedValue({ kind: "stations", entries: [] });
+    act(() => h.result.current.openFile("/a.pls"));
+    await settle();
+    expect(h.notify.mock.calls[0][1].kind).toBe("error");
+    expect(h.askPlugin).not.toHaveBeenCalled();
+  });
+
+  it("takes files the OS opened from the backend stash", async () => {
+    const h = setup();
+    invoke.mockImplementation(async (cmd: string) =>
+      cmd === "take_pending_station_files" ? ["/a.pls"] : { kind: "stations", entries: [{ url: "http://a/1", name: null }] });
+    act(() => nudge?.());
+    await settle();
+    expect(invoke).toHaveBeenCalledWith("read_station_file", { path: "/a.pls" });
+    expect(h.playStations).toHaveBeenCalledTimes(1);
+  });
+
+  it("the newest open wins, and a slow one says it is running", async () => {
+    const h = setup();
+    let finish: (t: PluginTrack[]) => void = () => {};
+    h.askPlugin.mockImplementationOnce(() => new Promise((r) => { finish = r; }));
+    act(() => h.result.current.openAddress(at("http://slow/1")));
+    await act(async () => { await vi.advanceTimersByTimeAsync(OPENING_NOTICE_MS); });
+    expect(h.notify).toHaveBeenCalledExactlyOnceWith("Opening the station…");
+    act(() => h.result.current.openAddress(at("http://fast/1")));
+    await settle();
+    finish([track("http://slow/1")]);
+    await settle();
+    expect(h.playStations).toHaveBeenCalledExactlyOnceWith([track("http://fast/1")]);
+  });
+});
+
+describe("openedStations", () => {
+  it("keeps http(s) entries only, always live, capped", () => {
+    expect(openedStations([{ path: "http://a/1", title: "A", is_live: false }, { path: "file:///x", title: "X" }, null]))
+      .toEqual([{ path: "http://a/1", title: "A", is_live: true }]);
+    expect(openedStations("nope")).toEqual([]);
+    expect(openedStations(Array.from({ length: 60 }, (_, i) => track(`http://a/${i}`)))).toHaveLength(MAX_OPENED_STATIONS);
+  });
+});

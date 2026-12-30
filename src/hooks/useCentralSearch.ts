@@ -12,6 +12,7 @@ import {
   type SearchableViewOffer,
 } from "../utils/centralSearchPlugins";
 
+import { stationUrl } from "../utils/stationOpen";
 import { useAssignRef } from "./useLatestRef";
 import type { SearchLikeDeps } from "../utils/searchLikes";
 import { useSearchLikeHandlers } from "./useSearchLikeHandlers";
@@ -49,6 +50,9 @@ interface UseCentralSearchOptions {
    *  row after the catalogs, which opens the view holding the query. */
   searchableViews?: SearchableViewOffer[];
   onOpenPluginView?: (pluginId: string, viewId: string, query: string) => void;
+  /** Play the radio station at a pasted address. Absent when no active plugin
+   *  opens stations: the row isn't offered then. */
+  onPlayStation?: (url: string) => void;
   /** Canonical like handlers (`useLikeActions`). Optional so the hook can
    *  mount without them; the dropdown then renders no hearts. */
   likeActions?: SearchLikeDeps;
@@ -89,6 +93,7 @@ export function useCentralSearch({
   onOpenPluginArtist,
   searchableViews = NO_VIEWS,
   onOpenPluginView,
+  onPlayStation,
   likeActions,
   onDone,
 }: UseCentralSearchOptions) {
@@ -193,8 +198,10 @@ export function useCentralSearch({
   // search), then the plugin sections. One flat list so a single highlight index
   // drives the whole dropdown; the sections and the selectable items come from
   // the same walk so their indices can't drift apart.
+  const offeredStation = isOpen && onPlayStation ? stationUrl(query) : null;
   const { items, pluginSections } = useMemo(() => {
     const libraryItems: SearchResultItem[] = [];
+    if (offeredStation) libraryItems.push({ kind: "play-station", url: offeredStation });
     for (const t of results.tracks) libraryItems.push({ kind: "track", data: t });
     for (const a of results.albums) libraryItems.push({ kind: "album", data: a });
     for (const a of results.artists) libraryItems.push({ kind: "artist", data: a });
@@ -212,7 +219,7 @@ export function useCentralSearch({
       searchableViews,
     );
     return { items: [...libraryItems, ...selectable], pluginSections: sections };
-  }, [results, isOpen, searchProviders, searchableViews, providerStates]);
+  }, [results, isOpen, searchProviders, searchableViews, providerStates, offeredStation]);
 
   // Running a provider replaces its selectable offer row with an unselectable
   // spinner, so the list can shrink under the highlight — and a highlight past
@@ -243,6 +250,10 @@ export function useCentralSearch({
           break;
         case "album":
           onNavigateToAlbum(item.data.id, item.data.artist_id);
+          break;
+        // A station is played, never queued for later: Cmd+Enter plays it too.
+        case "play-station":
+          onPlayStation?.(item.url);
           break;
         case "plugin-run":
           runProvider(item.providerKey);
@@ -278,6 +289,7 @@ export function useCentralSearch({
       onOpenPluginAlbum,
       onOpenPluginArtist,
       onOpenPluginView,
+      onPlayStation,
     ],
   );
 

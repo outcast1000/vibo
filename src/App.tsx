@@ -94,6 +94,7 @@ import { Toasts } from "./components/Toasts";
 import { useLibrary } from "./hooks/useLibrary";
 import { useEventListeners, type ResyncProgress } from "./hooks/useEventListeners";
 import { useFileDrop, isMixtapePath } from "./hooks/useFileDrop";
+import { useStationOpener } from "./hooks/useStationOpener";
 import { useOpenedMediaFiles } from "./hooks/useOpenedMediaFiles";
 import { droppedToQueueTrack, type DroppedTrack } from "./utils/droppedMedia";
 import { useImageCache } from "./hooks/useImageCache";
@@ -156,7 +157,7 @@ import { useLikeActions } from "./hooks/useLikeActions";
 import { useControlApi } from "./hooks/useControlApi";
 import { useCollectionActions } from "./hooks/useCollectionActions";
 import { useContextMenuActions } from "./hooks/useContextMenuActions";
-import type { PluginTrack, PluginBadge, PluginPlayContext, ReplaceTrackFileRequest, ReplaceTrackFileResult, RowMenuAction, TrackRowItem, PluginSidebarItem } from "./types/plugin";
+import type { PluginTrack, PluginBadge, PluginPlayContext, ReplaceTrackFileRequest, ReplaceTrackFileResult, RowMenuAction, StationAddress, TrackRowItem, PluginSidebarItem } from "./types/plugin";
 import { ReplaceTrackFileModal } from "./components/ReplaceTrackFileModal";
 import { isTrackBeingReplaced, type StagedReplacement } from "./utils/replaceTrackFile";
 import { HOST_SEARCH_ACTION } from "./types/plugin";
@@ -1897,7 +1898,12 @@ function App() {
   );
   const openPluginViewRef = useRef<((pluginId: string, viewId: string, query?: string) => void) | null>(null);
 
+  // Filled by useStationOpener, declared further down.
+  const openStationAddressRef = useRef<((address: StationAddress) => void) | null>(null);
   const centralSearch = useCentralSearch({
+    onPlayStation: plugins.canOpenStations
+      ? (url) => openStationAddressRef.current?.({ url, name: null })
+      : undefined,
     onDone: () => searchInputRef.current?.blur(),
     searchableViews,
     onOpenPluginView: (pluginId, viewId, query) => openPluginViewRef.current?.(pluginId, viewId, query),
@@ -2708,8 +2714,30 @@ function App() {
     onShowMenu: (state) => showNativeMenuRef.current?.(state),
   });
 
+  // Radio stations from outside the app: a viboplr://station link, a .pls /
+  // .m3u opened or dropped, an address pasted into Cmd+K (utils/stationOpen.ts).
+  const stationOpener = useStationOpener({
+    restoreAppliedRef,
+    pluginsReady: plugins.pluginsLoaded,
+    askPlugin: plugins.openStation,
+    playStations: (stations) => {
+      const [first, ...rest] = stations.map(pluginTrackToQueueTrack);
+      queueOps.playNext(queueOpsDeps, first, rest);
+    },
+    loadPlaylistFile: queueHook.loadPlaylistFile,
+    onOpenExtensions: () => {
+      // The page exists only in the main window.
+      if (mini.miniModeRef.current) mini.toggleMiniMode();
+      library.setView("extensions");
+      library.clearDetailSelection();
+    },
+    notify,
+  });
+  useAssignRef(openStationAddressRef, stationOpener.openAddress);
+
   // Drag files/folders from the OS file manager into the app to enqueue them.
   const { isDragging: fileDragOver } = useFileDrop({
+    openStationFile: stationOpener.openFile,
     enqueue: queueHook.enqueueTracks,
     expandQueue: () => {
       if (queueCollapsed) setQueueCollapsed(false); // persistence: usePersistedSetting
@@ -3594,6 +3622,10 @@ function App() {
   // — run earlier, the restore would replace what it queued.
   const pendingAppLinksRef = useRef<AppLink[]>([]);
   const runAppLinkRef = useLatestRef(async (link: AppLink) => {
+    if (link.verb === "station") {
+      stationOpener.openAddress(link.address);
+      return;
+    }
     if (link.verb === "open") {
       // The page exists only in the main window (same as mini search's picks).
       if (mini.miniModeRef.current) mini.toggleMiniMode();
@@ -4004,6 +4036,8 @@ function App() {
       if (dropped) playMixtapeFile(dropped);
       // ...and for audio/video files the app was launched to open.
       openedMedia.onRestoreApplied();
+      // ...and for station files, or a station waiting on the plugins.
+      stationOpener.onRestoreApplied();
       // ...and for a play/open link that launched the app.
       for (const link of pendingAppLinksRef.current.splice(0)) {
         runAppLinkRef.current(link).catch((e) => console.error("Failed to follow a viboplr link:", e));

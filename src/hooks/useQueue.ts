@@ -993,7 +993,8 @@ export function useQueue(
 
   /** Insert after the playing entry and start it, keeping the rest of the
    *  queue — the "Play" a `viboplr://play` link runs (utils/appLinks.ts). An
-   *  empty queue (index -1) puts it at 0. Returns the entry it inserted. */
+   *  empty queue (index -1) puts it at 0. `after` is queued right behind it.
+   *  Returns the entry it started. */
   /** A play the user started without replacing the queue (insertNextAndPlay,
    *  playLibraryTrackInQueue) is still "another play": a switch still loading
    *  would replace the queue when it lands and cut off the track just chosen,
@@ -1004,13 +1005,14 @@ export function useQueue(
     if (current && current.play.mode === "switch") endLoadingPlay(current.play, { kind: "nothing" });
   }
 
-  function insertNextAndPlay(track: Track | QueueTrack): QueueTrack {
+  function insertNextAndPlay(track: Track | QueueTrack, after: QueueTrack[] = []): QueueTrack {
     dropPendingSwitch();
-    const [unique] = withUniqueKeys(toQueueTracks([track]));
+    const inserted = withUniqueKeys(toQueueTracks([track, ...after]));
+    const [unique] = inserted;
     const at = Math.min(queueIndexRef.current + 1, queueRef.current.length);
     setQueue(prev => {
       const next = [...prev];
-      next.splice(at, 0, unique);
+      next.splice(at, 0, ...inserted);
       return next;
     });
     setQueueIndex(at);
@@ -1055,6 +1057,13 @@ export function useQueue(
       onOpenMixtape?.(filePath);
       return;
     }
+    await loadPlaylistFile(filePath);
+  }
+
+  /** Play an `.m3u` / `.m3u8` from disk in place of the queue: the picker above
+   *  and a song `.m3u` opened or dropped from the file manager. Resolves with
+   *  how many entries it holds (0: nothing was played). */
+  async function loadPlaylistFile(filePath: string): Promise<number> {
     const result = await invoke<PlaylistLoadResult>("load_playlist", { path: filePath });
     trackTelemetry("playlist_loaded", { format: filePath.endsWith(".m3u8") ? "m3u8" : "m3u" });
     if (result.entries.length > 0) {
@@ -1074,6 +1083,7 @@ export function useQueue(
       // history and gets a Latest play card like any other.
       playTracks(tracks, 0, { name: result.playlist_name });
     }
+    return result.entries.length;
   }
 
   return {
@@ -1088,7 +1098,7 @@ export function useQueue(
     removeFromQueue, removeMultiple, removeAndAdvance, updateTrackMetadata, refreshFromLibrary, patchTrackFormat, rewritePathPrefix, replaceTrackPath, moveInQueue, moveMultiple, moveToTop, moveToBottom, clearQueue,
     toggleQueueMode, randomizeQueue, playNextInQueue, addToQueue, addToQueueAndPlay, insertNextAndPlay, playLibraryTrackInQueue,
     peekNext, advanceIndex, reconcileLibraryIds,
-    playlistContext, setPlaylistContext, savePlaylist, loadPlaylist,
+    playlistContext, setPlaylistContext, savePlaylist, loadPlaylist, loadPlaylistFile,
     thumbInfo, seedThumbInfo, flushNow,
   };
 }

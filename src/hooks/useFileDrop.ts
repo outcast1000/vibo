@@ -15,7 +15,15 @@ export function isMixtapePath(path: string): boolean {
   return /\.mixtape$/i.test(path);
 }
 
+/** A radio station's `.pls` / `.m3u`, or an `.m3u` of songs (useStationOpener
+ * tells them apart). Not media either. */
+export function isStationFilePath(path: string): boolean {
+  return /\.(pls|m3u)$/i.test(path);
+}
+
 interface UseFileDropDeps {
+  /** Open a dropped `.pls` / `.m3u` (useStationOpener.openFile). */
+  openStationFile: (path: string) => void;
   /** useQueue.enqueueTracks. */
   enqueue: (tracks: QueueTrack[]) => { added: number };
   /** Reveal the queue so the just-added tracks are visible. */
@@ -86,7 +94,9 @@ export function useFileDrop(deps: UseFileDropDeps) {
         // A dropped mixtape is App's to play; without this filter the same drop
         // also reached `resolve_dropped_paths`, found no media in it and raised
         // "No playable media found" over the mixtape that was starting.
-        const paths = e.payload.paths.filter((p) => !isMixtapePath(p));
+        const paths = e.payload.paths.filter((p) => !isMixtapePath(p) && !isStationFilePath(p));
+        const stationFile = e.payload.paths.find(isStationFilePath);
+        if (stationFile) depsRef.current.openStationFile(stationFile);
         if (paths.length > 0) void handleDrop(paths);
       }, target),
     );

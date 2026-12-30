@@ -50,7 +50,7 @@ export interface QueueOpsDeps {
   /** usePlayActions.playWithBackfill. */
   playWithBackfill: (opts: BackfillOpts) => Promise<QueueTrack[]>;
   /** useQueue.insertNextAndPlay. */
-  insertNextAndPlay: (track: QueueTrack) => QueueTrack;
+  insertNextAndPlay: (track: QueueTrack, after?: QueueTrack[]) => QueueTrack;
 }
 
 export type AddToQueueOutcome = EnqueueOutcome;
@@ -66,9 +66,10 @@ export function playNow(
 
 /** Start one track now without taking the queue away: it goes in right after
  *  the playing entry and plays, and the rest of the queue stays as it was.
- *  The same insert a `viboplr://play` link runs. Returns the queued copy. */
-export function playNext(deps: QueueOpsDeps, track: QueueTrack): QueueTrack {
-  return deps.insertNextAndPlay(track);
+ *  The same insert a `viboplr://play` link runs. `after` goes in right behind
+ *  it (a file listing several stations). Returns the queued copy. */
+export function playNext(deps: QueueOpsDeps, track: QueueTrack, after: QueueTrack[] = []): QueueTrack {
+  return deps.insertNextAndPlay(track, after);
 }
 
 function absolutePosition(position: QueuePosition, queueIndex: number): number | undefined {
