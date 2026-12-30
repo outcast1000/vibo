@@ -102,7 +102,8 @@ export interface ContinuityPlan {
   startIndex: number;
   /** Where to start playing it: the paused position, else 0 (a playing
    *  session's position is only as fresh as its last update —
-   *  `ContinuitySession` says it is meaningful when paused). */
+   *  `ContinuitySession` says it is meaningful when paused). Also 0 when the
+   *  entry's length is unknown or the position is at its end. */
   seekSecs: number;
   /** How many entries play the very same server file. */
   serverMatched: number;
@@ -120,8 +121,9 @@ export function continuityPlan(
   const pos = Number(session.positionSecs);
   const dur = tracks[session.index].duration_secs;
   let seekSecs = paused && Number.isFinite(pos) && pos > 0 ? pos : 0;
-  // A position at (or past) the end would only end the song at once.
-  if (dur != null && seekSecs >= dur - 1) seekSecs = 0;
+  // A position at (or past) the end would only end the song at once — and
+  // with no known length that can't be ruled out, so it plays from the top.
+  if (dur == null || seekSecs >= dur - 1) seekSecs = 0;
   return {
     tracks,
     startIndex: session.index,

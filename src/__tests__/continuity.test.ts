@@ -91,6 +91,8 @@ describe("continuity sessions", () => {
     expect(continuityPlan(session({ state: "playing" }), []).seekSecs).toBe(0);
     // A position at the end would end the song at once.
     expect(continuityPlan(session({ positionSecs: 379 }), []).seekSecs).toBe(0);
+    // No known length: a position past the end can't be ruled out.
+    expect(continuityPlan(session({ index: 2 }), []).seekSecs).toBe(0);
     expect(continuityPlan(session({ positionSecs: Number.NaN }), []).seekSecs).toBe(0);
   });
 
