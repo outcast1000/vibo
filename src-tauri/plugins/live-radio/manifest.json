@@ -1,7 +1,7 @@
 {
   "id": "live-radio",
   "name": "Live Radio",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "author": "Vibo",
   "description": "Internet radio: tens of thousands of stations from the Radio Browser community directory, what each one is playing now, stations found by the song or artist they play, suggestions from your library's genres, your favorites, stations of your own, and a list of the songs you heard.",
   "minAppVersion": "1.0.128",
@@ -22,13 +22,13 @@
     "library:write"
   ],
   "permissionReasons": {
-    "network:*.api.radio-browser.info": "Search the Radio Browser directory, keep your stations up to date from it, look up an address you add, and count a play there (it ranks stations by that)",
+    "network:*.api.radio-browser.info": "Search the Radio Browser directory, keep your stations up to date from it, look up an address you add or open, and count a play there (it ranks stations by that)",
     "network:radio.viboplr.com": "See what stations play now and played lately, find stations by a song or artist, and tell songs from ads and show names (only station ids, the titles the playing station sends, and your searches are sent)",
     "library:read": "Suggest stations in the genres your library is tagged with (the tags stay on this computer; only a genre's name is searched for)",
     "playback:control": "Play the station you picked",
     "playback:read": "Keep the list of songs your stations played",
     "system:open": "Open a station's website in your browser when you choose Visit website",
-    "network:*": "Read a station's playlist file (.pls or .m3u) when you add one by its address",
+    "network:*": "Read a station's playlist file (.pls or .m3u) when you add or open one by its address",
     "library:write": "Save a playlist you make from what your stations played (it changes nothing else in your library)"
   },
   "viewHeader": {
@@ -84,6 +84,9 @@
         "description": "The songs your favorite and most listened stations played lately."
       }
     ],
+    "stationOpener": {
+      "name": "Live Radio"
+    },
     "searchProviders": [
       {
         "id": "stations",
