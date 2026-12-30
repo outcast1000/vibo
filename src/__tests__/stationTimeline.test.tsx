@@ -97,18 +97,18 @@ describe("the timeline", () => {
     let t = hearSeconds(title(openTimeline(T0), "Air - One"), 180);
     t = hearSeconds(title(t, "Moby - Two"), 60);
     expect(entrySpan(t.entries[0], t.heard)).toEqual({ right: 60 * TIMELINE_PX_PER_SEC, width: 180 * TIMELINE_PX_PER_SEC });
-    // 40 px a minute: a 600 px bar shows 15 minutes, a 1200 px one 30.
-    expect(15 * 60 * TIMELINE_PX_PER_SEC).toBeCloseTo(600);
+    // 80 px a minute: a 600 px bar shows 7.5 minutes, a 1200 px one 15.
+    expect(7.5 * 60 * TIMELINE_PX_PER_SEC).toBeCloseTo(600);
     const narrow = layoutTimeline(t, 600, 76);
     const wide = layoutTimeline(t, 1200, 76);
     expect(narrow.blocks.map((b) => b.width)).toEqual(wide.blocks.map((b) => b.width));
   });
 
   it("slides a block off whole, its hidden part where the label starts", () => {
-    // Air ends 14 heard minutes ago (560 px) and is 2 minutes (80 px) long:
+    // Air ends 7 heard minutes ago (560 px) and is 1 minute (80 px) long:
     // 40 px of it are past a 600 px bar's left edge.
-    let t = hearSeconds(title(openTimeline(T0), "Air - One"), 120);
-    t = hearSeconds(title(t, "Moby - Two"), 14 * 60);
+    let t = hearSeconds(title(openTimeline(T0), "Air - One"), 60);
+    t = hearSeconds(title(t, "Moby - Two"), 7 * 60);
     const { blocks, earlier, room } = layoutTimeline(t, 600, 76);
     expect(earlier).toEqual([]);
     expect(room).toBe(600);
@@ -118,10 +118,10 @@ describe("the timeline", () => {
   });
 
   it("moves what left the bar to the earlier list, newest first, and makes room for the chip", () => {
-    let t = hearSeconds(title(openTimeline(T0), "Air - One"), 60);
-    t = hearSeconds(title(t, "The Morning Show"), 60);
-    t = hearSeconds(title(t, "Portishead - Roads"), 90);
-    t = hearSeconds(title(t, "Moby - Two"), 760);
+    let t = hearSeconds(title(openTimeline(T0), "Air - One"), 30);
+    t = hearSeconds(title(t, "The Morning Show"), 30);
+    t = hearSeconds(title(t, "Portishead - Roads"), 45);
+    t = hearSeconds(title(t, "Moby - Two"), 380);
     // Air is wholly past the 600 px edge, so the 76 px chip shows; the show
     // ends under the chip; Roads (60 px) ends right of it, 42⅔ px hidden.
     const { blocks, earlier, room } = layoutTimeline(t, 600, 76);
@@ -134,7 +134,7 @@ describe("the timeline", () => {
   });
 
   it("never moves the title on the air off the bar", () => {
-    const t = hearSeconds(title(openTimeline(T0), "Air - One"), 3600);
+    const t = hearSeconds(title(openTimeline(T0), "Air - One"), 1800);
     const { blocks, earlier } = layoutTimeline(t, 600, 76);
     expect(earlier).toEqual([]);
     expect(blocks[0]).toMatchObject({ right: 0, width: 2400, hidden: 1800 });
@@ -396,11 +396,11 @@ describe("the earlier chip", () => {
 });
 
 describe("what a block says about its song", () => {
-  // Wide blocks for both titles: 300 heard seconds (200 px) each.
+  // Wide blocks for both titles: 150 heard seconds (200 px) each.
   const timeline = () => {
-    let t = hearSeconds(title(openTimeline(T0), "Air - One"), 300);
-    t = hearSeconds(title(t, "The Morning Show"), 300);
-    return hearSeconds(title(t, "Moby - Two"), 300);
+    let t = hearSeconds(title(openTimeline(T0), "Air - One"), 150);
+    t = hearSeconds(title(t, "The Morning Show"), 150);
+    return hearSeconds(title(t, "Moby - Two"), 150);
   };
   const likes = (entries: [string, string, number][]) => {
     const store = new TrackLikeStore();

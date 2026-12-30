@@ -19,9 +19,9 @@ import { subscribeStreamVerdicts } from "./streamVerdicts";
 
 /** The bar's scale: a block is as wide as the time it was heard, at this many
  *  pixels a second, in every bar — so a wider bar shows more of the past, not
- *  wider songs (issue #177). 40 px a minute keeps the old look on a ~600 px
- *  bar, which used to cover 15 minutes whatever its width. */
-export const TIMELINE_PX_PER_SEC = 40 / 60;
+ *  wider songs (issue #177). At 80 px a minute a 600 px bar shows 7.5 minutes
+ *  and a 1200 px one 15. */
+export const TIMELINE_PX_PER_SEC = 80 / 60;
 
 /** How long an entry is kept after it ended, in heard seconds, for the
  *  "earlier" menu (owner decision, 2026-12-29). */
