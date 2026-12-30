@@ -17,6 +17,17 @@ fn untrimmed_norm_segment(s: Option<&str>) -> String {
     strip_diacritics(&s.unwrap_or("").to_lowercase())
 }
 
+/// One track like an outside source hands over, by name
+/// ([`Database::import_track_likes`]). `liked` is 1 or -1; `updated_at` is
+/// when it was set, unix seconds, when the source knows it.
+#[derive(Debug, Clone)]
+pub struct TrackLikeImport {
+    pub title: String,
+    pub artist_name: Option<String>,
+    pub liked: i32,
+    pub updated_at: Option<i64>,
+}
+
 /// Build the canonical entity_key for a given kind from raw metadata parts.
 /// - track:  `track:{artist}:{title}`
 /// - artist: `artist:{name}`
@@ -342,10 +353,48 @@ impl Database {
     /// rows actually applied. `liked == 0` rows are skipped (the store never
     /// holds neutral rows — a real export can't contain them).
     pub fn import_likes_rows(&self, rows: &[LikeExportRow]) -> SqlResult<usize> {
+        let marked: Vec<(&LikeExportRow, bool)> = rows.iter().map(|r| (r, false)).collect();
+        self.merge_like_rows(&marked)
+    }
+
+    /// Track likes from an outside source — a plugin's `setTrackLikesBatch`, the
+    /// control API's `POST /v1/likes/import` — through the same merge as
+    /// [`import_likes_rows`]. An item with an `updated_at` is applied when it is
+    /// newer than the song's stored rating. One without is stamped `now`, and
+    /// with `undated_fills_gaps` it is only *added* — it never replaces a rating
+    /// the song already has, since an import of unknown date can't be newer
+    /// than the user's own like (and a re-run then applies nothing). Without
+    /// the flag (the plugin path) `now` wins like any newer change. Returns
+    /// the number of rows applied.
+    pub fn import_track_likes(&self, items: &[TrackLikeImport], now: i64, undated_fills_gaps: bool) -> SqlResult<usize> {
+        let rows: Vec<(LikeExportRow, bool)> = items
+            .iter()
+            .map(|t| {
+                let row = LikeExportRow {
+                    kind: "track".to_string(),
+                    entity_key: build_entity_key("track", &t.title, t.artist_name.as_deref()),
+                    liked: t.liked,
+                    metadata: Some(
+                        serde_json::json!({ "title": t.title, "name": t.title, "artist_name": t.artist_name })
+                            .to_string(),
+                    ),
+                    updated_at: t.updated_at.unwrap_or(now),
+                };
+                (row, undated_fills_gaps && t.updated_at.is_none())
+            })
+            .collect();
+        let marked: Vec<(&LikeExportRow, bool)> = rows.iter().map(|(r, gap)| (r, *gap)).collect();
+        self.merge_like_rows(&marked)
+    }
+
+    /// The merge behind both imports. A row marked `true` only fills a gap
+    /// (inserted when the entity has no rating, else left alone); the rest
+    /// apply when strictly newer.
+    fn merge_like_rows(&self, rows: &[(&LikeExportRow, bool)]) -> SqlResult<usize> {
         let mut applied = 0usize;
         {
             let conn = self.conn.lock().unwrap();
-            let mut stmt = conn.prepare(
+            let mut newer = conn.prepare(
                 "INSERT INTO entity_likes (kind, entity_key, liked, metadata, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT(kind, entity_key) DO UPDATE SET
@@ -354,10 +403,16 @@ impl Database {
                    updated_at = excluded.updated_at
                  WHERE excluded.updated_at > entity_likes.updated_at",
             )?;
-            for row in rows {
+            let mut gap = conn.prepare(
+                "INSERT INTO entity_likes (kind, entity_key, liked, metadata, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(kind, entity_key) DO NOTHING",
+            )?;
+            for (row, fills_gap) in rows {
                 if row.liked == 0 {
                     continue;
                 }
+                let stmt = if *fills_gap { &mut gap } else { &mut newer };
                 let changed = stmt.execute(params![
                     row.kind, row.entity_key, row.liked, row.metadata, row.updated_at
                 ])?;
@@ -373,7 +428,7 @@ impl Database {
         // (best-effort — a like whose entity isn't in this library just stays in
         // the durable store, exactly like a like set before a scan).
         self.reconcile_track_likes_from_entity_likes()?;
-        for row in rows {
+        for (row, _) in rows {
             if row.liked == 0 || !matches!(row.kind.as_str(), "artist" | "album" | "tag") {
                 continue;
             }

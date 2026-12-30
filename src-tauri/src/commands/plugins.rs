@@ -393,27 +393,16 @@ pub fn plugin_set_track_likes_batch(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    let rows: Vec<LikeExportRow> = tracks
+    let items: Vec<crate::db::likes::TrackLikeImport> = tracks
         .into_iter()
-        .map(|t| {
-            let entity_key =
-                crate::db::likes::build_entity_key("track", &t.title, t.artist_name.as_deref());
-            let metadata = serde_json::json!({
-                "title": t.title,
-                "name": t.title,
-                "artist_name": t.artist_name,
-            })
-            .to_string();
-            LikeExportRow {
-                kind: "track".to_string(),
-                entity_key,
-                liked: t.liked,
-                metadata: Some(metadata),
-                updated_at: t.updated_at.unwrap_or(now_ts),
-            }
+        .map(|t| crate::db::likes::TrackLikeImport {
+            title: t.title,
+            artist_name: t.artist_name,
+            liked: t.liked,
+            updated_at: t.updated_at,
         })
         .collect();
-    let applied = state.db.import_likes_rows(&rows).map_err(|e| e.to_string())?;
+    let applied = state.db.import_track_likes(&items, now_ts, false).map_err(|e| e.to_string())?;
     let _ = app.emit("entity-likes-changed", serde_json::json!({ "kind": "bulk" }));
     Ok(applied)
 }
