@@ -22,7 +22,7 @@ interface Deps {
   /** The first plugin load is done: only then is "no plugin opens stations"
    *  an answer. */
   pluginsReady: boolean;
-  /** Changes when the user starts a play or presses Stop
+  /** Changes when the user starts or resumes a play, or presses Stop
    *  (`usePlayback.userActMark`): what was opened before that is dropped. */
   userActMark: () => number;
   /** `usePlugins.openStation`: null when no active plugin opens stations. */
@@ -30,8 +30,9 @@ interface Deps {
   /** Insert after the playing entry and start the first; the rest of the queue
    *  stays (`queueOps.playNext`). */
   playStations: (stations: PluginTrack[]) => void;
-  /** `useQueue.loadPlaylistFile`; resolves with how many entries it played. */
-  loadPlaylistFile: (path: string) => Promise<number>;
+  /** `useQueue.loadPlaylistFile`; resolves with how many entries it played,
+   *  null when `stillWanted` turned it down. */
+  loadPlaylistFile: (path: string, stillWanted: () => boolean) => Promise<number | null>;
   onOpenExtensions: () => void;
   notify: Notify;
 }
@@ -48,6 +49,13 @@ function fileStem(path: string): string {
   return (path.split(/[\\/]/).pop() ?? path).replace(/\.[^.]+$/, "");
 }
 
+/** When something was asked for: its place among the opens, and
+ *  `userActMark` at that moment — not when its files were finally read. */
+interface Ticket {
+  seq: number;
+  mark: number;
+}
+
 /** What the files hold: every station in them, else the first playlist of songs. */
 async function readFiles(paths: string[]): Promise<{ addresses: StationAddress[]; playlist: string | null; skipped: number }> {
   const files = await Promise.all(paths.map((path) => invoke<StationFile>("read_station_file", { path })));
@@ -55,8 +63,10 @@ async function readFiles(paths: string[]): Promise<{ addresses: StationAddress[]
     if (file.kind !== "stations") return [];
     // The plugin takes unnamed entries for mirrors of one station, which holds
     // within a file, not across several: there the file's name tells them apart.
-    const fallback = paths.length > 1 ? fileStem(paths[i]) : null;
-    return stationAddresses(file.entries.map((e) => ({ url: e.url, name: e.name || fallback })));
+    // Not beside a named entry: there an unnamed one is a mirror of it.
+    const addresses = stationAddresses(file.entries);
+    if (paths.length === 1 || addresses.some((a) => a.name)) return addresses;
+    return addresses.map((a) => ({ ...a, name: fileStem(paths[i]) }));
   });
   const playlists = paths.filter((_, i) => files[i].kind === "playlist");
   if (addresses.length > 0) return { addresses, playlist: null, skipped: playlists.length };
@@ -72,14 +82,22 @@ async function readFiles(paths: string[]): Promise<{ addresses: StationAddress[]
  */
 export function useStationOpener(deps: Deps) {
   const depsRef = useLatestRef(deps);
-  const waitingRef = useRef<{ request: OpenRequest; mark: number } | null>(null);
+  const waitingRef = useRef<{ request: OpenRequest; ticket: Ticket } | null>(null);
   const seqRef = useRef(0);
+  // The files the OS opened whose stations haven't landed yet: a later delivery
+  // of the same Explorer selection joins them instead of replacing them.
+  const openingFilesRef = useRef<{ paths: string[]; ticket: Ticket } | null>(null);
   const pluginWaitersRef = useRef<Array<() => void>>([]);
 
-  const run = useCallback(async (request: OpenRequest, mark: number) => {
+  const takeTicket = useCallback(
+    (): Ticket => ({ seq: ++seqRef.current, mark: depsRef.current.userActMark() }),
+    [depsRef],
+  );
+
+  const run = useCallback(async (request: OpenRequest, ticket: Ticket) => {
     const { askPlugin, playStations, loadPlaylistFile, onOpenExtensions, notify, userActMark } = depsRef.current;
-    const seq = ++seqRef.current;
-    const superseded = () => seq !== seqRef.current || mark !== userActMark();
+    const superseded = () => ticket.seq !== seqRef.current || ticket.mark !== userActMark();
+    if (superseded()) return;
     let notice: ReturnType<typeof setTimeout> | undefined;
     try {
       let addresses: StationAddress[];
@@ -90,7 +108,7 @@ export function useStationOpener(deps: Deps) {
           notify(`${read.skipped} playlist file${read.skipped > 1 ? "s were" : " was"} skipped: one playlist opens at a time, and not together with stations`, { kind: "warning" });
         }
         if (read.playlist) {
-          if (await loadPlaylistFile(read.playlist) === 0) notify("That playlist is empty", { kind: "warning" });
+          if (await loadPlaylistFile(read.playlist, () => !superseded()) === 0) notify("That playlist is empty", { kind: "warning" });
           return;
         }
         addresses = read.addresses;
@@ -126,6 +144,7 @@ export function useStationOpener(deps: Deps) {
       notify(`Couldn't open the ${what}${reason ? `: ${reason}` : ""}`, { kind: "error" });
     } finally {
       clearTimeout(notice);
+      if (openingFilesRef.current?.ticket === ticket && !superseded()) openingFilesRef.current = null;
     }
   }, [depsRef]);
 
@@ -133,40 +152,52 @@ export function useStationOpener(deps: Deps) {
     if (!depsRef.current.restoreAppliedRef.current) return;
     const waiting = waitingRef.current;
     waitingRef.current = null;
-    if (waiting) void run(waiting.request, waiting.mark);
+    if (waiting) void run(waiting.request, waiting.ticket);
   }, [depsRef, run]);
 
   const open = useCallback((request: OpenRequest) => {
-    waitingRef.current = { request, mark: depsRef.current.userActMark() };
+    waitingRef.current = { request, ticket: takeTicket() };
     flush();
-  }, [depsRef, flush]);
+  }, [takeTicket, flush]);
 
   const openAddress = useCallback((address: StationAddress | null) => open({ from: "address", address }), [open]);
   const openFiles = useCallback((paths: string[]) => open({ from: "files", paths }), [open]);
 
   // Files from "Open with": the backend stash is the single consumption point,
   // the event a nudge (media_open.rs).
-  const takeOpenedFiles = useCallback(async () => {
+  const takeOpenedFiles = useCallback(async (ticket: Ticket) => {
+    let taken: string[] = [];
     try {
-      const paths = await invoke<string[]>("take_pending_station_files");
-      if (paths?.length) openFiles(paths);
+      taken = (await invoke<string[]>("take_pending_station_files")) ?? [];
     } catch (e) {
       console.error("Failed to take the opened station files:", e);
     }
-  }, [openFiles]);
+    if (ticket.mark !== depsRef.current.userActMark()) return;
+    const paths = [...new Set([...(openingFilesRef.current?.paths ?? []), ...taken])];
+    if (paths.length === 0) return;
+    openingFilesRef.current = { paths, ticket };
+    void run({ from: "files", paths }, ticket);
+  }, [depsRef, run]);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let last: Ticket | null = null;
     const unsubscribe = subscribe("station-files-opened", () => {
-      if (!depsRef.current.restoreAppliedRef.current) return; // taken after restore
+      const { restoreAppliedRef, userActMark } = depsRef.current;
+      if (!restoreAppliedRef.current) return; // taken after restore
+      // Something else was opened, played or stopped since the last delivery:
+      // its files are done with, and this one starts over.
+      if (!last || last.seq !== seqRef.current || last.mark !== userActMark()) openingFilesRef.current = null;
+      const ticket = takeTicket();
+      last = ticket;
       clearTimeout(timer);
-      timer = setTimeout(() => void takeOpenedFiles(), FILES_COALESCE_MS);
+      timer = setTimeout(() => void takeOpenedFiles(ticket), FILES_COALESCE_MS);
     });
     return () => {
       clearTimeout(timer);
       unsubscribe();
     };
-  }, [depsRef, takeOpenedFiles]);
+  }, [depsRef, takeTicket, takeOpenedFiles]);
 
   const { pluginsReady } = deps;
   useEffect(() => {
@@ -175,8 +206,11 @@ export function useStationOpener(deps: Deps) {
 
   const onRestoreApplied = useCallback(() => {
     flush();
-    void takeOpenedFiles();
-  }, [flush, takeOpenedFiles]);
+    // No new place in the order: with no file waiting, a link just flushed
+    // must stay the newest.
+    const ticket: Ticket = { seq: seqRef.current, mark: depsRef.current.userActMark() };
+    void takeOpenedFiles(ticket);
+  }, [depsRef, flush, takeOpenedFiles]);
 
   return { openAddress, openFiles, onRestoreApplied };
 }

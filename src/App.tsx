@@ -2569,7 +2569,10 @@ function App() {
     // Guarded append — a backfill continues a play the user already made.
     // See useQueue.appendToPlaySession.
     appendToPlaySession: queueHook.appendToPlaySession,
-    beginLoadingPlay: queueHook.beginLoadingPlay,
+    beginLoadingPlay: (info) => {
+      playback.noteUserAct();
+      return queueHook.beginLoadingPlay(info);
+    },
     isLoadingPlayLive: queueHook.isLoadingPlayLive,
     endLoadingPlay: queueHook.endLoadingPlay,
     setPlaylistContext: queueHook.setPlaylistContext,

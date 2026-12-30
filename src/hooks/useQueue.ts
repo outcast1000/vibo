@@ -1062,9 +1062,11 @@ export function useQueue(
 
   /** Play an `.m3u` / `.m3u8` from disk in place of the queue: the picker above
    *  and a song `.m3u` opened or dropped from the file manager. Resolves with
-   *  how many entries it holds (0: nothing was played). */
-  async function loadPlaylistFile(filePath: string): Promise<number> {
+   *  how many entries it holds (0: nothing was played), or null when
+   *  `stillWanted` says no once the file is read: the queue is then left alone. */
+  async function loadPlaylistFile(filePath: string, stillWanted?: () => boolean): Promise<number | null> {
     const result = await invoke<PlaylistLoadResult>("load_playlist", { path: filePath });
+    if (stillWanted && !stillWanted()) return null;
     trackTelemetry("playlist_loaded", { format: filePath.endsWith(".m3u8") ? "m3u8" : "m3u" });
     if (result.entries.length > 0) {
       const tracks = result.entries.map((e: PlaylistEntry) =>

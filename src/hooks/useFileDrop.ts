@@ -99,7 +99,7 @@ export function useFileDrop(deps: UseFileDropDeps) {
         // files), an .m3u would replace the queue the songs are being added to.
         const stationFiles = e.payload.paths.filter(isStationFilePath);
         if (paths.length > 0) void handleDrop(paths);
-        else if (stationFiles.length > 0) depsRef.current.openStationFiles(stationFiles);
+        else if (stationFiles.length > 0 && stationFiles.length === e.payload.paths.length) depsRef.current.openStationFiles(stationFiles);
       }, target),
     );
   }, []);

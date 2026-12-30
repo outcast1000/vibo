@@ -27,7 +27,7 @@ function setup({ restored = true, pluginsReady = true } = {}) {
   const fns = {
     askPlugin: vi.fn(async (a: StationAddress[]): Promise<PluginTrack[] | null> => a.map((x) => track(x.url))),
     playStations: vi.fn(),
-    loadPlaylistFile: vi.fn(async () => 2),
+    loadPlaylistFile: vi.fn(async (_path: string, _wanted: () => boolean): Promise<number | null> => 2),
     onOpenExtensions: vi.fn(),
     notify: vi.fn(),
     userActMark: vi.fn(() => 0),
@@ -117,7 +117,7 @@ describe("useStationOpener", () => {
     invoke.mockResolvedValue({ kind: "playlist" });
     act(() => h.result.current.openFiles(["/a.m3u"]));
     await settle();
-    expect(h.loadPlaylistFile).toHaveBeenCalledWith("/a.m3u");
+    expect(h.loadPlaylistFile).toHaveBeenCalledWith("/a.m3u", expect.any(Function));
     expect(h.askPlugin).not.toHaveBeenCalled();
   });
 
@@ -126,7 +126,7 @@ describe("useStationOpener", () => {
     invoke.mockResolvedValue({ kind: "playlist" });
     act(() => h.result.current.openFiles(["/a.m3u"]));
     await settle();
-    expect(h.loadPlaylistFile).toHaveBeenCalledWith("/a.m3u");
+    expect(h.loadPlaylistFile).toHaveBeenCalledWith("/a.m3u", expect.any(Function));
   });
 
   it("several files: every station in one lookup, unnamed ones named by their file", async () => {
@@ -157,6 +157,62 @@ describe("useStationOpener", () => {
     await settle();
     expect(h.playStations).not.toHaveBeenCalled();
     expect(h.notify).not.toHaveBeenCalled();
+  });
+
+  it("an unnamed entry beside a named one stays its mirror, with several files too", async () => {
+    const h = setup();
+    invoke.mockImplementation(async (_cmd: string, { path }: { path: string }) => ({
+      kind: "stations", entries: [{ url: `http://x${path}/1`, name: "Jazz" }, { url: `http://x${path}/2`, name: null }],
+    }));
+    act(() => h.result.current.openFiles(["/a.pls", "/b.pls"]));
+    await settle();
+    expect(h.askPlugin.mock.calls[0][0].map((a) => a.name)).toEqual(["Jazz", null, "Jazz", null]);
+  });
+
+  it("a playlist still being read is dropped when the user plays something", async () => {
+    const h = setup();
+    invoke.mockResolvedValue({ kind: "playlist" });
+    act(() => h.result.current.openFiles(["/a.m3u"]));
+    await settle();
+    const stillWanted = h.loadPlaylistFile.mock.calls[0][1];
+    expect(stillWanted()).toBe(true);
+    h.userActMark.mockReturnValue(1);
+    expect(stillWanted()).toBe(false);
+  });
+
+  /** The OS stash: each nudge delivers the next batch. */
+  function osFiles(...batches: string[][]) {
+    invoke.mockImplementation(async (cmd: string, args?: { path: string }) =>
+      cmd === "take_pending_station_files"
+        ? batches.shift() ?? []
+        : { kind: "stations", entries: [{ url: `http://x${args!.path}`, name: args!.path }] });
+  }
+  const coalesce = () => act(async () => { await vi.advanceTimersByTimeAsync(FILES_COALESCE_MS); });
+
+  it("a late Explorer delivery joins the files still being looked up", async () => {
+    const h = setup();
+    osFiles(["/a.pls"], ["/b.pls"]);
+    let finish: (t: PluginTrack[]) => void = () => {};
+    h.askPlugin.mockImplementationOnce(() => new Promise((r) => { finish = r; }));
+    act(() => nudge?.());
+    await coalesce();
+    act(() => nudge?.());
+    finish([track("http://x/a.pls")]);
+    await coalesce();
+    expect(h.playStations).toHaveBeenCalledExactlyOnceWith([track("http://x/a.pls"), track("http://x/b.pls")]);
+  });
+
+  it("Stop, or a newer link, while waiting for the rest of a delivery drops it", async () => {
+    const h = setup();
+    osFiles(["/a.pls"], ["/b.pls"]);
+    act(() => nudge?.());
+    h.userActMark.mockReturnValue(1);
+    await coalesce();
+    expect(h.askPlugin).not.toHaveBeenCalled();
+    act(() => nudge?.());
+    act(() => h.result.current.openAddress(at("http://link/1")));
+    await coalesce();
+    expect(h.playStations).toHaveBeenCalledExactlyOnceWith([track("http://link/1")]);
   });
 
   it("a file naming no stream is an error", async () => {
