@@ -13,7 +13,7 @@ var DEFAULT_SERVER = "de1.api.radio-browser.info";
 var SERVER_LIST_URL = "https://all.api.radio-browser.info/json/servers";
 // Radio Browser asks every client for "AppName/version". scripts/bump.sh keeps
 // VERSION in step with manifest.json, and a test checks it.
-var VERSION = "0.12.0";
+var VERSION = "0.13.0";
 var USER_AGENT = "Vibo-LiveRadio/" + VERSION;
 var TIMEOUT_MS = 12000;
 var PAGE = 60;
@@ -170,6 +170,7 @@ function toStation(row) {
   var name = trim(row.name);
   if (!name || !isHttp(url)) return null;
   var favicon = trim(row.favicon);
+  var homepage = trim(row.homepage);
   var codec = trim(row.codec);
   return {
     id: trim(row.stationuuid) || url,
@@ -177,6 +178,10 @@ function toStation(row) {
     name: name,
     url: url,
     image: isHttp(favicon) ? favicon : null,
+    // The station's own website. Stable, so it is saved with favorites and
+    // recents (a directory field, see DIRECTORY_FIELDS) and passed to Vibo as
+    // the queue entry's page_url.
+    homepage: isHttp(homepage) ? homepage : null,
     country: trim(row.country) || null,
     tags: trim(row.tags).split(",").map(trim).filter(Boolean).slice(0, 3),
     codec: codec && codec.toUpperCase() !== "UNKNOWN" ? codec : null,
@@ -338,6 +343,7 @@ function addListening(stats, station, secs, at, countListen) {
   keep.forEach(function (m) { trimmed[m] = months[m]; });
   out[station.id] = {
     name: station.name, url: station.url, uuid: station.uuid || null, image: station.image || null,
+    homepage: station.homepage || null,
     secs: (was.secs || 0) + secs,
     listens: (was.listens || 0) + (countListen ? 1 : 0),
     firstAt: was.firstAt || at, lastAt: at, months: trimmed
@@ -446,7 +452,11 @@ function toTrack(station) {
     duration_secs: null,
     image_url: station.image,
     kind: "audio",
-    is_live: true
+    is_live: true,
+    // The station's website: Vibo (≥ the release with vibo#181) offers it in
+    // its player and queue menus and when the stream fails to play. Older
+    // versions ignore it.
+    page_url: station.homepage || null
   };
 }
 
@@ -1873,6 +1883,7 @@ function stationByUrl(data) {
   if (!isHttp(url)) return null;
   return favorites.concat(recents, results.stations, airStations(), air.found.stations, suggested(), shelfPicks, offered, listenedStations()).filter(function (s) { return stationUrls(s).indexOf(url) >= 0; })[0] || {
     id: url, uuid: null, name: trim(data.name) || url, url: url, image: isHttp(trim(data.image)) ? trim(data.image) : null,
+    homepage: isHttp(trim(data.homepage)) ? trim(data.homepage) : null,
     country: null, tags: [], codec: null, bitrate: null
   };
 }
@@ -1894,7 +1905,7 @@ function play(station) {
  *  its place, your note, the name you gave it, and any field a newer version
  *  of this plugin added — so a refresh here never drops what another device
  *  wrote. Directory fields and today's numbers are not yours. */
-var DIRECTORY_FIELDS = ["id", "uuid", "name", "url", "image", "country", "tags", "codec", "bitrate", "formerUrls"];
+var DIRECTORY_FIELDS = ["id", "uuid", "name", "url", "image", "homepage", "country", "tags", "codec", "bitrate", "formerUrls"];
 function yours(favorite) {
   var out = {};
   Object.keys(favorite).forEach(function (k) {
@@ -2128,7 +2139,7 @@ function stationFromTarget(target) {
 function currentStation() {
   var t = api && typeof api.playback.getCurrentTrack === "function" ? api.playback.getCurrentTrack() : null;
   if (!t || t.is_live !== true || !isHttp(trim(t.path))) return null;
-  return stationByUrl({ url: t.path, name: t.title, image: t.image_url });
+  return stationByUrl({ url: t.path, name: t.title, image: t.image_url, homepage: t.page_url });
 }
 
 function updatePlaying() {
@@ -2207,6 +2218,16 @@ async function listedAt(urls) {
   return null;
 }
 
+/** The station's website in the browser. A failure is the user's action that
+ *  didn't happen, so they are told. */
+function openWebsite(station) {
+  if (!station || !station.homepage) return;
+  api.network.openUrl(station.homepage).catch(function (e) {
+    console.error("Couldn't open the station's website:", e);
+    api.ui.showNotification("Couldn't open " + station.name + "'s website", { kind: "error" });
+  });
+}
+
 function showSimilar(station) {
   if (!station.tags || !station.tags.length) return;
   closePlaylist();
@@ -2232,7 +2253,7 @@ async function stationAt(url, typedName) {
   var name = trim(typedName);
   var station = {
     id: stream, uuid: null, name: name || hostName(stream), url: stream,
-    image: null, country: null, tags: [], codec: null, bitrate: null
+    image: null, homepage: null, country: null, tags: [], codec: null, bitrate: null
   };
   // A station the directory lists gets its name, logo, country and tags —
   // and is refreshed and counted like one found in Discover. It still plays
@@ -2316,7 +2337,7 @@ function listenedStation(id) {
   var known = favorites.concat(recents).filter(function (s) { return s.id === id; })[0];
   if (known) return known;
   var e = stats[id];
-  return e ? { id: id, uuid: e.uuid || null, name: e.name, url: e.url, image: e.image || null, country: null, tags: [], codec: null, bitrate: null } : null;
+  return e ? { id: id, uuid: e.uuid || null, name: e.name, url: e.url, image: e.image || null, homepage: e.homepage || null, country: null, tags: [], codec: null, bitrate: null } : null;
 }
 
 function listenedStations() {
@@ -2357,11 +2378,15 @@ function stationRow(station, showMatch) {
     path: station.url,
     kind: "audio",
     isLive: true,
+    // Vibo builds the queue entry from the row itself when the row is dragged
+    // or enqueued from its menu: this is how that entry keeps the website.
+    pageUrl: station.homepage || undefined,
     action: "play-station",
     actions: ["play-station", isFavorite(station) ? "unfavorite" : "favorite"]
       .concat(isFavorite(station) ? ["edit"] : [])
       .concat(station.uuid ? ["playlist"] : [])
       .concat(station.tags && station.tags.length ? ["similar"] : [])
+      .concat(station.homepage ? ["website"] : [])
   };
 }
 
@@ -2400,7 +2425,8 @@ function stationList(stations, showMatch) {
       { id: "unfavorite", label: "Remove from favorites", icon: "★" },
       { id: "edit", label: "Edit name and note", icon: "\u270e" },
       { id: "playlist", label: "What it played", icon: "♫" },
-      { id: "similar", label: "More like this", icon: "≈" }
+      { id: "similar", label: "More like this", icon: "≈" },
+      { id: "website", label: "Visit website", icon: "\ud83c\udf10" }
     ]
   };
 }
@@ -2608,7 +2634,10 @@ function discoverTab() {
   var known = !filters.language || languages.some(function (l) { return l.value === filters.language; });
   var languageMenu = [{ value: "", label: "Any language" }].concat(known ? [] : [option(filters.language)], languages);
   var out = [
-    { type: "search-input", placeholder: "Search stations by name", action: "search", value: filters.query, submitOnly: true, buttonLabel: "Search", stateKey: "discover" },
+    // resetOnClear: clearing the box (×, Escape, deleting the text) sends
+    // "search" with "", which drops the name and keeps the other filters.
+    // Older hosts ignore it (the clear just doesn't search there).
+    { type: "search-input", placeholder: "Search stations by name", action: "search", value: filters.query, submitOnly: true, buttonLabel: "Search", resetOnClear: true, stateKey: "discover" },
     { type: "layout", direction: "horizontal", children: [
       { type: "select", label: "Genre", action: "set-genre", value: filters.genre, options: [{ value: "", label: "Any genre" }]
         .concat((filters.genre && GENRES.indexOf(filters.genre) < 0 ? [filters.genre] : []).concat(GENRES).map(option)) },
@@ -3092,6 +3121,7 @@ function registerActions() {
     openOnAir(trim(d && (d.query || (d.data && d.data.query))));
   });
   on("similar", withStation(showSimilar));
+  on("website", withStation(openWebsite));
   on("playlist", withStation(openPlaylist));
   on("close-playlist", function () { closePlaylist(); render(); });
   on("refresh-playlist", function () { loadPlaylist(false); });
@@ -3217,6 +3247,7 @@ function stationForAssistant(station) {
     out.listenedMinutes = Math.round(heardFor.secs / 60);
     out.listens = heardFor.listens || 0;
   }
+  if (station.homepage) out.homepage = station.homepage;
   if (station.country) out.country = station.country;
   if (station.tags && station.tags.length) out.tags = station.tags;
   if (station.codec) out.codec = station.codec;
