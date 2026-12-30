@@ -926,6 +926,12 @@ export type PluginViewData =
       value?: string;
       submitOnly?: boolean;
       buttonLabel?: string;
+      // Submit-only boxes only: clearing the box (×, Escape, deleting the
+      // text) while a query is applied fires `action` with `{ query: "" }`, so
+      // the results return to their unfiltered state. Opt-in because a
+      // submit-only action is not always a search (adding a magnet, starting a
+      // download, a button that turns into Cancel).
+      resetOnClear?: boolean;
       // Renders a "Paste" button next to the submit button: clicking it fills
       // the input with the clipboard text and submits it as the action's query.
       pasteButton?: boolean;

@@ -249,6 +249,7 @@ export function PluginSearchInput({
   submitOnly,
   buttonLabel,
   pasteButton,
+  resetOnClear,
   stateKey,
   seed,
   onSeedConsumed,
@@ -260,6 +261,7 @@ export function PluginSearchInput({
   submitOnly?: boolean;
   buttonLabel?: string;
   pasteButton?: boolean;
+  resetOnClear?: boolean;
   stateKey?: string;
   seed?: PluginSearchSeed;
   onSeedConsumed?: (nonce: number) => void;
@@ -267,11 +269,19 @@ export function PluginSearchInput({
 }) {
   const [query, setQuery] = useState(seed?.text ?? value ?? "");
   // The query the plugin last heard (submitted, seeded, pasted, or the
-  // `value` it drew the box with). A submit-only box tells the plugin about a
-  // clear only when this is non-empty: its results are filtered by it, and
-  // clearing must bring back the unfiltered list (issue #180). Typing and
-  // deleting without submitting changed nothing, so it asks nothing.
+  // `value` it draws the box with). A `resetOnClear` box tells the plugin
+  // about a clear only when this is non-empty: its results are filtered by
+  // it, and clearing must bring back the unfiltered list (issue #180). Typing
+  // and deleting without submitting changed nothing, so it asks nothing.
   const [applied, setApplied] = useState(seed?.text ?? value ?? "");
+  // The plugin's `value` is its own word on what is applied: follow it when
+  // it changes (previous-value-in-state, as in PluginTextInput). The text is
+  // left alone, so a redraw never overwrites what the user is typing.
+  const [prevValue, setPrevValue] = useState(value);
+  if (prevValue !== value) {
+    setPrevValue(value);
+    setApplied(value ?? "");
+  }
   // A new seed replaces the text (previous-value-in-state form, same as the
   // stateKey resync below) — the submit itself is a side effect and fires from
   // the effect further down.
@@ -304,19 +314,20 @@ export function PluginSearchInput({
     setApplied(restored?.applied ?? value ?? "");
   }
   // A search button makes the input submit-only: changes never fire the action,
-  // only Enter or an explicit button click do — except a clear (×, Escape,
-  // deleting the text) while a query is applied, which resets the results.
+  // only Enter or an explicit button click do — except, with `resetOnClear`, a
+  // clear (×, Escape, deleting the text) while a query is applied, which
+  // resets the results.
   const submitOnlyEffective = submitOnly || !!buttonLabel;
   const handleChange = useCallback((q: string) => {
     setQuery(q);
     if (!submitOnlyEffective) {
       setApplied(q);
       onAction?.(action, { query: q });
-    } else if (!q.trim() && applied.trim()) {
+    } else if (resetOnClear && !q.trim() && applied.trim()) {
       setApplied("");
       onAction?.(action, { query: "" });
     }
-  }, [action, onAction, submitOnlyEffective, applied]);
+  }, [action, onAction, submitOnlyEffective, resetOnClear, applied]);
   const handleSubmit = useCallback(() => {
     setApplied(query);
     onAction?.(action, { query });

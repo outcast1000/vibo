@@ -16,15 +16,17 @@ vi.mock("../utils/tauriEvents", () => ({
 afterEach(cleanup);
 
 // Issue #180: a submit-only search box (Live Radio's Discover) never told the
-// plugin when it was cleared, so the filtered results stayed. A clear now sends
-// query "" — but only while a query is applied, so typing and deleting without
-// submitting doesn't run a search.
+// plugin when it was cleared, so the filtered results stayed. A box that opts
+// in with `resetOnClear` now sends query "" on a clear — but only while a query
+// is applied, so typing and deleting without submitting doesn't run a search.
+// Opt-in, because a submit-only action isn't always a search (add a magnet,
+// start a download, a button that turns into Cancel).
 function view(node: Partial<Extract<PluginViewData, { type: "search-input" }>> = {}): PluginViewData {
   return {
     type: "layout",
     direction: "vertical",
     children: [
-      { type: "search-input", action: "search", placeholder: "Search stations", buttonLabel: "Search", ...node },
+      { type: "search-input", action: "search", placeholder: "Search stations", buttonLabel: "Search", resetOnClear: true, ...node },
       { type: "text", content: "results" },
     ],
   };
@@ -32,9 +34,9 @@ function view(node: Partial<Extract<PluginViewData, { type: "search-input" }>> =
 
 function setup(data: PluginViewData) {
   const onAction = vi.fn();
-  render(<PluginViewRenderer pluginName="Live Radio" currentTrack={null} data={data} onAction={onAction} />);
+  const utils = render(<PluginViewRenderer pluginName="Live Radio" currentTrack={null} data={data} onAction={onAction} />);
   const input = screen.getByPlaceholderText("Search stations") as HTMLInputElement;
-  return { onAction, input };
+  return { onAction, input, ...utils };
 }
 
 describe("plugin search box clear in submit-only mode", () => {
@@ -82,6 +84,48 @@ describe("plugin search box clear in submit-only mode", () => {
     const { onAction } = setup(view({ value: "off radio" }));
     fireEvent.click(screen.getByTitle("Clear search"));
     expect(onAction).toHaveBeenCalledWith("search", { query: "" });
+  });
+
+  it("a box without resetOnClear never fires on a clear", () => {
+    const { onAction, input } = setup(view({ resetOnClear: undefined }));
+    fireEvent.change(input, { target: { value: "magnet:?xt=1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.click(screen.getByTitle("Clear search"));
+    fireEvent.change(input, { target: { value: "x" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(onAction).toHaveBeenCalledTimes(1);
+  });
+
+  it("follows the plugin's value when it redraws", () => {
+    const onAction = vi.fn();
+    const { rerender } = render(
+      <PluginViewRenderer pluginName="Live Radio" currentTrack={null} data={view()} onAction={onAction} />,
+    );
+    // The plugin applied "rock" from another control: a clear must reset it.
+    rerender(<PluginViewRenderer pluginName="Live Radio" currentTrack={null} data={view({ value: "rock" })} onAction={onAction} />);
+    const input = screen.getByPlaceholderText("Search stations") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "r" } });
+    fireEvent.change(input, { target: { value: "" } });
+    expect(onAction).toHaveBeenCalledWith("search", { query: "" });
+    onAction.mockClear();
+    // The plugin reset its own filter: a clear has nothing to reset.
+    rerender(<PluginViewRenderer pluginName="Live Radio" currentTrack={null} data={view({ value: "" })} onAction={onAction} />);
+    fireEvent.change(input, { target: { value: "x" } });
+    fireEvent.change(input, { target: { value: "" } });
+    expect(onAction).not.toHaveBeenCalled();
+  });
+
+  it("keeps the seeded query applied after the seed is used up", () => {
+    const onAction = vi.fn();
+    const props = { pluginName: "Live Radio", currentTrack: null, data: view(), onAction };
+    const { rerender } = render(<PluginViewRenderer {...props} searchSeed={{ text: "jazz", nonce: 1 }} onSearchSeedConsumed={() => {}} />);
+    expect(onAction).toHaveBeenCalledWith("search", { query: "jazz" });
+    // App drops the seed once consumed; the box must not remount and forget it.
+    rerender(<PluginViewRenderer {...props} />);
+    const input = screen.getByPlaceholderText("Search stations") as HTMLInputElement;
+    expect(input.value).toBe("jazz");
+    fireEvent.click(screen.getByTitle("Clear search"));
+    expect(onAction).toHaveBeenLastCalledWith("search", { query: "" });
   });
 
   it("submitOnly without a button behaves the same", () => {
