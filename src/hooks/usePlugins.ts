@@ -2839,6 +2839,7 @@ export function usePlugins(
                     env: spec.env ?? {},
                     cwd: spec.cwd ?? null,
                     outliveApp: spec.outliveApp ?? true,
+                    createDirs: spec.createDirs ?? [],
                   },
                 });
                 let refusal: unknown;

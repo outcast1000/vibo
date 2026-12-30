@@ -152,6 +152,11 @@ pub struct StartSpec {
     /// independent unless the plugin's own settings say otherwise.
     #[serde(default = "default_true")]
     pub outlive_app: bool,
+    /// Absolute folders outside the store the program needs to find (slskd
+    /// exits when its downloads folder is missing), created just before it is
+    /// spawned. See `create_missing_dir`.
+    #[serde(default)]
+    pub create_dirs: Vec<String>,
 }
 
 fn default_true() -> bool {
@@ -175,6 +180,10 @@ pub struct Registration {
     /// `exe` lives in the shared bin dir, not the plugin's store.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dependency: Option<String>,
+    /// `StartSpec::create_dirs`, kept so the host's own restart after an
+    /// update creates them too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub create_dirs: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -439,6 +448,40 @@ fn validate_args(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// The folders of `StartSpec::create_dirs`: absolute, with no `..`.
+fn validate_create_dirs(dirs: &[String]) -> Result<Vec<PathBuf>, String> {
+    dirs.iter()
+        .map(|d| {
+            let p = PathBuf::from(d);
+            let climbs = p.components().any(|c| matches!(c, std::path::Component::ParentDir));
+            if d.contains('\0') || !p.is_absolute() || climbs {
+                return Err(format!("{d:?} is not an absolute folder path"));
+            }
+            Ok(p)
+        })
+        .collect()
+}
+
+/// Create `dir` when it isn't there. Only the last folder: a missing parent is
+/// an error, because it usually means a drive that isn't connected, and
+/// building the whole path would leave a plain folder where it mounts.
+fn create_missing_dir(dir: &Path) -> Result<(), String> {
+    if dir.is_dir() {
+        return Ok(());
+    }
+    if let Some(parent) = dir.parent().filter(|p| !p.is_dir()) {
+        return Err(format!("Couldn't create the folder {}: {} doesn't exist", dir.display(), parent.display()));
+    }
+    match std::fs::create_dir(dir) {
+        Ok(()) => {
+            log::info!("plugin programs: created {}", dir.display());
+            Ok(())
+        }
+        Err(_) if dir.is_dir() => Ok(()),
+        Err(e) => Err(format!("Couldn't create the folder {}: {e}", dir.display())),
+    }
+}
+
 /// Make a file the plugin unpacked executable (owner, group and other x bits
 /// where read is set). Zip archives often lose the mode; a Windows exe needs
 /// nothing.
@@ -460,9 +503,9 @@ pub fn ensure_executable(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Start `reg` detached and stamp its pid, refusing a binary the user never
-/// approved (`approved.rs`). The caller holds `approved::store_lock`.
-fn launch(app_dir: &Path, reg: &mut Registration) -> Result<u32, String> {
+/// May `reg` be started now? Refuses a binary the user never approved
+/// (`approved.rs`). The caller holds `approved::store_lock`.
+fn check_launch(app_dir: &Path, reg: &Registration) -> Result<(), String> {
     let root = store_root(app_dir, &reg.plugin_id);
     crate::commands::ensure_within_root(&root, &reg.cwd)?;
     match reg.dependency.clone() {
@@ -484,6 +527,32 @@ fn launch(app_dir: &Path, reg: &mut Registration) -> Result<u32, String> {
             require_dependency_run(app_dir, &reg.plugin_id, &dep)?;
         }
     }
+    Ok(())
+}
+
+/// Create the folders `reg` needs, then `launch` it under the store lock.
+/// The folders are made only once every check has passed, so a refused start
+/// leaves nothing behind, and with the lock released: they are the user's own
+/// paths, and a network drive that stopped answering would otherwise hold up
+/// every plugin's file writes. `launch` then checks again under the lock.
+fn create_dirs_and_launch(app_dir: &Path, reg: &mut Registration) -> Result<u32, String> {
+    if !reg.create_dirs.is_empty() {
+        {
+            let _store = approved::store_lock();
+            check_launch(app_dir, reg)?;
+        }
+        for dir in &reg.create_dirs {
+            create_missing_dir(dir)?;
+        }
+    }
+    let _store = approved::store_lock();
+    launch(app_dir, reg)
+}
+
+/// Start `reg` detached and stamp its pid, once `check_launch` allows it. The
+/// caller holds `approved::store_lock`.
+fn launch(app_dir: &Path, reg: &mut Registration) -> Result<u32, String> {
+    check_launch(app_dir, reg)?;
     let plan = process::SpawnPlan {
         exe: reg.exe.clone(),
         args: reg.args.clone(),
@@ -506,6 +575,7 @@ pub fn start(app_dir: &Path, plugin_id: &str, name: &str, spec: &StartSpec) -> R
     validate_name(name)?;
     validate_args(&spec.args)?;
     let env = validate_env(&spec.env)?;
+    let create_dirs = validate_create_dirs(&spec.create_dirs)?;
     let reg_path = registry_path(app_dir, plugin_id, name);
     if let Some(existing) = read_registration(&reg_path) {
         if running_pid(app_dir, &existing).is_some() {
@@ -537,11 +607,9 @@ pub fn start(app_dir: &Path, plugin_id: &str, name: &str, spec: &StartSpec) -> R
         pid: None,
         started_at: None,
         dependency,
+        create_dirs,
     };
-    let pid = {
-        let _store = approved::store_lock();
-        launch(app_dir, &mut reg)?
-    };
+    let pid = create_dirs_and_launch(app_dir, &mut reg)?;
     watch_startup(app_dir, plugin_id, name, pid)?;
     Ok(status_of(app_dir, plugin_id, name, Some(&reg)))
 }
@@ -572,10 +640,7 @@ pub fn restart(app_dir: &Path, reg: &Registration) -> Result<(), String> {
         // The update may have moved the entry (a one-file copy became a folder).
         reg.exe = dependency_exe(&reg.plugin_id, dep)?;
     }
-    let pid = {
-        let _store = approved::store_lock();
-        launch(app_dir, &mut reg)?
-    };
+    let pid = create_dirs_and_launch(app_dir, &mut reg)?;
     watch_startup(app_dir, &reg.plugin_id, &reg.name, pid)
 }
 
@@ -880,6 +945,7 @@ mod tests {
             env: Default::default(),
             cwd: None,
             outlive_app: false,
+            create_dirs: vec![],
         };
         let first = start(app.path(), "p", "d", &spec).unwrap();
         assert!(first.running, "{first:?}");
@@ -912,9 +978,62 @@ mod tests {
             env: Default::default(),
             cwd: None,
             outlive_app: true,
+            create_dirs: vec![],
         };
         let err = start(app.path(), "p", "f", &spec).unwrap_err();
         assert!(err.contains("port 5030 is taken"), "{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_start_creates_the_folders_the_program_needs() {
+        let app = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        // Like slskd: exits at once when its folder is missing.
+        store_file(app.path(), "p", &["bin", "need.sh"], "#!/bin/sh\n[ -d \"$1\" ] || { echo missing; exit 1; }\nsleep 3\n");
+        let dir = out.path().join("Soulseek");
+        let spec = |dir: &Path| StartSpec {
+            path: Some(segs(&["bin", "need.sh"])),
+            dependency: None,
+            args: vec![dir.to_string_lossy().into_owned()],
+            env: Default::default(),
+            cwd: None,
+            outlive_app: true,
+            create_dirs: vec![dir.to_string_lossy().into_owned()],
+        };
+        assert!(start(app.path(), "p", "n", &spec(&dir)).unwrap_err().contains("wasn't installed"));
+        assert!(!dir.exists(), "a refused start creates nothing");
+
+        approve(app.path(), "p", &["bin", "need.sh"]);
+        start(app.path(), "p", "n", &spec(&dir)).unwrap();
+        assert!(dir.is_dir());
+
+        // The host's own restart (after an update) creates it again.
+        stop(app.path(), "p", "n", Duration::from_secs(5)).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+        let reg = read_registration(&registry_path(app.path(), "p", "n")).unwrap();
+        restart(app.path(), &reg).unwrap();
+        assert!(dir.is_dir());
+        stop(app.path(), "p", "n", Duration::from_secs(5)).unwrap();
+
+        // Only the last folder: a missing parent (an unplugged drive) is an error.
+        let deep = out.path().join("Drive").join("Soulseek");
+        let err = start(app.path(), "p", "m", &spec(&deep)).unwrap_err();
+        assert!(err.contains("Drive doesn't exist"), "{err}");
+        assert!(!out.path().join("Drive").exists());
+    }
+
+    #[test]
+    fn test_create_dirs_takes_only_absolute_paths_and_leaves_existing_ones() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = |p: PathBuf| p.to_string_lossy().into_owned();
+        assert!(validate_create_dirs(&["Soulseek".into()]).is_err());
+        assert!(validate_create_dirs(&[s(tmp.path().join("..").join("x"))]).is_err());
+        assert_eq!(validate_create_dirs(&[s(tmp.path().join("x"))]).unwrap(), vec![tmp.path().join("x")]);
+        std::fs::write(tmp.path().join("keep"), "1").unwrap();
+        create_missing_dir(tmp.path()).unwrap();
+        assert!(tmp.path().join("keep").exists());
+        assert!(create_missing_dir(&tmp.path().join("keep")).is_err(), "a file in the way is an error");
     }
 
     /// A real binary installed as Vibo's managed copy of a folder tool, with a
@@ -1001,6 +1120,7 @@ mod tests {
             env: Default::default(),
             cwd: None,
             outlive_app: true,
+            create_dirs: vec![],
         };
 
         // Only a plugin that lists the tool, and only once the user agreed.
@@ -1056,6 +1176,7 @@ mod tests {
             env: Default::default(),
             cwd: None,
             outlive_app: true,
+            create_dirs: vec![],
         };
         assert!(start(app.path(), "p", "x", &both).unwrap_err().contains("exactly one"));
         let neither = StartSpec { path: None, dependency: None, ..both };
@@ -1076,6 +1197,7 @@ mod tests {
             env: Default::default(),
             cwd: None,
             outlive_app: true,
+            create_dirs: vec![],
         };
         let run_x = || run(app.path(), "p", &segs(&["bin", "x.sh"]), &[], &Default::default(), None, Duration::from_secs(10));
         assert!(run_x().unwrap_err().contains("wasn't installed"));
@@ -1115,6 +1237,7 @@ mod tests {
             pid: None,
             started_at: None,
             dependency: None,
+            create_dirs: vec![],
         };
         assert!(launch(app.path(), &mut reg).unwrap_err().contains("has changed"));
         assert!(reg.pid.is_none());
@@ -1135,6 +1258,7 @@ mod tests {
             pid: Some(std::process::id()),
             started_at: Some(1),
             dependency: None,
+            create_dirs: vec![],
         };
         write_registration(&registry_path(app.path(), "p", "x"), &reg).unwrap();
         let s = status(app.path(), "p", "x").unwrap();

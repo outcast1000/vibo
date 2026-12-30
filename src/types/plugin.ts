@@ -2940,6 +2940,12 @@ export interface PluginProgramSpec {
   /** Keep running after Vibo quits (default `true`). `false` ties the program
    *  to the app: the host stops it when Vibo exits. */
   outliveApp?: boolean;
+  /** Absolute folders outside the store the program needs to exist (slskd exits
+   *  when its downloads folder is missing). Each is created if missing, once the
+   *  start is allowed and before the program runs. Only the last folder of a
+   *  path: a missing parent (an unplugged drive) rejects the start. An older
+   *  host ignores this, so keep handling the program's own complaint. */
+  createDirs?: string[];
 }
 
 /**
