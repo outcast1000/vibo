@@ -13,7 +13,8 @@
 //
 // Replacing plays (`playNow`, `playWithBackfill`) are not enqueues: they
 // replace the queue, and a backfill tail continues a play the user already
-// made (conventions.md "Play With Backfill").
+// made (conventions.md "Play With Backfill"). `playNext` is neither: it
+// starts one track without replacing anything.
 
 import type { QueueTrack } from "../types";
 import type { EnqueueOptions, EnqueueOutcome, PlaylistContext } from "../hooks/useQueue";
@@ -48,6 +49,8 @@ export interface QueueOpsDeps {
   queueIndex: () => number;
   /** usePlayActions.playWithBackfill. */
   playWithBackfill: (opts: BackfillOpts) => Promise<QueueTrack[]>;
+  /** useQueue.insertNextAndPlay. */
+  insertNextAndPlay: (track: QueueTrack) => QueueTrack;
 }
 
 export type AddToQueueOutcome = EnqueueOutcome;
@@ -59,6 +62,13 @@ export function playNow(
   opts: { startIndex?: number; context?: PlaylistContext | null } = {},
 ): number {
   return deps.playTracks(tracks, opts.startIndex ?? 0, opts.context);
+}
+
+/** Start one track now without taking the queue away: it goes in right after
+ *  the playing entry and plays, and the rest of the queue stays as it was.
+ *  The same insert a `viboplr://play` link runs. Returns the queued copy. */
+export function playNext(deps: QueueOpsDeps, track: QueueTrack): QueueTrack {
+  return deps.insertNextAndPlay(track);
 }
 
 function absolutePosition(position: QueuePosition, queueIndex: number): number | undefined {

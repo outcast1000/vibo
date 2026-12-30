@@ -994,7 +994,18 @@ export function useQueue(
   /** Insert after the playing entry and start it, keeping the rest of the
    *  queue — the "Play" a `viboplr://play` link runs (utils/appLinks.ts). An
    *  empty queue (index -1) puts it at 0. Returns the entry it inserted. */
+  /** A play the user started without replacing the queue (insertNextAndPlay,
+   *  playLibraryTrackInQueue) is still "another play": a switch still loading
+   *  would replace the queue when it lands and cut off the track just chosen,
+   *  so it is dropped (conventions.md "Play With Backfill"). An extend stays —
+   *  its remainder appends behind, and the queue it belongs to is still here. */
+  function dropPendingSwitch() {
+    const current = loadingRef.current;
+    if (current && current.play.mode === "switch") endLoadingPlay(current.play, { kind: "nothing" });
+  }
+
   function insertNextAndPlay(track: Track | QueueTrack): QueueTrack {
+    dropPendingSwitch();
     const [unique] = withUniqueKeys(toQueueTracks([track]));
     const at = Math.min(queueIndexRef.current + 1, queueRef.current.length);
     setQueue(prev => {
@@ -1016,6 +1027,7 @@ export function useQueue(
     const copies = q.flatMap((t, i) => (t.libraryId === track.id ? [i] : []));
     const at = copies.find(i => i > idx) ?? copies[0];
     if (at === undefined) { insertNextAndPlay(track); return; }
+    dropPendingSwitch();
     setQueueIndex(at);
     handlePlay(q[at], "user");
   }

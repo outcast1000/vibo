@@ -4,7 +4,7 @@
 // enqueue to it with the right absolute position.
 // (There is no like step: queue entries carry no like of their own.)
 import { describe, it, expect, vi } from "vitest";
-import { addToQueue, playNow, playWithBackfill, type QueueOpsDeps } from "../utils/queueOps";
+import { addToQueue, playNext, playNow, playWithBackfill, type QueueOpsDeps } from "../utils/queueOps";
 import type { QueueTrack } from "../types";
 
 const qt = (path: string, title = path): QueueTrack =>
@@ -18,9 +18,23 @@ function makeDeps(queueIndex = 0) {
     enqueueTracks: vi.fn(() => OUTCOME),
     queueIndex: () => queueIndex,
     playWithBackfill: vi.fn(async () => [] as QueueTrack[]),
+    insertNextAndPlay: vi.fn((t: QueueTrack) => ({ ...t, key: "q:queued" })),
   };
   return deps;
 }
+
+describe("playNext", () => {
+  // api.playback.playNext: one track started now, the queue kept. It is the
+  // insert a viboplr://play link runs, never a replacing play or a plain enqueue.
+  it("hands the track to insertNextAndPlay and returns the queued copy", () => {
+    const deps = makeDeps(3);
+    const track = qt("v");
+    expect(playNext(deps, track)).toEqual({ ...track, key: "q:queued" });
+    expect(deps.insertNextAndPlay).toHaveBeenCalledWith(track);
+    expect(deps.playTracks).not.toHaveBeenCalled();
+    expect(deps.enqueueTracks).not.toHaveBeenCalled();
+  });
+});
 
 describe("playNow", () => {
   it("replaces the queue and returns the play generation", () => {
