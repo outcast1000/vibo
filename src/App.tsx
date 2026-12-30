@@ -189,7 +189,8 @@ import type { AlbumOfTrack, GetLyricsTrack, GetMenus } from "./contextMenu/build
 import { useGetMenuProviders } from "./hooks/useGetMenuProviders";
 import { toPluginTarget } from "./types/contextMenu";
 import { buildSongMenuSpecs } from "./contextMenu/songMenu";
-import { buildStationMenuSpecs } from "./contextMenu/stationMenu";
+import { buildStationMenuSpecs, stationWebsiteSpec } from "./contextMenu/stationMenu";
+import { openPageUrl, stationWebsite } from "./utils/pageUrl";
 import { describeSource } from "./components/SourceIndicator";
 import { buildContextMenuSpecs } from "./contextMenu/buildContextMenuSpecs";
 import { ArtistDetail } from "./components/ArtistDetail";
@@ -2892,6 +2893,7 @@ function App() {
       setDeleteTagConfirm, trashLabel, handleExportAsMixtapeRef, openPublishMusicSourceRef, openEditTrackInfoRef,
       userPlaylists, onAddToPlaylist: handleAddToPlaylist, onAddToNewPlaylist: handleAddToNewPlaylist,
       onBrowsePlaylists: handleBrowsePlaylists, onPlayAlbumByName: playAlbumByName,
+      onPageOpenFailed: (message: string) => notify(message, { kind: "error" }),
     });
     // The provider lists are a snapshot; re-read them for the next menu.
     refreshGetMenuProviders();
@@ -2905,7 +2907,7 @@ function App() {
     // Returned (errors already logged, so the promise never rejects) so a caller
     // can hold UI open for the menu's lifetime — popup resolves on dismissal.
     return showNativeMenu(cm.x, cm.y, specs).catch((e) => console.error("Failed to show native menu:", e));
-  }, [contextMenuActions, videoLayout, queueHook, library, plugins, artistImageCache, albumImageCache, tagImageCache, getMenus, refreshGetMenuProviders, setSearchInitialQuery, setSearchQueryKey, setDeleteTagConfirm, trashLabel, handleExportAsMixtapeRef, openPublishMusicSourceRef, openEditTrackInfoRef, userPlaylists, handleAddToPlaylist, handleAddToNewPlaylist, handleBrowsePlaylists, playAlbumByName]);
+  }, [contextMenuActions, videoLayout, queueHook, library, plugins, artistImageCache, albumImageCache, tagImageCache, getMenus, refreshGetMenuProviders, setSearchInitialQuery, setSearchQueryKey, setDeleteTagConfirm, trashLabel, handleExportAsMixtapeRef, openPublishMusicSourceRef, openEditTrackInfoRef, userPlaylists, handleAddToPlaylist, handleAddToNewPlaylist, handleBrowsePlaylists, playAlbumByName, notify]);
   useAssignRef(showNativeMenuRef, buildAndShowNativeMenu);
 
   // api.library.replaceTrackFile: a plugin offers a better copy of a local
@@ -5894,14 +5896,18 @@ function App() {
         specs.push({ kind: "item", text: "Previous", action: queueHook.playPrevious });
         specs.push({ kind: "separator" });
       }
-      // The station itself: the plugin items meant for stations (favorites).
+      // The station itself: its website (issue #181), then the plugin items
+      // meant for stations (favorites).
       const station = playback.currentTrack;
       if (station && isLiveTrack(station)) {
-        const stationSpecs = buildStationMenuSpecs(
+        const stationSpecs: MenuItemSpec[] = [];
+        const website = stationWebsite(station);
+        if (website) stationSpecs.push(stationWebsiteSpec(website, (message) => notify(message, { kind: "error" })));
+        stationSpecs.push(...buildStationMenuSpecs(
           plugins.menuItems,
           { title: station.title, url: station.path, imageUrl: station.image_url },
           plugins.dispatchContextMenuAction,
-        );
+        ));
         if (stationSpecs.length > 0) specs.push(...stationSpecs, { kind: "separator" });
       }
       // The song items act on the song on the air while a station plays.
@@ -7612,6 +7618,10 @@ function App() {
             playback.clearPlaybackError();
             await playback.handlePlay(track, "user");
           } : undefined}
+          onOpenWebsite={(() => {
+            const website = stationWebsite(playback.failedTrack);
+            return website ? () => openPageUrl(website, (message) => notify(message, { kind: "error" })) : undefined;
+          })()}
           onReportProblem={() => setReportProblem({
             title: "Playback failed",
             context: {
@@ -7656,6 +7666,10 @@ function App() {
               setFailureDetailsKey(null);
               showPluginInExtensions(pluginId);
             }}
+            onOpenWebsite={(() => {
+              const website = stationWebsite(track);
+              return website ? () => openPageUrl(website, (message) => notify(message, { kind: "error" })) : undefined;
+            })()}
             onRetry={() => {
               setFailureDetailsKey(null);
               queueHook.setQueueIndex(index);

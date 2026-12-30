@@ -6,6 +6,7 @@ import type { QueueTrack, ResolvedSource } from "../types";
 import { effectiveLocalPath, isLocalTrack, MEDIA_SERVER_LABELS, mediaServerOf } from "../queueEntry";
 import { resolutionShorthand } from "../hooks/useNowPlayingInfo";
 import { nativeEngine, type EngineMediaInfo } from "../playback/nativeEngine";
+import { openPageUrl, stationWebsite } from "../utils/pageUrl";
 
 /**
  * "Where is this actually coming from?" — the small icon on a playback bar's
@@ -219,6 +220,10 @@ export function describeSource(track: QueueTrack, resolvedSource: ResolvedSource
 
 function SourcePanel({ track, resolvedSource, audioProps, mediaInfo, anchor, onShowInFolder, onKeepOpen, onClose }: SourcePanelProps) {
   const { isLocal, sourceUrl, sourceLabel, displayPath, externalUrl, externalLabel } = describeSource(track, resolvedSource);
+  // A live station's own website (issue #181), named by the plugin that queued
+  // it — not where the stream comes from, which is what the rest of the panel
+  // describes, but often the way to listen when a network blocks the stream.
+  const stationPage = stationWebsite(track);
 
   // Rows. Quality has two sources: lofty (audioProps, local files only,
   // richest — bit depth + channels) and the mpv engine's live decode
@@ -297,7 +302,7 @@ function SourcePanel({ track, resolvedSource, audioProps, mediaInfo, anchor, onS
           ))}
         </div>
       )}
-      {(displayPath || externalUrl) && (
+      {(displayPath || externalUrl || stationPage) && (
         <div className="now-source-actions">
           {displayPath && onShowInFolder && (
             <button
@@ -317,6 +322,16 @@ function SourcePanel({ track, resolvedSource, audioProps, mediaInfo, anchor, onS
             >
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
               {externalLabel}
+            </button>
+          )}
+          {stationPage && (
+            <button
+              className="ds-btn ds-btn--ghost ds-btn--sm"
+              title={stationPage}
+              onClick={() => openPageUrl(stationPage)}
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+              Station website
             </button>
           )}
         </div>
