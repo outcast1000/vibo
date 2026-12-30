@@ -10,20 +10,26 @@ interface Props {
   /** The track's drive isn't connected and Vibo knows its share: mount it and
    * play the track again. Rejects with the reason it didn't connect. */
   onConnect?: () => Promise<void>;
+  /** The failed track is a live station with a website (`stationWebsite`):
+   * open it in the browser — often the way to listen on a network that blocks
+   * the stream (issue #181). Absent: no button. */
+  onOpenWebsite?: () => void;
 }
 
 const AUTO_SKIP_SECS = 15;
 
-export default function PlaybackErrorModal({ error, trackTitle, onDismiss, onSkip, onReportProblem, onConnect }: Props) {
+export default function PlaybackErrorModal({ error, trackTitle, onDismiss, onSkip, onReportProblem, onConnect, onOpenWebsite }: Props) {
   const [remaining, setRemaining] = useState(AUTO_SKIP_SECS);
   const [reported, setReported] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
+  const [openedWebsite, setOpenedWebsite] = useState(false);
 
-  // Hold the auto-skip once the user opens a report or starts connecting the
-  // drive: skipping this dialog out from under them would take the failure
-  // details — or the track they're reconnecting for — with it.
-  const paused = reported || connecting || connectError != null;
+  // Hold the auto-skip once the user opens a report, starts connecting the
+  // drive or opens the station's website: skipping this dialog out from under
+  // them would take the failure details — or the track they're reconnecting
+  // for — with it, and start the next track over the site they went to.
+  const paused = reported || connecting || connectError != null || openedWebsite;
 
   async function handleConnect() {
     if (!onConnect) return;
@@ -77,6 +83,14 @@ export default function PlaybackErrorModal({ error, trackTitle, onDismiss, onSki
           <button className="ds-btn ds-btn--ghost" onClick={onDismiss}>
             Dismiss
           </button>
+          {onOpenWebsite && (
+            <button
+              className="ds-btn ds-btn--secondary"
+              onClick={() => { setOpenedWebsite(true); onOpenWebsite(); }}
+            >
+              Open the station's website
+            </button>
+          )}
           {onConnect ? (
             <>
               <button className="ds-btn ds-btn--secondary" onClick={onSkip} disabled={connecting}>

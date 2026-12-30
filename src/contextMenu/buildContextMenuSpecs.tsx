@@ -8,7 +8,8 @@ import type { PluginMenuItem } from "../types/plugin";
 import { toPluginTarget } from "../types/contextMenu";
 import { buildPluginMenuSpecs, mergeHostAction, splitSharedActions } from "./pluginMenuGroups";
 import { buildGetFromProvidersSpec, type ProviderChoice } from "./providerMenus";
-import { buildStationMenuSpecs } from "./stationMenu";
+import { buildStationMenuSpecs, stationWebsiteSpec } from "./stationMenu";
+import { stationWebsite } from "../utils/pageUrl";
 import { buildAddToPlaylistSubmenu } from "./addToPlaylistMenu";
 import type { UserPlaylist } from "../hooks/useUserPlaylists";
 import { isLocalTrack, librarySelection, queueTrackSelection } from "../queueEntry";
@@ -119,6 +120,8 @@ export interface ContextMenuDeps {
   openEditTrackInfoRef: React.MutableRefObject<((queueIndex: number) => void) | null>;
   /** Play a track's album from the library, found by name (warns when absent). */
   onPlayAlbumByName: (album: AlbumOfTrack) => void;
+  /** Report a page that couldn't be opened in the browser (a notification). */
+  onPageOpenFailed?: (message: string) => void;
 }
 
 // There are deliberately NO host download entries in any context menu: the
@@ -207,15 +210,19 @@ export function buildContextMenuSpecs(target: ContextMenuTarget, d: ContextMenuD
       // A live station is not a song: no radio from it, no lyrics, no page, and
       // a saved playlist can't record that it is live. The same for a selection
       // holding one: these actions would take the station along as a song.
-      // A single station gets the plugin items meant for stations instead.
+      // A single station gets its website (issue #181) and the plugin items
+      // meant for stations instead.
       if (selectedTracks.some((t) => t.is_live)) {
         const station = count === 1 ? selectedTracks[0] : undefined;
         if (station) {
-          const stationSpecs = buildStationMenuSpecs(
+          const stationSpecs: MenuItemSpec[] = [];
+          const website = stationWebsite(station);
+          if (website) stationSpecs.push(stationWebsiteSpec(website, d.onPageOpenFailed));
+          stationSpecs.push(...buildStationMenuSpecs(
             d.plugins.menuItems,
             { title: station.title, url: station.path, imageUrl: station.image_url },
             d.plugins.dispatchContextMenuAction,
-          );
+          ));
           if (stationSpecs.length > 0) specs.push({ kind: "separator" }, ...stationSpecs);
         }
         return specs.length === 0 ? null : specs;

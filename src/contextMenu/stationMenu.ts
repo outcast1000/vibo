@@ -1,6 +1,7 @@
 import type { MenuItemSpec } from "../nativeMenu";
 import type { PluginContextMenuTarget, PluginMenuItem, PluginStationFilter } from "../types/plugin";
 import { buildPluginMenuSpecs } from "./pluginMenuGroups";
+import { openPageUrl } from "../utils/pageUrl";
 
 // Plugin menu items on a live station (a queue entry with `is_live`). A station
 // is not a song, so `track` items never reach it; a plugin that has something
@@ -51,6 +52,20 @@ export function buildStationMenuSpecs(
   const matching = stationMenuItems(items, url);
   if (matching.length === 0) return [];
   return buildPluginMenuSpecs(matching, stationPluginTarget({ ...station, url }), dispatch);
+}
+
+/** The menu label for a station's website — one wording for the bar's menu
+ *  and the queue row's. */
+export const STATION_WEBSITE_LABEL = "Visit station website";
+
+/**
+ * "Visit station website": the station's own site in the system browser
+ * (issue #181). Callers pass `stationWebsite(track)` and add the row only when
+ * it isn't null — a station with no page gets no row, never a disabled one.
+ * `onError` reports a failure to open (a notification).
+ */
+export function stationWebsiteSpec(url: string, onError?: (message: string) => void): MenuItemSpec {
+  return { kind: "item", text: STATION_WEBSITE_LABEL, action: () => openPageUrl(url, onError) };
 }
 
 /** Most stream URLs one filter list keeps (a favorites list, not a directory). */

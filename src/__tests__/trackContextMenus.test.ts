@@ -185,3 +185,21 @@ it("a single live station gets the plugin items meant for stations, not song ite
   // A selection holding a station and a song gets neither kind.
   expect(texts(buildContextMenuSpecs(queueTarget([], [0, 1]), d))).toEqual(["Remove 2 tracks"]);
 });
+
+it("a single station with a website offers it first in its section; one without offers nothing", () => {
+  const withSite = queued({ key: "q:2", title: "Off Radio", path: "https://s3.yesstreaming.net:7062/stream", is_live: true, page_url: "https://www.offradio.gr/" });
+  const add: PluginMenuItem = { pluginId: "live-radio", pluginName: "Live Radio", id: "fav-add", label: "Add to favorites", targets: ["station"] };
+  const d = deps({ queue: [queued(), withSite], menuItems: [add] });
+  (d.contextMenuActions as unknown as Record<string, unknown>).handleQueueRemove = vi.fn();
+  expect(texts(buildContextMenuSpecs(queueTarget([], [1]), d))).toEqual(["Remove", "---", "Visit station website", "Live Radio: Add to favorites"]);
+
+  const noSite = queued({ key: "q:2", title: "Off Radio", path: "https://s3.yesstreaming.net:7062/stream", is_live: true });
+  const bare = deps({ queue: [queued(), noSite], menuItems: [] });
+  (bare.contextMenuActions as unknown as Record<string, unknown>).handleQueueRemove = vi.fn();
+  expect(texts(buildContextMenuSpecs(queueTarget([], [1]), bare))).toEqual(["Remove"]);
+
+  // A song that happens to carry a page_url shows no station row.
+  const song = queued({ key: "q:3", title: "Song", page_url: "https://band.example/" });
+  const s = deps({ queue: [song], menuItems: [] });
+  expect(texts(buildContextMenuSpecs(queueTarget([], [0]), s))).not.toContain("Visit station website");
+});

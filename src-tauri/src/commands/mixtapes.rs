@@ -103,6 +103,7 @@ pub fn export_mixtape_playlist_only(
             image_url: None,
             media_type: None,
             is_live: None,
+            page_url: None,
         }
     }).collect();
 

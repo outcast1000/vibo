@@ -1,5 +1,6 @@
 import type { Track, QueueTrack, TrackSelection, EngineSource } from "./types";
 import type { PluginTrack, TrackRowItem } from "./types/plugin";
+import { pageUrlField } from "./utils/pageUrl";
 
 export interface QueueEntry {
   url: string;
@@ -19,6 +20,8 @@ export interface QueueEntry {
   /** A live stream — see `QueueTrack.is_live`. */
   is_live?: boolean;
   image_url?: string;
+  /** The web page behind the entry — see `QueueTrack.page_url`. */
+  page_url?: string;
 }
 
 export type ParsedUrl =
@@ -77,6 +80,7 @@ export function pluginTrackToQueueTrack(info: PluginTrack): QueueTrack {
     media_type: info.kind === "video" ? "video" : info.kind === "audio" ? "audio" : null,
     image_url: info.image_url ?? undefined,
     ...(info.is_live === true ? { is_live: true } : {}),
+    ...pageUrlField(info.page_url),
   };
 }
 
@@ -92,6 +96,7 @@ export function trackRowToQueueTrack(row: TrackRowItem): QueueTrack {
     image_url: row.imageUrl,
     kind: row.kind,
     is_live: row.isLive,
+    page_url: row.pageUrl,
   });
 }
 
@@ -251,6 +256,7 @@ export function trackToQueueEntry(track: Track | QueueTrack): QueueEntry {
     media_type: track.media_type ?? null,
     image_url: track.image_url,
     ...("is_live" in track && track.is_live ? { is_live: true } : {}),
+    ...("page_url" in track ? pageUrlField(track.page_url) : {}),
   };
 }
 
@@ -408,6 +414,7 @@ export function queueEntryToQueueTrack(entry: QueueEntry): QueueTrack {
     media_type: entry.media_type ?? null,
     image_url: entry.image_url,
     ...(entry.is_live ? { is_live: true } : {}),
+    ...pageUrlField(entry.page_url),
   };
 }
 

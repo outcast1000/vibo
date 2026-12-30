@@ -18,6 +18,10 @@ interface Props {
   /** Opens that plugin's page in Extensions — installing or turning it on
    *  stays the user's step there. */
   onShowPlugin?: (pluginId: string) => void;
+  /** The entry is a live station with a website (`stationWebsite`): open it in
+   *  the browser — often the way to listen on a network that blocks the stream
+   *  (issue #181). Absent: no button. */
+  onOpenWebsite?: () => void;
 }
 
 /**
@@ -26,7 +30,7 @@ interface Props {
  * player's own error, and every source the resolver chain asked, in order.
  */
 export default function PlaybackFailureModal({
-  track, failure, onClose, onRetry, onReportProblem, suggestions, onShowPlugin,
+  track, failure, onClose, onRetry, onReportProblem, suggestions, onShowPlugin, onOpenWebsite,
 }: Props) {
   const details = describeTrackFailure(failure);
   return (
@@ -59,6 +63,11 @@ export default function PlaybackFailureModal({
           <button className="ds-btn ds-btn--ghost" onClick={onClose}>
             Close
           </button>
+          {onOpenWebsite && (
+            <button className="ds-btn ds-btn--secondary" onClick={onOpenWebsite}>
+              Open the station's website
+            </button>
+          )}
           <button className="ds-btn ds-btn--primary" onClick={onRetry} autoFocus>
             Try again
           </button>
