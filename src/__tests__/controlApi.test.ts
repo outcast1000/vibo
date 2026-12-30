@@ -9,6 +9,7 @@ import {
   validateIndices,
   asNumberArray,
   asStringArray,
+  asImportedPlays,
   parseQueueItems,
   MAX_QUEUE_ITEMS,
   serializeQueue,
@@ -100,6 +101,24 @@ describe("validateIndices", () => {
     expect(typeof validateIndices("0", 3)).toBe("string");
     expect(typeof validateIndices([0.5], 3)).toBe("string");
     expect(typeof validateIndices([-1], 3)).toBe("string");
+  });
+});
+
+describe("asImportedPlays", () => {
+  it("passes well-formed plays through", () => {
+    const plays = [{ title: "So What", artistName: "Miles Davis", playedAt: 1_600_000_000 }];
+    expect(asImportedPlays(plays)).toEqual(plays);
+  });
+
+  it("refuses the request when any entry isn't a play", () => {
+    const good = { title: "So What", artistName: "Miles Davis", playedAt: 1 };
+    expect(asImportedPlays([])).toBeNull();
+    expect(asImportedPlays("x")).toBeNull();
+    expect(asImportedPlays([good, null])).toBeNull();
+    expect(asImportedPlays([good, { ...good, title: " " }])).toBeNull();
+    expect(asImportedPlays([good, { ...good, artistName: 3 }])).toBeNull();
+    expect(asImportedPlays([good, { ...good, playedAt: 1.5 }])).toBeNull();
+    expect(asImportedPlays([good, { ...good, playedAt: 0 }])).toBeNull();
   });
 });
 

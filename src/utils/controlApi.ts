@@ -75,6 +75,32 @@ export function asNumberArray(value: unknown): number[] | null {
   return value as number[];
 }
 
+/** One play `history.importPlays` adds (POST /v1/history/import). */
+export interface ImportedPlay {
+  title: string;
+  artistName: string;
+  /** Unix seconds. */
+  playedAt: number;
+}
+
+/** The `plays` of a `history.importPlays` request, or null when any entry
+ *  isn't a play. Rust has already checked them (`parse_play_imports`: trimmed
+ *  names, unix seconds, ≤ 500); this only refuses a request that didn't come
+ *  through that route. */
+export function asImportedPlays(value: unknown): ImportedPlay[] | null {
+  if (!Array.isArray(value) || value.length === 0) return null;
+  const plays: ImportedPlay[] = [];
+  for (const v of value) {
+    if (!v || typeof v !== "object") return null;
+    const { title, artistName, playedAt } = v as Record<string, unknown>;
+    if (typeof title !== "string" || !title.trim()) return null;
+    if (typeof artistName !== "string" || !artistName.trim()) return null;
+    if (typeof playedAt !== "number" || !Number.isInteger(playedAt) || playedAt <= 0) return null;
+    plays.push({ title, artistName, playedAt });
+  }
+  return plays;
+}
+
 export function asStringArray(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.filter((v): v is string => typeof v === "string" && v.length > 0);

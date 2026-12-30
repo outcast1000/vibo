@@ -114,6 +114,23 @@ fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{} {}", n, if n == 1 { one } else { many })
 }
 
+/// "3 track likes: “A” – X, “B” – Y +1 more" — an import body's `items`
+/// (each `{ title, artistName }`), the first few named.
+fn import_phrase(req: &Value, one: &str, many: &str) -> Option<String> {
+    let items = req["items"].as_array().filter(|a| !a.is_empty())?;
+    let named: Vec<String> = items.iter().take(NAMED_TRACKS).filter_map(|i| titled(i, "title")).collect();
+    let more = items.len().saturating_sub(named.len());
+    let mut out = plural(items.len(), one, many);
+    if !named.is_empty() {
+        out.push_str(": ");
+        out.push_str(&named.join(", "));
+        if more > 0 {
+            out.push_str(&format!(" +{} more", more));
+        }
+    }
+    Some(out)
+}
+
 /// "“A” – X, “B” – Y +1 more", or "3 tracks" when names are unavailable.
 fn tracks_phrase(req: &Value, path: &str, names: &Names) -> Option<String> {
     if let Some(entries) = req["tracks"].as_array().filter(|a| !a.is_empty()) {
@@ -335,6 +352,8 @@ pub fn describe(route: &str, path: &str, req: &Value, names: &Names) -> Option<S
             path_id(path, "collections").unwrap_or(0),
             if req["full"].as_bool() == Some(true) { " (full rescan)" } else { "" }
         ),
+        "/v1/likes/import" => import_phrase(req, "track like", "track likes")?,
+        "/v1/history/import" => import_phrase(req, "play", "plays")?,
         "/v1/history/delete" => format!(
             "{}{}",
             plural(as_i64_list(&req["playIds"]).len(), "play", "plays"),
@@ -477,6 +496,16 @@ pub fn describe_result(route: &str, res: &Value) -> Option<String> {
             let (packed, requested) = (res["packed"].as_i64()?, res["requested"].as_i64().unwrap_or(0));
             if packed == requested { format!("{} packed", packed) } else { format!("{} of {} packed", packed, requested) }
         }
+        "/v1/likes/import" => format!(
+            "{} applied, {} unchanged",
+            res["applied"].as_u64()?,
+            res["unchanged"].as_u64().unwrap_or(0)
+        ),
+        "/v1/history/import" => format!(
+            "{} imported, {} already there",
+            res["imported"].as_u64()?,
+            res["skipped"].as_u64().unwrap_or(0)
+        ),
         "/v1/history/delete" => format!("{} removed", plural(res["deleted"].as_u64()? as usize, "play", "plays")),
         "/v1/history/rename" => {
             let moved = res["playsMoved"].as_i64().or_else(|| res["plays"].as_i64())?;
@@ -650,4 +679,18 @@ mod tests {
         assert!(d.chars().count() < 100, "{d}");
         assert!(d.contains('…'));
     }
+    #[test]
+    fn test_imports_name_the_first_items_and_count_the_rest() {
+        let items: Vec<Value> = ["So What", "Blue in Green", "Freddie Freeloader", "All Blues"]
+            .iter()
+            .map(|t| json!({ "title": t, "artistName": "Miles Davis", "playedAt": 1 }))
+            .collect();
+        let d = describe("/v1/history/import", "/v1/history/import", &json!({ "items": items }), &Names::default()).unwrap();
+        assert_eq!(d, "4 plays: “So What” – Miles Davis, “Blue in Green” – Miles Davis, “Freddie Freeloader” – Miles Davis +1 more");
+        let d = describe("/v1/likes/import", "/v1/likes/import", &json!({ "items": [{ "title": "Hurt", "artistName": "Johnny Cash" }] }), &Names::default()).unwrap();
+        assert_eq!(d, "1 track like: “Hurt” – Johnny Cash");
+        assert_eq!(describe_result("/v1/likes/import", &json!({ "received": 3, "applied": 2, "unchanged": 1 })).as_deref(), Some("2 applied, 1 unchanged"));
+        assert_eq!(describe_result("/v1/history/import", &json!({ "imported": 0, "skipped": 5 })).as_deref(), Some("0 imported, 5 already there"));
+    }
+
 }

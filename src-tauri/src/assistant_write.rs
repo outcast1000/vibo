@@ -797,6 +797,119 @@ pub fn plan_play_deletes(db: &Database, play_ids: &[i64]) -> Result<(Vec<Planned
     Ok((plan, hash))
 }
 
+// --- Importing likes and plays ---
+
+/// Items per `POST /v1/likes/import` / `POST /v1/history/import` call.
+pub const MAX_IMPORT_ITEMS: usize = 500;
+/// An imported play this close to a play the song already has is the same
+/// play (Vibo's own scrobble, stamped when it counted, vs. the start time the
+/// other service kept) — the window the Community plugin matches by too.
+pub const IMPORT_PLAY_NEAR_SECS: i64 = 300;
+/// How far past this machine's clock a time may be before it counts as "in
+/// the future" — room for the other device's clock, not for milliseconds.
+const IMPORT_CLOCK_SLACK_SECS: i64 = 300;
+
+/// One play to add to the history (`POST /v1/history/import`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayImport {
+    pub title: String,
+    pub artist_name: String,
+    /// Unix seconds.
+    pub played_at: i64,
+}
+
+/// The `items` array of an import body: present, a non-empty array of
+/// objects, at most [`MAX_IMPORT_ITEMS`].
+fn import_items(body: &Value) -> Result<&Vec<Value>, String> {
+    let items = body
+        .get("items")
+        .and_then(Value::as_array)
+        .ok_or("items must be an array of objects")?;
+    if items.is_empty() {
+        return Err("items must not be empty".to_string());
+    }
+    if items.len() > MAX_IMPORT_ITEMS {
+        return Err(format!(
+            "at most {} items per call — send the rest in another call (re-sending items is safe)",
+            MAX_IMPORT_ITEMS
+        ));
+    }
+    if let Some(i) = items.iter().position(|v| !v.is_object()) {
+        return Err(format!("items[{}] must be an object", i));
+    }
+    Ok(items)
+}
+
+/// A required name, trimmed. `null`, missing, non-string or blank is refused.
+fn import_name(item: &Value, i: usize, key: &str) -> Result<String, String> {
+    match item.get(key).and_then(Value::as_str).map(str::trim) {
+        Some(v) if !v.is_empty() => Ok(v.to_string()),
+        _ => Err(format!("items[{}].{} must be a non-empty string", i, key)),
+    }
+}
+
+/// A unix-seconds time: a positive whole number, not in the future (a
+/// milliseconds value lands thousands of years ahead, so it is caught here).
+fn import_time(item: &Value, i: usize, key: &str, now: i64) -> Result<Option<i64>, String> {
+    let Some(v) = item.get(key).filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    let secs = v
+        .as_i64()
+        .filter(|s| *s > 0)
+        .ok_or_else(|| format!("items[{}].{} must be unix seconds (a positive whole number)", i, key))?;
+    if secs > now + IMPORT_CLOCK_SLACK_SECS {
+        return Err(format!(
+            "items[{}].{} is in the future — it must be unix seconds, not milliseconds",
+            i, key
+        ));
+    }
+    Ok(Some(secs))
+}
+
+/// Check a `POST /v1/likes/import` body. All or nothing: the first bad item
+/// refuses the call, named by its index. `liked` is 1 (default) or -1.
+pub fn parse_like_imports(body: &Value, now: i64) -> Result<Vec<crate::db::likes::TrackLikeImport>, String> {
+    import_items(body)?
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            let liked = match item.get("liked").filter(|v| !v.is_null()) {
+                None => 1,
+                Some(v) => match v.as_i64() {
+                    Some(1) => 1,
+                    Some(-1) => -1,
+                    _ => return Err(format!("items[{}].liked must be 1 (liked) or -1 (disliked)", i)),
+                },
+            };
+            Ok(crate::db::likes::TrackLikeImport {
+                title: import_name(item, i, "title")?,
+                artist_name: Some(import_name(item, i, "artistName")?),
+                liked,
+                updated_at: import_time(item, i, "updatedAt", now)?,
+            })
+        })
+        .collect()
+}
+
+/// Check a `POST /v1/history/import` body. All or nothing, like
+/// [`parse_like_imports`]; `playedAt` is required.
+pub fn parse_play_imports(body: &Value, now: i64) -> Result<Vec<PlayImport>, String> {
+    import_items(body)?
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            Ok(PlayImport {
+                title: import_name(item, i, "title")?,
+                artist_name: import_name(item, i, "artistName")?,
+                played_at: import_time(item, i, "playedAt", now)?
+                    .ok_or_else(|| format!("items[{}].playedAt is required (unix seconds)", i))?,
+            })
+        })
+        .collect()
+}
+
 // --- Source-faithful download ---
 
 /// Where the bytes of a landing download come from.
@@ -2408,4 +2521,51 @@ mod tests {
         assert!(validate_filename("a..b").is_err());
         assert!(validate_filename(&"x".repeat(300)).is_err());
     }
+    // --- Importing likes and plays ---
+
+    const NOW: i64 = 1_767_000_000;
+
+    #[test]
+    fn test_like_imports_trim_default_and_keep_times() {
+        let body = json!({ "items": [
+            { "title": "  So What ", "artistName": " Miles Davis" },
+            { "title": "Hurt", "artistName": "Johnny Cash", "liked": -1, "updatedAt": 1_600_000_000 },
+        ]});
+        let items = parse_like_imports(&body, NOW).unwrap();
+        assert_eq!(items[0].title, "So What");
+        assert_eq!(items[0].artist_name.as_deref(), Some("Miles Davis"));
+        assert_eq!((items[0].liked, items[0].updated_at), (1, None));
+        assert_eq!((items[1].liked, items[1].updated_at), (-1, Some(1_600_000_000)));
+    }
+
+    #[test]
+    fn test_like_imports_refuse_the_whole_call_naming_the_item() {
+        let bad = |item: Value| parse_like_imports(&json!({ "items": [{ "title": "A", "artistName": "B" }, item] }), NOW).unwrap_err();
+        assert!(bad(json!({ "title": " ", "artistName": "B" })).contains("items[1].title"));
+        assert!(bad(json!({ "title": "A" })).contains("items[1].artistName"));
+        assert!(bad(json!({ "title": "A", "artistName": "B", "liked": 0 })).contains("items[1].liked"));
+        assert!(bad(json!({ "title": "A", "artistName": "B", "updatedAt": 1.5 })).contains("unix seconds"));
+        assert!(bad(json!({ "title": "A", "artistName": "B", "updatedAt": -3 })).contains("unix seconds"));
+        assert!(bad(json!({ "title": "A", "artistName": "B", "updatedAt": NOW * 1000 })).contains("in the future"));
+        assert!(bad(json!("A – B")).contains("items[1] must be an object"));
+    }
+
+    #[test]
+    fn test_import_items_must_be_a_bounded_non_empty_array() {
+        assert!(parse_like_imports(&json!({}), NOW).unwrap_err().contains("array"));
+        assert!(parse_like_imports(&json!({ "items": [] }), NOW).unwrap_err().contains("empty"));
+        let many: Vec<Value> = (0..=MAX_IMPORT_ITEMS).map(|i| json!({ "title": format!("t{}", i), "artistName": "a" })).collect();
+        assert!(parse_play_imports(&json!({ "items": many }), NOW).unwrap_err().contains("at most 500"));
+    }
+
+    #[test]
+    fn test_play_imports_need_a_time_and_allow_clock_slack() {
+        let ok = parse_play_imports(&json!({ "items": [{ "title": "T", "artistName": "A", "playedAt": NOW + 60 }] }), NOW).unwrap();
+        assert_eq!(ok, vec![PlayImport { title: "T".into(), artist_name: "A".into(), played_at: NOW + 60 }]);
+        let missing = parse_play_imports(&json!({ "items": [{ "title": "T", "artistName": "A" }] }), NOW).unwrap_err();
+        assert!(missing.contains("items[0].playedAt is required"));
+        let ahead = parse_play_imports(&json!({ "items": [{ "title": "T", "artistName": "A", "playedAt": NOW + 3600 }] }), NOW).unwrap_err();
+        assert!(ahead.contains("in the future"));
+    }
+
 }

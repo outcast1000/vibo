@@ -87,6 +87,8 @@
 
     { "tool": "set_like", "args": { "kind": "track", "likeState": 1, "title": "Hunter", "artistName": "Bjork" },
       "requests": [{ "method": "POST", "path": "/v1/likes", "body": { "kind": "track", "likeState": 1, "title": "Hunter", "artistName": "Bjork" } }], "verb": "likes.set" },
+    { "tool": "import_likes", "args": { "items": [{ "title": "Hunter", "artistName": "Bjork", "updatedAt": 1600000000 }] },
+      "requests": [{ "method": "POST", "path": "/v1/likes/import", "body": { "items": [{ "title": "Hunter", "artistName": "Bjork", "updatedAt": 1600000000 }] } }] },
 
     { "tool": "edit_track_tags", "args": { "trackId": 1, "add": ["rock"], "remove": ["pop"] },
       "requests": [{ "method": "POST", "path": "/v1/tracks/1/tags", "body": { "add": ["rock"], "remove": ["pop"] } }], "verb": "tags.edit" },
@@ -96,6 +98,9 @@
 
     { "tool": "delete_history", "args": { "playIds": [7] },
       "requests": [{ "method": "POST", "path": "/v1/history/delete", "body": { "playIds": [7] } }] },
+    { "tool": "import_plays", "args": { "items": [{ "title": "Hunter", "artistName": "Bjork", "playedAt": 1600000000 }] },
+      "requests": [{ "method": "POST", "path": "/v1/history/import", "body": { "items": [{ "title": "Hunter", "artistName": "Bjork", "playedAt": 1600000000 }] } }],
+      "verb": "history.importPlays" },
 
     { "tool": "get_lyrics", "args": { "title": "Hunter", "artistName": "Bjork" },
       "requests": [{ "method": "GET", "path": "/v1/lyrics?title=Hunter&artistName=Bjork" }], "verb": "lyrics.get" },

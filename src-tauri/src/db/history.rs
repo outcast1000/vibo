@@ -1491,10 +1491,28 @@ impl Database {
     /// Each entry is (artist_name, track_title, played_at_unix).
     /// Returns (imported, skipped) counts.
     pub fn record_history_plays_batch(&self, plays: &[(String, String, i64)]) -> SqlResult<(u64, u64)> {
+        self.record_history_plays_batch_near(plays, None)
+    }
+
+    /// [`record_history_plays_batch`] that also skips a play when the same
+    /// song already had a play within `near_secs` of it **before this call**
+    /// (`Some`). For an import of another service's scrobbles: Vibo records a
+    /// play when the scrobble threshold is met, while Last.fm keeps the time
+    /// the song started, so the plays Vibo itself scrobbled never match to the
+    /// second and would count twice. Plays inserted by this same call don't
+    /// count against each other (two real plays minutes apart both land); an
+    /// exact-time repeat is always skipped.
+    pub fn record_history_plays_batch_near(
+        &self,
+        plays: &[(String, String, i64)],
+        near_secs: Option<i64>,
+    ) -> SqlResult<(u64, u64)> {
         let conn = self.conn.lock().unwrap();
         let tx = conn.unchecked_transaction()?;
         let mut imported: u64 = 0;
         let mut skipped: u64 = 0;
+        // Plays with an id up to this one were there before the call.
+        let last_before: i64 = tx.query_row("SELECT COALESCE(MAX(id), 0) FROM history_plays", [], |r| r.get(0))?;
 
         for (artist_name, track_title, played_at) in plays {
             let canonical_artist = strip_diacritics(&artist_name.to_lowercase());
@@ -1531,11 +1549,19 @@ impl Database {
             )?;
 
             // Exact-timestamp dedup: skip if this exact play already exists
-            let exists: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM history_plays WHERE history_track_id = ?1 AND played_at = ?2)",
-                params![history_track_id, played_at],
-                |row| row.get(0),
-            )?;
+            let exists: bool = match near_secs {
+                None => tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM history_plays WHERE history_track_id = ?1 AND played_at = ?2)",
+                    params![history_track_id, played_at],
+                    |row| row.get(0),
+                )?,
+                Some(near) => tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM history_plays WHERE history_track_id = ?1 AND (
+                       played_at = ?2 OR (id <= ?3 AND played_at BETWEEN ?2 - ?4 AND ?2 + ?4)))",
+                    params![history_track_id, played_at, last_before, near],
+                    |row| row.get(0),
+                )?,
+            };
             if exists {
                 skipped += 1;
                 continue;

@@ -2037,7 +2037,9 @@ function App() {
   // API); the view patches its own deletions in place.
   const [historyReloadKey, setHistoryReloadKey] = useState(0);
   // Home's shelves read history too, and refresh by the library revision.
-  const handlePlaysDeleted = () => {
+  // Plays were removed from or imported into the history: the playing song's
+  // ranks and play count, and Home, read it again.
+  const handleHistoryChanged = () => {
     setHistoryRevision(k => k + 1);
     bumpLibraryRevision();
   };
@@ -4844,8 +4846,21 @@ function App() {
     deleteHistoryPlays: async (playIds) => {
       const deleted = await invoke<number>("history_delete_plays", { playIds });
       setHistoryReloadKey(k => k + 1);
-      handlePlaysDeleted();
+      handleHistoryChanged();
       return deleted;
+    },
+    importHistoryPlays: async (plays, nearSecs) => {
+      // The plugins' batch insert (api.library.recordHistoryPlaysBatch) with
+      // the import's window, off the main thread; (artist, title, playedAt).
+      const [imported, skipped] = await invoke<[number, number]>("plugin_record_history_plays_batch", {
+        plays: plays.map((p) => [p.artistName, p.title, p.playedAt]),
+        nearSecs,
+      });
+      if (imported > 0) {
+        setHistoryReloadKey(k => k + 1);
+        handleHistoryChanged();
+      }
+      return { imported, skipped };
     },
     downloads: {
       providers: downloadProviders,
@@ -6655,7 +6670,7 @@ function App() {
                 onToggleDislike={(t) => { likeActions.handleToggleDislike(t); }}
                 onTrackDragStart={contextMenuActions.handleTrackDragStart}
                 reloadKey={historyReloadKey}
-                onPlaysDeleted={handlePlaysDeleted}
+                onPlaysDeleted={handleHistoryChanged}
                 onNotify={notify}
               />
             </>

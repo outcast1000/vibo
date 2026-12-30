@@ -196,6 +196,9 @@ pub(crate) struct ServerState {
     /// (`commands::emit_track_added`). A closure so the router stays testable
     /// without a Tauri app.
     emit_track_added: Arc<dyn Fn(i64) + Send + Sync>,
+    /// `entity-likes-changed { kind: "bulk" }` after an import changed likes —
+    /// every heart and library copy reloads from it. A closure like the others.
+    emit_likes_changed: Arc<dyn Fn() + Send + Sync>,
     bridge_timeout: Duration,
     version: String,
     profile: String,
@@ -307,6 +310,7 @@ pub fn start(
     let activity_handle = app.clone();
     let track_added_handle = app.clone();
     let track_added_db = Arc::clone(&db);
+    let likes_handle = app.clone();
     let state = ServerState {
         db,
         api: Arc::clone(api),
@@ -320,6 +324,10 @@ pub fn start(
         }),
         emit_track_added: Arc::new(move |track_id: i64| {
             crate::commands::emit_track_added(&track_added_handle, &track_added_db, track_id);
+        }),
+        emit_likes_changed: Arc::new(move || {
+            use tauri::Emitter;
+            let _ = likes_handle.emit("entity-likes-changed", json!({ "kind": "bulk" }));
         }),
         bridge_timeout: BRIDGE_TIMEOUT,
         version: version.to_string(),
@@ -465,6 +473,10 @@ pub(crate) fn build_router(state: ServerState) -> Router {
         // no file is touched, so no write scope. Journaled like every write.
         .route("/v1/history/rename", post(handle_history_rename))
         .route("/v1/history/delete", post(handle_history_delete))
+        // Imports of listening data the assistant read elsewhere (a Last.fm
+        // profile): the plugins' batch operations, no write scope — the same
+        // footing as /v1/likes and /v1/history/rename (owner decision, #190).
+        .route("/v1/history/import", post(handle_history_import))
         .route("/v1/tags", get(handle_tags))
         .route("/v1/info/search", get(handle_info_search))
         .route("/v1/logs", get(handle_logs).post(|s, b| handle_bridge_body(s, "logs.set", json!({}), b)))
@@ -541,6 +553,7 @@ pub(crate) fn build_router(state: ServerState) -> Router {
         .route("/v1/queue/randomize", post(|s, b| handle_bridge_body(s, "queue.randomize", json!({}), b)))
         .route("/v1/radio", post(|s, b| handle_bridge_body(s, "radio.start", json!({}), b)))
         .route("/v1/likes", post(|s, b| handle_bridge_body(s, "likes.set", json!({}), b)))
+        .route("/v1/likes/import", post(handle_likes_import))
         .route("/v1/tracks/{id}/tags", post(|s, p, b| handle_track_bridge(s, p, "tags.edit", b)))
         // Assistant write surface — every route below additionally requires a
         // WRITE SCOPE (Settings → AI control), re-read from
@@ -1381,6 +1394,79 @@ async fn handle_history_delete(state: AxumState<ServerState>, body: Bytes) -> Re
             axum::Json(json!({ "applied": true, "deleted": deleted })).into_response()
         }
     }
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// Import track likes by name — loves read from another service. The plugins'
+/// `setTrackLikesBatch` merge: an item with `updatedAt` applies when newer
+/// than the song's stored rating; one without only fills a gap (never
+/// replaces a rating the user has). No `like:changed` — a bulk import is not
+/// the user liking these now, and a plugin forwarding likes would replay it.
+/// Backend-direct: the hearts follow `entity-likes-changed { bulk }`.
+async fn handle_likes_import(state: AxumState<ServerState>, body: Bytes) -> Response {
+    let parsed: Value = match parse_typed(&body) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let now = unix_now();
+    let items = match assistant_write::parse_like_imports(&parsed, now) {
+        Ok(items) => items,
+        Err(e) => return error_response(StatusCode::BAD_REQUEST, e),
+    };
+    let received = items.len();
+    let db = state.0.db.clone();
+    let outcome = tokio::task::spawn_blocking(move || db.import_track_likes(&items, now, true)).await;
+    let applied = match outcome {
+        Ok(Ok(n)) => n,
+        Ok(Err(e)) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        Err(e) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    };
+    if applied > 0 {
+        (state.0.emit_likes_changed)();
+    }
+    assistant_write::log_change(
+        "likes.import",
+        &format!("imported {} track like(s), {} applied", received, applied),
+        &[], // database only — no file is touched
+    );
+    axum::Json(json!({ "received": received, "applied": applied, "unchanged": received - applied })).into_response()
+}
+
+/// Add plays to the listening history — scrobbles read from another service.
+/// The plugins' batch insert with a window: a play within
+/// `IMPORT_PLAY_NEAR_SECS` of one the song already had is skipped (Vibo's own
+/// scrobbles of the same plays), so a re-run imports nothing, and no
+/// `track:scrobbled` is sent, so nothing is scrobbled again. Checked here, applied over the bridge
+/// (`history.importPlays`) so an open History view, Home and the playing
+/// song's play count are read again — as `/v1/history/delete` does.
+async fn handle_history_import(state: AxumState<ServerState>, body: Bytes) -> Response {
+    let parsed: Value = match parse_typed(&body) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let plays = match assistant_write::parse_play_imports(&parsed, unix_now()) {
+        Ok(plays) => plays,
+        Err(e) => return error_response(StatusCode::BAD_REQUEST, e),
+    };
+    let timeout = state.0.bridge_timeout;
+    let payload = json!({ "plays": plays, "nearSecs": assistant_write::IMPORT_PLAY_NEAR_SECS });
+    let result = match bridge_value(&state.0, "history.importPlays", payload, timeout).await {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let (imported, skipped) = (result["imported"].as_i64().unwrap_or(0), result["skipped"].as_i64().unwrap_or(0));
+    assistant_write::log_change(
+        "history.import",
+        &format!("imported {} play(s) into the history, {} already there", imported, skipped),
+        &[], // database only — no file is touched
+    );
+    axum::Json(json!({ "imported": imported, "skipped": skipped })).into_response()
 }
 
 #[derive(serde::Deserialize)]
@@ -2805,6 +2891,7 @@ mod tests {
             emit,
             emit_activity: Arc::new(|_| {}),
             emit_track_added: Arc::new(|_| {}),
+            emit_likes_changed: Arc::new(|| {}),
             bridge_timeout: Duration::from_millis(50),
             version: "0.0.0-test".to_string(),
             profile: "test".to_string(),
@@ -3910,6 +3997,138 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(body_json(res).await, json!({ "applied": true, "deleted": 1 }));
         assert_eq!(*seen.lock().unwrap(), vec![("history.deletePlays".to_string(), json!({ "playIds": [id] }))]);
+    }
+
+    /// Likes import: the batch merge with no scope, a re-run applies nothing,
+    /// an undated item never replaces a rating the user has, bad input is
+    /// refused whole, and the hearts are told only when something changed.
+    #[tokio::test]
+    async fn test_likes_import_merges_by_name_and_is_safe_to_repeat() {
+        let mut state = test_state(noop_emit());
+        let told = Arc::new(Mutex::new(0usize));
+        let told_in = Arc::clone(&told);
+        state.emit_likes_changed = Arc::new(move || *told_in.lock().unwrap() += 1);
+        let db = state.db.clone();
+        // The user already disliked one of the songs, recently.
+        let hurt = crate::db::likes::build_entity_key("track", "Hurt", Some("Johnny Cash"));
+        db.set_entity_like("track", &hurt, -1, None, unix_now() - 10).unwrap();
+        let router = build_router(state);
+        let post = |body: Value| router.clone().oneshot(request_json("POST", "/v1/likes/import", TEST_TOKEN, &body.to_string()));
+        let body = json!({ "items": [
+            { "title": "So What", "artistName": "Miles Davis", "updatedAt": 1_600_000_000 },
+            { "title": "Hurt", "artistName": "Johnny Cash" },
+            { "title": "Teardrop", "artistName": "Massive Attack", "liked": -1 },
+        ]});
+
+        let res = post(body.clone()).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(body_json(res).await, json!({ "received": 3, "applied": 2, "unchanged": 1 }));
+        assert_eq!(*told.lock().unwrap(), 1);
+        let states = db
+            .get_track_like_states(&[
+                ("So What".into(), Some("Miles Davis".into())),
+                ("Hurt".into(), Some("Johnny Cash".into())),
+                ("Teardrop".into(), Some("Massive Attack".into())),
+            ])
+            .unwrap();
+        assert_eq!(states, vec![1, -1, -1], "the undated love must not replace the user's dislike");
+        // What a like sync sends on: the undated import must lose every merge.
+        let synced = db.list_likes_for_sync().unwrap();
+        let undated = synced.iter().find(|l| l.name == "Teardrop").expect("imported like is listed");
+        assert_eq!(undated.updated_at, crate::db::likes::UNDATED_IMPORT_TIME);
+
+        let again = body_json(post(body).await.unwrap()).await;
+        assert_eq!(again["applied"], json!(0), "a re-run applies nothing");
+        assert_eq!(*told.lock().unwrap(), 1, "nothing changed, nothing to tell");
+
+        for bad in [json!({ "items": [] }), json!({ "items": [{ "title": "X" }] }), json!({ "items": [{ "title": "X", "artistName": "Y", "liked": 0 }] })] {
+            assert_eq!(post(bad.clone()).await.unwrap().status(), StatusCode::BAD_REQUEST, "{bad}");
+        }
+    }
+
+    /// Plays import: checked in Rust, applied over the bridge with the
+    /// cleaned plays; a re-run imports nothing.
+    #[tokio::test]
+    async fn test_history_import_checks_then_bridges_and_skips_repeats() {
+        let api_slot: Arc<Mutex<Option<Arc<ControlApi>>>> = Arc::new(Mutex::new(None));
+        let db_slot: Arc<Mutex<Option<Arc<Database>>>> = Arc::new(Mutex::new(None));
+        let (responder_api, responder_db) = (Arc::clone(&api_slot), Arc::clone(&db_slot));
+        let seen: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
+        let seen_in = Arc::clone(&seen);
+        // Stands in for the webview: records the verb and runs the batch
+        // insert `history.importPlays` runs.
+        let state = test_state(Arc::new(move |req: &ControlRequest| {
+            seen_in.lock().unwrap().push((req.verb.clone(), req.payload.clone()));
+            let (Some(api), Some(db)) = (responder_api.lock().unwrap().clone(), responder_db.lock().unwrap().clone()) else { return };
+            let plays: Vec<(String, String, i64)> = req.payload["plays"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| (p["artistName"].as_str().unwrap().to_string(), p["title"].as_str().unwrap().to_string(), p["playedAt"].as_i64().unwrap()))
+                .collect();
+            let (imported, skipped) = db.record_history_plays_batch_near(&plays, req.payload["nearSecs"].as_i64()).unwrap();
+            api.respond(req.id, true, json!({ "imported": imported, "skipped": skipped }));
+        }));
+        *api_slot.lock().unwrap() = Some(Arc::clone(&state.api));
+        *db_slot.lock().unwrap() = Some(state.db.clone());
+        let router = build_router(state);
+        let post = |body: Value| router.clone().oneshot(request_json("POST", "/v1/history/import", TEST_TOKEN, &body.to_string()));
+
+        for bad in [
+            json!({ "items": [{ "title": "One", "artistName": "Ann" }] }),
+            json!({ "items": [{ "title": "One", "artistName": "Ann", "playedAt": unix_now() * 1000 }] }),
+            json!({ "items": [{ "title": "", "artistName": "Ann", "playedAt": 100 }] }),
+        ] {
+            assert_eq!(post(bad.clone()).await.unwrap().status(), StatusCode::BAD_REQUEST, "{bad}");
+        }
+        assert!(seen.lock().unwrap().is_empty(), "bad input never reaches the webview");
+
+        let body = json!({ "items": [
+            { "title": " One ", "artistName": "Ann", "playedAt": 100 },
+            { "title": "Two", "artistName": "Ann", "playedAt": 200 },
+        ]});
+        let res = post(body.clone()).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(body_json(res).await, json!({ "imported": 2, "skipped": 0 }));
+        assert_eq!(
+            seen.lock().unwrap()[0],
+            ("history.importPlays".to_string(), json!({ "plays": [
+                { "title": "One", "artistName": "Ann", "playedAt": 100 },
+                { "title": "Two", "artistName": "Ann", "playedAt": 200 },
+            ], "nearSecs": assistant_write::IMPORT_PLAY_NEAR_SECS }))
+        );
+        assert_eq!(body_json(post(body).await.unwrap()).await, json!({ "imported": 0, "skipped": 2 }));
+        // Vibo's own play, stamped when it counted, vs. the start time the
+        // other service kept three minutes earlier: the same play.
+        let own = json!({ "items": [{ "title": "Three", "artistName": "Ann", "playedAt": 10_000 }] });
+        assert_eq!(body_json(post(own).await.unwrap()).await, json!({ "imported": 1, "skipped": 0 }));
+        let lastfm = json!({ "items": [{ "title": "Three", "artistName": "Ann", "playedAt": 10_000 - 180 }] });
+        assert_eq!(body_json(post(lastfm).await.unwrap()).await, json!({ "imported": 0, "skipped": 1 }));
+        // Two real plays minutes apart in one call both land.
+        let twice = json!({ "items": [
+            { "title": "Four", "artistName": "Ann", "playedAt": 20_000 },
+            { "title": "Four", "artistName": "Ann", "playedAt": 20_120 },
+        ]});
+        assert_eq!(body_json(post(twice).await.unwrap()).await, json!({ "imported": 2, "skipped": 0 }));
+    }
+
+    /// Both imports are writes: refused while paused, before anything runs.
+    #[tokio::test]
+    async fn test_imports_are_refused_while_paused() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::assistant_activity::set_paused(dir.path(), true).unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let state = assistant_state(dir.path().to_path_buf(), Arc::clone(&seen));
+        let db = state.db.clone();
+        let router = build_router(state);
+        let like = r#"{"items":[{"title":"So What","artistName":"Miles Davis"}]}"#;
+        let play = r#"{"items":[{"title":"So What","artistName":"Miles Davis","playedAt":100}]}"#;
+        for (path, body) in [("/v1/likes/import", like), ("/v1/history/import", play)] {
+            let res = router.clone().oneshot(request_json("POST", path, TEST_TOKEN, body)).await.unwrap();
+            assert_eq!(res.status(), StatusCode::LOCKED, "{path}");
+        }
+        assert!(seen.lock().unwrap().is_empty());
+        assert_eq!(db.get_track_like_states(&[("So What".into(), Some("Miles Davis".into()))]).unwrap(), vec![0]);
     }
 
     /// File-tag writes bridge to the frontend (the canonical bulk edit) once
