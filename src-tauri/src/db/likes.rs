@@ -17,6 +17,11 @@ fn untrimmed_norm_segment(s: Option<&str>) -> String {
     strip_diacritics(&s.unwrap_or("").to_lowercase())
 }
 
+/// When an imported like of unknown date was set, as far as the store is
+/// concerned: older than any real rating, so every newer-wins merge — here
+/// and on the user's other devices — prefers the user's own.
+pub const UNDATED_IMPORT_TIME: i64 = 1;
+
 /// One track like an outside source hands over, by name
 /// ([`Database::import_track_likes`]). `liked` is 1 or -1; `updated_at` is
 /// when it was set, unix seconds, when the source knows it.
@@ -360,11 +365,12 @@ impl Database {
     /// Track likes from an outside source — a plugin's `setTrackLikesBatch`, the
     /// control API's `POST /v1/likes/import` — through the same merge as
     /// [`import_likes_rows`]. An item with an `updated_at` is applied when it is
-    /// newer than the song's stored rating. One without is stamped `now`, and
-    /// with `undated_fills_gaps` it is only *added* — it never replaces a rating
-    /// the song already has, since an import of unknown date can't be newer
-    /// than the user's own like (and a re-run then applies nothing). Without
-    /// the flag (the plugin path) `now` wins like any newer change. Returns
+    /// newer than the song's stored rating. Without the flag (the plugin path)
+    /// one with none is stamped `now` and wins like any newer change. With
+    /// `undated_fills_gaps` it is only *added* — it never replaces a rating the
+    /// song already has — and stamped [`UNDATED_IMPORT_TIME`], so it also loses
+    /// every newer-wins merge elsewhere: a like sync (Community's `listLikes`)
+    /// must not carry it over a rating the user set on another device. Returns
     /// the number of rows applied.
     pub fn import_track_likes(&self, items: &[TrackLikeImport], now: i64, undated_fills_gaps: bool) -> SqlResult<usize> {
         let rows: Vec<(LikeExportRow, bool)> = items
@@ -378,7 +384,9 @@ impl Database {
                         serde_json::json!({ "title": t.title, "name": t.title, "artist_name": t.artist_name })
                             .to_string(),
                     ),
-                    updated_at: t.updated_at.unwrap_or(now),
+                    updated_at: t
+                        .updated_at
+                        .unwrap_or(if undated_fills_gaps { UNDATED_IMPORT_TIME } else { now }),
                 };
                 (row, undated_fills_gaps && t.updated_at.is_none())
             })

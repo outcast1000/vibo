@@ -321,15 +321,20 @@ library or not:
 - `import_likes` `{ items: [{ title, artistName, liked?, updatedAt? }] }` →
   `{ received, applied, unchanged }`. An item with `updatedAt` (unix seconds)
   applies when it is newer than the song's rating in Vibo; one without only adds
-  a rating the song doesn't have — it never replaces one the user set.
+  a rating the song doesn't have — it never replaces one the user set, and is
+  stored as older than any real rating, so a like sync never carries it over
+  one the user set on another device.
 - `import_plays` `{ items: [{ title, artistName, playedAt }] }` →
-  `{ imported, skipped }`. A play already in the history at that exact second
-  is skipped.
+  `{ imported, skipped }`. A play within 5 minutes of a play the song already
+  had is skipped: Vibo records a play when it counts, while Last.fm keeps the
+  time the song started, so the plays Vibo itself scrobbled would otherwise
+  count twice. Plays in the same call don't count against each other.
 
 Both are safe to repeat, so after a failure the assistant just sends the batch
-again. Neither is the user acting now: no plugin hears of an imported like
-(Last.fm love, Community), nothing is scrobbled again, and the data stays on
-this device. One bad item (blank name, a time in milliseconds or in the future)
+again — with one limit: Vibo keeps no record of a cleared rating, so a song the
+user un-liked since the last import gets its like back. Neither is the user
+acting now: no plugin hears of an imported like as it happens (Last.fm love),
+and nothing is scrobbled again. One bad item (blank name, a time in milliseconds or in the future)
 refuses the whole call and names it. Like `set_like` and `rename_history` they
 need no permission switch; they are refused while the assistant is paused and
 journaled like every write.

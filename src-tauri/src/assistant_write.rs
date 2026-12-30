@@ -801,6 +801,10 @@ pub fn plan_play_deletes(db: &Database, play_ids: &[i64]) -> Result<(Vec<Planned
 
 /// Items per `POST /v1/likes/import` / `POST /v1/history/import` call.
 pub const MAX_IMPORT_ITEMS: usize = 500;
+/// An imported play this close to a play the song already has is the same
+/// play (Vibo's own scrobble, stamped when it counted, vs. the start time the
+/// other service kept) — the window the Community plugin matches by too.
+pub const IMPORT_PLAY_NEAR_SECS: i64 = 300;
 /// How far past this machine's clock a time may be before it counts as "in
 /// the future" — room for the other device's clock, not for milliseconds.
 const IMPORT_CLOCK_SLACK_SECS: i64 = 300;

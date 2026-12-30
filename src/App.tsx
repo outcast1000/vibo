@@ -4849,11 +4849,12 @@ function App() {
       handleHistoryChanged();
       return deleted;
     },
-    importHistoryPlays: async (plays) => {
-      // The plugins' batch insert (api.library.recordHistoryPlaysBatch), off
-      // the main thread; it takes (artist, title, playedAt) tuples.
+    importHistoryPlays: async (plays, nearSecs) => {
+      // The plugins' batch insert (api.library.recordHistoryPlaysBatch) with
+      // the import's window, off the main thread; (artist, title, playedAt).
       const [imported, skipped] = await invoke<[number, number]>("plugin_record_history_plays_batch", {
         plays: plays.map((p) => [p.artistName, p.title, p.playedAt]),
+        nearSecs,
       });
       if (imported > 0) {
         setHistoryReloadKey(k => k + 1);

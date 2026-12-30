@@ -1439,9 +1439,10 @@ async fn handle_likes_import(state: AxumState<ServerState>, body: Bytes) -> Resp
 }
 
 /// Add plays to the listening history — scrobbles read from another service.
-/// The plugins' `recordHistoryPlaysBatch`: a play already there at that exact
-/// time is skipped, so a re-run imports nothing, and no `track:scrobbled` is
-/// sent, so nothing is scrobbled again. Checked here, applied over the bridge
+/// The plugins' batch insert with a window: a play within
+/// `IMPORT_PLAY_NEAR_SECS` of one the song already had is skipped (Vibo's own
+/// scrobbles of the same plays), so a re-run imports nothing, and no
+/// `track:scrobbled` is sent, so nothing is scrobbled again. Checked here, applied over the bridge
 /// (`history.importPlays`) so an open History view, Home and the playing
 /// song's play count are read again — as `/v1/history/delete` does.
 async fn handle_history_import(state: AxumState<ServerState>, body: Bytes) -> Response {
@@ -1454,7 +1455,8 @@ async fn handle_history_import(state: AxumState<ServerState>, body: Bytes) -> Re
         Err(e) => return error_response(StatusCode::BAD_REQUEST, e),
     };
     let timeout = state.0.bridge_timeout;
-    let result = match bridge_value(&state.0, "history.importPlays", json!({ "plays": plays }), timeout).await {
+    let payload = json!({ "plays": plays, "nearSecs": assistant_write::IMPORT_PLAY_NEAR_SECS });
+    let result = match bridge_value(&state.0, "history.importPlays", payload, timeout).await {
         Ok(v) => v,
         Err(resp) => return resp,
     };
@@ -4030,6 +4032,10 @@ mod tests {
             ])
             .unwrap();
         assert_eq!(states, vec![1, -1, -1], "the undated love must not replace the user's dislike");
+        // What a like sync sends on: the undated import must lose every merge.
+        let synced = db.list_likes_for_sync().unwrap();
+        let undated = synced.iter().find(|l| l.name == "Teardrop").expect("imported like is listed");
+        assert_eq!(undated.updated_at, crate::db::likes::UNDATED_IMPORT_TIME);
 
         let again = body_json(post(body).await.unwrap()).await;
         assert_eq!(again["applied"], json!(0), "a re-run applies nothing");
@@ -4060,7 +4066,7 @@ mod tests {
                 .iter()
                 .map(|p| (p["artistName"].as_str().unwrap().to_string(), p["title"].as_str().unwrap().to_string(), p["playedAt"].as_i64().unwrap()))
                 .collect();
-            let (imported, skipped) = db.record_history_plays_batch(&plays).unwrap();
+            let (imported, skipped) = db.record_history_plays_batch_near(&plays, req.payload["nearSecs"].as_i64()).unwrap();
             api.respond(req.id, true, json!({ "imported": imported, "skipped": skipped }));
         }));
         *api_slot.lock().unwrap() = Some(Arc::clone(&state.api));
@@ -4089,9 +4095,21 @@ mod tests {
             ("history.importPlays".to_string(), json!({ "plays": [
                 { "title": "One", "artistName": "Ann", "playedAt": 100 },
                 { "title": "Two", "artistName": "Ann", "playedAt": 200 },
-            ]}))
+            ], "nearSecs": assistant_write::IMPORT_PLAY_NEAR_SECS }))
         );
         assert_eq!(body_json(post(body).await.unwrap()).await, json!({ "imported": 0, "skipped": 2 }));
+        // Vibo's own play, stamped when it counted, vs. the start time the
+        // other service kept three minutes earlier: the same play.
+        let own = json!({ "items": [{ "title": "Three", "artistName": "Ann", "playedAt": 10_000 }] });
+        assert_eq!(body_json(post(own).await.unwrap()).await, json!({ "imported": 1, "skipped": 0 }));
+        let lastfm = json!({ "items": [{ "title": "Three", "artistName": "Ann", "playedAt": 10_000 - 180 }] });
+        assert_eq!(body_json(post(lastfm).await.unwrap()).await, json!({ "imported": 0, "skipped": 1 }));
+        // Two real plays minutes apart in one call both land.
+        let twice = json!({ "items": [
+            { "title": "Four", "artistName": "Ann", "playedAt": 20_000 },
+            { "title": "Four", "artistName": "Ann", "playedAt": 20_120 },
+        ]});
+        assert_eq!(body_json(post(twice).await.unwrap()).await, json!({ "imported": 2, "skipped": 0 }));
     }
 
     /// Both imports are writes: refused while paused, before anything runs.

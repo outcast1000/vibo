@@ -287,10 +287,13 @@ pub fn plugin_getenv(key: String) -> Result<Option<String>, String> {
 pub async fn plugin_record_history_plays_batch(
     state: State<'_, AppState>,
     plays: Vec<(String, String, i64)>,
+    near_secs: Option<i64>,
 ) -> Result<(u64, u64), String> {
     // Off the main thread: a Last.fm import or the Community plugin merging
-    // a whole history hands over thousands of plays at once.
-    with_db(&state, move |db| db.record_history_plays_batch(&plays)).await
+    // a whole history hands over thousands of plays at once. `near_secs` is
+    // the control API's import window (`Database::record_history_plays_batch_near`);
+    // the plugin bridge never sends it and keeps the exact-time rule.
+    with_db(&state, move |db| db.record_history_plays_batch_near(&plays, near_secs.map(|n| n.clamp(0, 3600)))).await
 }
 
 /// One track like a plugin wants to persist (used by the Last.fm loved-tracks
