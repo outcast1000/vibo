@@ -144,7 +144,67 @@ pub(crate) fn fix_encoding(s: &str) -> String {
 /// re-decoded with one codepage (ASCII is the same in all of them). A Western
 /// title still passes untouched: "Björk - Jóga" has no word that is mostly
 /// accented letters.
+///
+/// HTML character references are decoded last ([`decode_char_refs`]): Icecast
+/// sends titles as Latin-1 unless told otherwise and writes every letter that
+/// doesn't fit as `&#920;`, so a Greek title arrives as nothing but codes.
 pub(crate) fn fix_stream_title_encoding(s: &str) -> String {
+    decode_char_refs(&fix_stream_title_codepage(s))
+}
+
+/// Decode `&#920;`, `&#x398;` and the basic named references (`&amp;` …), once:
+/// `&amp;#920;` becomes the text `&#920;`. Anything else with an `&` in it
+/// ("Simon & Garfunkel", an unknown name, a control character) stays as it is.
+fn decode_char_refs(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let decoded = rest
+            .find(';')
+            .and_then(|end| char_ref(&rest[1..end]).map(|c| (c, end + 1)));
+        match decoded {
+            Some((c, len)) => {
+                out.push(c);
+                rest = &rest[len..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The character a reference names, given what stands between `&` and `;`.
+fn char_ref(name: &str) -> Option<char> {
+    if let Some(num) = name.strip_prefix('#') {
+        let (digits, radix) = match num.strip_prefix(['x', 'X']) {
+            Some(hex) => (hex, 16),
+            None => (num, 10),
+        };
+        // `from_str_radix` accepts a leading '+', which is not a reference.
+        if !digits.chars().all(|c| c.is_digit(radix)) {
+            return None;
+        }
+        let c = char::from_u32(u32::from_str_radix(digits, radix).ok()?)?;
+        return (!c.is_control()).then_some(c);
+    }
+    match name {
+        "amp" => Some('&'),
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "quot" => Some('"'),
+        "apos" => Some('\''),
+        "nbsp" => Some(' '),
+        _ => None,
+    }
+}
+
+fn fix_stream_title_codepage(s: &str) -> String {
     if !s.chars().any(|c| c as u32 > 0x7F) || !s.chars().all(|c| (c as u32) <= 0x00FF) {
         return s.to_string();
     }
@@ -1368,6 +1428,27 @@ mod tests {
     fn test_stream_title_utf8_read_as_latin1() {
         let garbled: String = "Αθηνα".as_bytes().iter().map(|&b| b as char).collect();
         assert_eq!(fix_stream_title_encoding(&format!("X - {garbled}")), "X - Αθηνα");
+    }
+
+    #[test]
+    fn test_stream_title_decodes_html_character_references() {
+        // What Icecast 2.4 sent for a Greek title on a Latin-1 mount.
+        assert_eq!(
+            fix_stream_title_encoding("&#928;&#945;&#955;&#953;&#940; - &#x3A0;&#x3BB;&#x3B7;&#x3B3;&#x3AE;"),
+            "Παλιά - Πληγή"
+        );
+        // Letters Latin-1 does have arrive as themselves beside the codes.
+        assert_eq!(fix_stream_title_encoding("Björk - &#920;"), "Björk - Θ");
+        assert_eq!(fix_stream_title_encoding("Simon &amp; Garfunkel - Don&apos;t"), "Simon & Garfunkel - Don't");
+        // Decoded once, never twice.
+        assert_eq!(fix_stream_title_encoding("&amp;#920;"), "&#920;");
+    }
+
+    #[test]
+    fn test_stream_title_leaves_other_ampersands_alone() {
+        for t in ["Simon & Garfunkel - America", "R&B; Soul", "&#; &#x; &#+65; &#0; &#10; &#xD800; &#99999999999;", "A &", "&#920"] {
+            assert_eq!(fix_stream_title_encoding(t), t);
+        }
     }
 
     #[test]
