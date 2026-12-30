@@ -136,6 +136,12 @@ describe("permissions", () => {
     expect(() => checkPermission("p", ["env:LASTFM_API_KEY"], "env.get", ["AWS_SECRET_ACCESS_KEY"])).toThrow(/env:AWS_SECRET_ACCESS_KEY/);
   });
 
+  it("gates playNext on playback:control, not playback:read", () => {
+    expect(() => checkPermission("p", [], "playback.playNext", [{ title: "Song" }])).toThrow(/playback:control/);
+    expect(() => checkPermission("p", ["playback:read"], "playback.playNext", [{ title: "Song" }])).toThrow(/playback:control/);
+    expect(() => checkPermission("p", ["playback:control"], "playback.playNext", [{ title: "Song" }])).not.toThrow();
+  });
+
   it("splits cue sheet reads from writes", () => {
     expect(() => checkPermission("p", [], "cues.list", [])).toThrow(/cues:read/);
     expect(() => checkPermission("p", ["cues:read"], "cues.get", ["Song", "Artist"])).not.toThrow();

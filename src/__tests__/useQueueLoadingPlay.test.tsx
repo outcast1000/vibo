@@ -190,6 +190,19 @@ describe("waitForLoadingPlay", () => {
   });
 });
 
+describe("insertNextAndPlay during an extend", () => {
+  it("keeps the extend: its remainder still appends behind", () => {
+    const { hook } = mountQueue();
+    let loading: LoadingPlay | null = null;
+    act(() => {
+      hook.result.current.playTracks([makeTrack(1)], 0, null, { fillsLater: true });
+      loading = hook.result.current.beginLoadingPlay({ mode: "extend", ...INFO });
+    });
+    act(() => { hook.result.current.insertNextAndPlay(makeTrack(9)); });
+    expect(hook.result.current.isLoadingPlayLive(loading!)).toBe(true);
+  });
+});
+
 describe("switch (no known first track)", () => {
   function startSwitch(hook: Hook) {
     let loading: LoadingPlay | null = null;
@@ -199,6 +212,17 @@ describe("switch (no known first track)", () => {
     });
     return loading!;
   }
+
+  it("is dropped by a track played without replacing the queue (insertNextAndPlay)", () => {
+    // A plugin's api.playback.playNext or a viboplr://play link while a Home
+    // card is still loading: the track the user just picked must not be cut
+    // off by the card's list landing a moment later.
+    const { hook } = mountQueue();
+    const loading = startSwitch(hook);
+    act(() => { hook.result.current.insertNextAndPlay(makeTrack(9)); });
+    expect(hook.result.current.isLoadingPlayLive(loading)).toBe(false);
+    expect(hook.result.current.loadingPlay).toBeNull();
+  });
 
   it("waits for the switch at the end of the old queue, and stands down when it lands", async () => {
     const { hook, handlePlay } = mountQueue();

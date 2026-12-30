@@ -458,6 +458,8 @@ export interface PluginPlaybackCallbacks {
   playTracks: (tracks: PluginTrack[], startIndex?: number, context?: PluginPlayContext) => void;
   insertTrack: (track: PluginTrack, position: number) => void;
   insertTracks: (tracks: PluginTrack[], position: number) => void;
+  /** Insert after the playing entry and start it; the rest of the queue stays. */
+  playNext: (track: PluginTrack) => void;
   // Resolves with the number of tracks actually appended (0 = nothing landed).
   playWithBackfill: (opts: {
     head: PluginTrack[];
@@ -1513,6 +1515,9 @@ export function usePlugins(
           },
           insertTracks: (tracks, position) => {
             playbackCallbacksRef.current?.insertTracks(tracks, position);
+          },
+          playNext: (track) => {
+            playbackCallbacksRef.current?.playNext(track);
           },
           // The plugin's id rides along so the queue panel can say who is
           // building the list ("loading from Spotify").

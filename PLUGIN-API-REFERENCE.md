@@ -47,6 +47,7 @@ Complete reference of all functions and events available to Vibo plugins via the
 | `playTracks(tracks, startIndex, context)` | Play multiple PluginTracks with optional playlist context (name, coverUrl, source, metadata) | **spotify-browse** — plays playlist from clicked track or start |
 | `insertTrack(track, position)` | Insert a PluginTrack into the queue at position (-1 = end) | — |
 | `insertTracks(tracks, position)` | Insert multiple PluginTracks into the queue at position (-1 = end) | **spotify-browse** — enqueues playlist tracks |
+| `playNext(track)` | Play a PluginTrack now without replacing the queue: inserted right after the playing entry and started (`playback:control`; feature-detect) | **ytdlp** — "Watch YouTube video" |
 | `onTrackStarted(handler)` | Event: track starts playing | **lastfm** — sends "now playing" update to Last.fm |
 | `onTrackScrobbled(handler)` | Event: scrobble threshold met (50% or 4min) | **lastfm** — scrobbles the track to Last.fm |
 | `onTrackLiked(handler)` | Event: track liked/unliked | **lastfm** — syncs love/unlove status with Last.fm |

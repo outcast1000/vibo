@@ -962,6 +962,7 @@ function App() {
     enqueueTracks: queueHook.enqueueTracks,
     queueIndex: () => queueHook.queueIndex,
     playWithBackfill: (opts) => playWithBackfillRef.current(opts),
+    insertNextAndPlay: queueHook.insertNextAndPlay,
   }), [queueHook]);
 
   const pluginPlaybackCallbacks = useMemo(() => ({
@@ -1006,6 +1007,12 @@ function App() {
       queueOps.addToQueue(queueOpsDeps, tracks.map(pluginTrackToQueueTrack), {
         position: position === -1 ? "end" : position,
       });
+    },
+    // Start this track now, keeping the queue: inserted after the playing
+    // entry (yt-dlp's "Watch YouTube video" on a song that isn't the one
+    // playing — or is).
+    playNext: (track: PluginTrack) => {
+      queueOps.playNext(queueOpsDeps, pluginTrackToQueueTrack(track));
     },
   }), [queueOpsDeps, pluginPlaylistContext]);
   const pluginHostCallbacksRef = useRef<PluginHostCallbacks | undefined>(undefined);
