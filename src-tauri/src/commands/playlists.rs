@@ -21,8 +21,12 @@ pub fn save_playlist_entries(
 pub fn load_playlist(
     path: String,
 ) -> Result<PlaylistLoadResult, String> {
-    let content = std::fs::read_to_string(&path)
+    let bytes = std::fs::read(&path)
         .map_err(|e| format!("Failed to read playlist: {}", e))?;
+    // Not UTF-8 is an error, never a guess: wrongly decoded paths would replace
+    // the queue with files that don't exist.
+    let content = std::str::from_utf8(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
+        .map_err(|_| "Failed to read playlist: its text is not UTF-8".to_string())?;
     let playlist_path = std::path::Path::new(&path);
     let parent_dir = playlist_path.parent();
 

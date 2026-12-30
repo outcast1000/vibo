@@ -30,7 +30,7 @@ describe("playNext", () => {
     const deps = makeDeps(3);
     const track = qt("v");
     expect(playNext(deps, track)).toEqual({ ...track, key: "q:queued" });
-    expect(deps.insertNextAndPlay).toHaveBeenCalledWith(track);
+    expect(deps.insertNextAndPlay).toHaveBeenCalledWith(track, []);
     expect(deps.playTracks).not.toHaveBeenCalled();
     expect(deps.enqueueTracks).not.toHaveBeenCalled();
   });

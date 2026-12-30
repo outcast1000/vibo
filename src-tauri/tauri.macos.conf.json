@@ -58,6 +58,16 @@
         "description": "Video file",
         "role": "Viewer",
         "rank": "Alternate"
+      },
+      {
+        "name": "Viboplr.Station",
+        "ext": [
+          "pls",
+          "m3u"
+        ],
+        "description": "Radio station or playlist",
+        "role": "Viewer",
+        "rank": "Alternate"
       }
     ]
   }

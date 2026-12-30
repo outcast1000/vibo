@@ -13,7 +13,7 @@ var DEFAULT_SERVER = "de1.api.radio-browser.info";
 var SERVER_LIST_URL = "https://all.api.radio-browser.info/json/servers";
 // Radio Browser asks every client for "AppName/version". scripts/bump.sh keeps
 // VERSION in step with manifest.json, and a test checks it.
-var VERSION = "0.13.0";
+var VERSION = "0.14.0";
 var USER_AGENT = "Vibo-LiveRadio/" + VERSION;
 var TIMEOUT_MS = 12000;
 var PAGE = 60;
@@ -525,6 +525,49 @@ function firstStreamUrl(text) {
     if (isHttp(line)) return line;
   }
   return null;
+}
+
+/** Every stream a .pls or .m3u file names: [{ url, name }] in file order. */
+function playlistEntries(text) {
+  var titles = {};
+  var out = [];
+  var name = null;
+  String(text || "").split(/\r?\n/).forEach(function (raw) {
+    var line = raw.trim();
+    var title = /^Title(\d+)\s*=\s*(.*)$/i.exec(line);
+    if (title) { titles[title[1]] = title[2]; return; }
+    // The name follows the first comma that isn't inside a quoted attribute.
+    var inf = /^#EXTINF:(?:"[^"]*"|[^",])*,(.*)$/i.exec(line);
+    if (inf) { name = trim(inf[1]) || null; return; }
+    var file = /^File(\d+)\s*=\s*(.*)$/i.exec(line);
+    var url = file ? file[2] : line;
+    if (!isHttp(url)) return;
+    out.push({ url: url, name: name, n: file ? file[1] : null });
+    name = null;
+  });
+  return out.map(function (e) { return { url: e.url, name: trim(e.n && titles[e.n]) || e.name }; });
+}
+
+/** A name without a mirror's marking: "(#2 - 41/500) Groove" and "Groove (#1)"
+ *  are both "Groove". */
+function withoutMirrorMark(name) {
+  return trim(name).replace(/\(#\d+[^)]*\)/g, " ").replace(/\s+/g, " ").replace(/\s+:/g, ":").trim();
+}
+
+/** The different stations among a file's entries: differently named ones. The
+ *  same name again, or no name beside named ones, is a mirror; with no names
+ *  at all, every entry is a mirror of the first. */
+function differentStations(entries) {
+  var named = [];
+  var seen = {};
+  entries.forEach(function (e) {
+    var name = withoutMirrorMark(e.name);
+    var key = "n:" + name.toLowerCase();
+    if (!name || seen[key]) return;
+    seen[key] = true;
+    named.push({ url: e.url, name: name });
+  });
+  return named.length ? named : entries.slice(0, 1);
 }
 
 function hostName(url) {
@@ -1890,6 +1933,11 @@ function stationByUrl(data) {
 
 function play(station) {
   api.playback.playTracks([toTrack(station)], 0, { name: station.name, coverUrl: station.image, source: "live-radio" });
+  notePlayed(station);
+}
+
+/** Into the recently played, and counted by the directory. */
+function notePlayed(station) {
   recents = [station].concat(recents.filter(function (s) { return !sameStation(station)(s); })).slice(0, MAX_RECENT);
   save("recents", recents.map(kept));
   render();
@@ -2264,6 +2312,67 @@ async function stationAt(url, typedName) {
     if (name) station = withFields(station, { name: name, ownName: true });
   }
   return station;
+}
+
+// Stations opened from outside Vibo (api.playback.onOpenStation).
+var MAX_OPENED = 50;
+/** How long the first station waits for the names and logos of the others. */
+var OPEN_OTHERS_WAIT_MS = 4000;
+
+/** A stream's station: one you know, else the directory's, else just its
+ *  address under the name the link or file gave. */
+async function openedStation(entry, askedUrl) {
+  var known = knownAt(entry.url);
+  if (known) return withFields(known, { url: entry.url });
+  var listed = await listedAt([entry.url, askedUrl || entry.url]);
+  return listed ? withFields(listed, { url: entry.url }) : namedStation(entry);
+}
+
+function namedStation(entry) {
+  return {
+    id: entry.url, uuid: null, name: trim(entry.name).slice(0, MAX_NAME) || hostName(entry.url), url: entry.url,
+    image: null, country: null, tags: [], codec: null, bitrate: null
+  };
+}
+
+/** What a link, a file or a pasted address opens, as tracks Vibo queues
+ *  itself, keeping the user's queue. Never a favorite. */
+async function openStations(addresses) {
+  used();
+  var entries = (addresses || []).filter(function (a) { return a && isHttp(a.url); });
+  if (!entries.length) return [];
+  var asked = entries.length === 1 && isPlaylistUrl(entries[0].url) ? entries[0] : null;
+  if (asked) {
+    var text;
+    try {
+      var res = await api.network.fetch(asked.url, { headers: { "User-Agent": USER_AGENT }, timeoutMs: TIMEOUT_MS });
+      text = res.status >= 200 && res.status < 300 ? await res.text() : "";
+    } catch (e) {
+      console.error("Couldn't read the station's playlist file:", e);
+      if (e && (e.name === "PermissionError" || /permission/i.test(e.message || ""))) {
+        throw new Error("Live Radio needs the permission to read playlist files from the web");
+      }
+      throw new Error("its playlist file couldn't be read");
+    }
+    entries = playlistEntries(text);
+    if (!entries.length) throw new Error("no stream address in the playlist file");
+  }
+  var list = differentStations(entries).slice(0, MAX_OPENED);
+  if (asked && list.length === 1 && !list[0].name) list[0] = { url: list[0].url, name: asked.name };
+
+  var stations = list.map(namedStation);
+  var others = Promise.all(list.slice(1).map(function (e, i) {
+    return openedStation(e).then(function (s) { stations[i + 1] = s; });
+  }));
+  stations[0] = await openedStation(list[0], asked && asked.url);
+  if (list.length > 1) {
+    var timer;
+    await Promise.race([others, new Promise(function (r) { timer = setTimeout(r, OPEN_OTHERS_WAIT_MS); })]);
+    clearTimeout(timer);
+  }
+  if (!api) return []; // switched off meanwhile
+  notePlayed(stations[0]);
+  return stations.map(toTrack);
 }
 
 async function addOwn() {
@@ -3591,6 +3700,7 @@ async function activate(hostApi) {
       setTimeout(updatePlaying, 400);
     }));
   }
+  if (typeof api.playback.onOpenStation === "function") unsubs.push(api.playback.onOpenStation(openStations));
   if (api.contextMenu && typeof api.contextMenu.onAction === "function") {
     api.contextMenu.onAction(MENU_ADD, function (target) {
       var station = stationFromTarget(target);
@@ -3762,6 +3872,8 @@ return {
   _regionOptions: regionOptions,
   _isPlaylistUrl: isPlaylistUrl,
   _firstStreamUrl: firstStreamUrl,
+  _playlistEntries: playlistEntries,
+  _differentStations: differentStations,
   _addHeard: addHeard,
   _formatWhen: formatWhen,
   _compareVersions: compareVersions,

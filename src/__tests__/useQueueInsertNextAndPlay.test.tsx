@@ -59,6 +59,17 @@ describe("insertNextAndPlay", () => {
     expect(handlePlay.mock.calls[0][0]).toBe(inserted);
   });
 
+  it("queues what comes after right behind it (a file listing several stations)", () => {
+    const { result, handlePlay } = mountQueue();
+    act(() => { result.current.playTracks([makeTrack(1), makeTrack(2)], 0); });
+    handlePlay.mockClear();
+    act(() => { result.current.insertNextAndPlay(makeTrack(8), [makeTrack(9)]); });
+    expect(result.current.queue.map((t) => t.title)).toEqual(["Song 1", "Song 8", "Song 9", "Song 2"]);
+    expect(result.current.queueIndex).toBe(1);
+    expect(handlePlay).toHaveBeenCalledTimes(1);
+    expect(handlePlay.mock.calls[0][0].title).toBe("Song 8");
+  });
+
   it("starts an empty queue at index 0", () => {
     const { result, handlePlay } = mountQueue();
     act(() => { result.current.insertNextAndPlay(makeTrack(9)); });

@@ -37,6 +37,21 @@ describe("parseAppLink", () => {
     expect(parseAppLink("viboplr://open?kind=album&name=Dummy")).toMatchObject({ artistName: null });
   });
 
+  it("parses station links", () => {
+    expect(parseAppLink("viboplr://station?url=https%3A%2F%2Fice.example%2Flive%3Fa%3D1&name=Night%0AFM")).toEqual({
+      verb: "station", address: { url: "https://ice.example/live?a=1", name: "Night FM" },
+    });
+    expect(parseAppLink("viboplr://station/?url=http://ice.example/")).toEqual({
+      verb: "station", address: { url: "http://ice.example/", name: null },
+    });
+  });
+
+  it("keeps a station link without a usable address, so the user is told", () => {
+    for (const url of ["", "file:///etc/passwd", "javascript:alert(1)", "https://", "ice.example/live", `https://a/${"x".repeat(2048)}`]) {
+      expect(parseAppLink(`viboplr://station?url=${encodeURIComponent(url)}`)).toEqual({ verb: "station", address: null });
+    }
+  });
+
   it("has no open link for a song, and no other verbs", () => {
     expect(parseAppLink("viboplr://open?kind=track&name=Song&artist=Band")).toBeNull();
     expect(parseAppLink("viboplr://open?kind=artist")).toBeNull();

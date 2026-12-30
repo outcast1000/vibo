@@ -6,18 +6,26 @@
  *   viboplr://play?title=…&artist=…[&album=…]   play this song now
  *   viboplr://open?kind=artist&name=…           open an artist's page
  *   viboplr://open?kind=album&name=…[&artist=…] open an album's page
+ *   viboplr://station?url=…[&name=…]            play this radio station now
  *
  * Names, never ids: a link can come from any site, which knows nothing of this
- * library's rows. App.tsx resolves the names (a library copy when there is one,
+ * library's rows. A station is the exception: it has nothing but its stream
+ * address (http(s) only), which a plugin turns into a station. App.tsx resolves the names (a library copy when there is one,
  * else a metadata-only entry the stream resolvers find at play time).
  *
  * Any page can fire these, and once the user ticks the browser's "always
- * allow" nothing asks again, so neither verb may destroy anything: `play`
- * inserts after the playing entry rather than replacing the queue, and `open`
+ * allow" nothing asks again, so no verb may destroy anything: `play`
+ * and `station` insert after the playing entry rather than replacing the queue, and `open`
  * only navigates. There is deliberately no `enqueue` verb.
  */
 
+import type { StationAddress } from "../types/plugin";
+import { stationName, stationUrl } from "./stationOpen";
+
 export type AppLink =
+  /** `address` null: a station link without a usable address — reported to the
+   *  user rather than passed on to plugins as an unknown link. */
+  | { verb: "station"; address: StationAddress | null }
   | { verb: "play"; title: string; artistName: string; albumTitle: string | null }
   | { verb: "open"; kind: "artist"; name: string }
   | { verb: "open"; kind: "album"; name: string; artistName: string | null };
@@ -32,9 +40,14 @@ function name(params: URLSearchParams, key: string): string | null {
 }
 
 export function parseAppLink(raw: string): AppLink | null {
-  const m = /^viboplr:\/\/(play|open)\/?(?:\?(.*))?$/i.exec(raw.trim());
+  const m = /^viboplr:\/\/(play|open|station)\/?(?:\?(.*))?$/i.exec(raw.trim());
   if (!m) return null;
   const params = new URLSearchParams(m[2] ?? "");
+
+  if (m[1].toLowerCase() === "station") {
+    const url = stationUrl(params.get("url"));
+    return { verb: "station", address: url ? { url, name: stationName(params.get("name")) } : null };
+  }
 
   if (m[1].toLowerCase() === "play") {
     const title = name(params, "title");

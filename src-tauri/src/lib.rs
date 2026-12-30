@@ -38,6 +38,7 @@ mod tag_writer;
 mod media_import;
 mod mixtape;
 mod media_open;
+mod station_file;
 mod main_playlist;
 mod recent_plays;
 mod mpv_engine;
@@ -369,6 +370,8 @@ macro_rules! invoke_handler {
             commands::import_mixtape,
             commands::take_pending_mixtape_open,
             media_open::take_pending_media_open,
+            media_open::take_pending_station_files,
+            station_file::read_station_file,
             commands::cancel_mixtape_operation,
             commands::open_mixtape_for_play,
             commands::mixtape_cover,
@@ -1021,10 +1024,17 @@ pub fn run() {
         log::info!("Launched to open {} media file(s)", launch_media.len());
         pending_media.stash(launch_media);
     }
+    // ...and for radio station files (.pls / .m3u; see station_file.rs).
+    let pending_stations = media_open::PendingStationFiles::default();
+    pending_stations.stash(media_open::station_files_from_argv(
+        &std::env::args().collect::<Vec<_>>(),
+        launch_cwd.as_deref(),
+    ));
     let builder = tauri::Builder::default()
         .manage(profiles::PendingProfileSwitch::default())
         .manage(pending_mixtape)
-        .manage(pending_media);
+        .manage(pending_media)
+        .manage(pending_stations);
     #[cfg(not(debug_assertions))]
     let builder = timer.time("plugin: single_instance", || {
         let current_profile = profile_name.clone();
@@ -1064,6 +1074,11 @@ pub fn run() {
             if !media.is_empty() {
                 app.state::<media_open::PendingMediaOpen>().stash(media);
                 let _ = app.emit(media_open::MEDIA_FILES_OPENED_EVENT, ());
+            }
+            let stations = media_open::station_files_from_argv(&argv, Some(cwd));
+            if !stations.is_empty() {
+                app.state::<media_open::PendingStationFiles>().stash(stations);
+                let _ = app.emit(media_open::STATION_FILES_OPENED_EVENT, ());
             }
             // Check argv for subsonic:// and viboplr:// deep link URLs
             for arg in &argv {
@@ -1913,11 +1928,16 @@ pub fn run() {
                     // Media files Finder asked us to open ("Open With", a
                     // multi-file selection), kept in Finder's order as one batch.
                     let mut media: Vec<String> = Vec::new();
+                    let mut stations: Vec<String> = Vec::new();
                     for url in urls {
                         if url.scheme() == "file" {
                             if let Ok(p) = url.to_file_path() {
                                 if crate::scanner::is_media_file(&p) {
                                     media.push(p.to_string_lossy().into_owned());
+                                    continue;
+                                }
+                                if station_file::is_station_file(&p) {
+                                    stations.push(p.to_string_lossy().into_owned());
                                     continue;
                                 }
                             }
@@ -1939,6 +1959,10 @@ pub fn run() {
                             eprintln!("[RunEvent::Opened] emitting deep-link-received: {}", url);
                             let _ = app.emit("deep-link-received", url.to_string());
                         }
+                    }
+                    if !stations.is_empty() {
+                        app.state::<media_open::PendingStationFiles>().stash(stations);
+                        let _ = app.emit(media_open::STATION_FILES_OPENED_EVENT, ());
                     }
                     if !media.is_empty() {
                         // Stash first: on a cold launch this fires before the

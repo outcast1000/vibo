@@ -429,9 +429,11 @@ export function CentralSearchDropdown({
 
   // Display order tracks → albums → artists (matches the mini-player search
   // and the `items` array in useCentralSearch).
-  const trackOffset = 0;
-  const albumOffset = results.tracks.length;
-  const artistOffset = results.tracks.length + results.albums.length;
+  // A pasted address's "Play this station" row comes before all of them.
+  const station = items[0]?.kind === "play-station" ? items[0] : null;
+  const trackOffset = station ? 1 : 0;
+  const albumOffset = trackOffset + results.tracks.length;
+  const artistOffset = albumOffset + results.albums.length;
 
   return (
     <div className="central-search-container" ref={containerRef}>
@@ -491,6 +493,26 @@ export function CentralSearchDropdown({
       {showOverlay && (
         <div className="central-search-dropdown" ref={dropdownRef}>
           <div className="central-search-results">
+            {station && (
+              <div
+                className={`central-search-result ${highlightedIndex === 0 ? "highlighted" : ""}`}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  onResultClick(station);
+                }}
+              >
+                <div className="result-art result-view-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M4.9 19.1a10 10 0 0 1 0-14.2M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4M19.1 4.9a10 10 0 0 1 0 14.2M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4z" />
+                  </svg>
+                </div>
+                <div className="result-info">
+                  <div className="result-title">Play this station</div>
+                  <div className="result-subtitle">{station.url}</div>
+                </div>
+                <span className="result-play">▶</span>
+              </div>
+            )}
             {results.tracks.length > 0 && (
               <>
                 <div className="search-section-header">Tracks</div>
