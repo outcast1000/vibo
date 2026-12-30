@@ -15,7 +15,7 @@ vi.mock("../utils/tauriEvents", () => ({
   },
 }));
 
-import { OPENING_NOTICE_MS, useStationOpener } from "../hooks/useStationOpener";
+import { FILES_COALESCE_MS, OPENING_NOTICE_MS, useStationOpener } from "../hooks/useStationOpener";
 import { MAX_OPENED_STATIONS, openedStations } from "../utils/stationOpen";
 
 const at = (url: string): StationAddress => ({ url, name: null });
@@ -30,6 +30,7 @@ function setup({ restored = true, pluginsReady = true } = {}) {
     loadPlaylistFile: vi.fn(async () => 2),
     onOpenExtensions: vi.fn(),
     notify: vi.fn(),
+    userActMark: vi.fn(() => 0),
   };
   const hook = renderHook(
     (p: { pluginsReady: boolean }) => useStationOpener({ ...fns, ...p, restoreAppliedRef }),
@@ -105,7 +106,7 @@ describe("useStationOpener", () => {
   it("opens a station file with its usable entries", async () => {
     const h = setup();
     invoke.mockResolvedValue({ kind: "stations", entries: [{ url: "http://a/1", name: "One" }, { url: "ftp://x", name: null }] });
-    act(() => h.result.current.openFile("/a.pls"));
+    act(() => h.result.current.openFiles(["/a.pls"]));
     await settle();
     expect(h.askPlugin).toHaveBeenCalledWith([{ url: "http://a/1", name: "One" }]);
     expect(h.loadPlaylistFile).not.toHaveBeenCalled();
@@ -114,16 +115,54 @@ describe("useStationOpener", () => {
   it("opens an .m3u of songs as a playlist, without asking any plugin", async () => {
     const h = setup();
     invoke.mockResolvedValue({ kind: "playlist" });
-    act(() => h.result.current.openFile("/a.m3u"));
+    act(() => h.result.current.openFiles(["/a.m3u"]));
     await settle();
     expect(h.loadPlaylistFile).toHaveBeenCalledWith("/a.m3u");
     expect(h.askPlugin).not.toHaveBeenCalled();
   });
 
+  it("a playlist opened at launch doesn't wait for the plugins", async () => {
+    const h = setup({ pluginsReady: false });
+    invoke.mockResolvedValue({ kind: "playlist" });
+    act(() => h.result.current.openFiles(["/a.m3u"]));
+    await settle();
+    expect(h.loadPlaylistFile).toHaveBeenCalledWith("/a.m3u");
+  });
+
+  it("several files: every station in one lookup, unnamed ones named by their file", async () => {
+    const h = setup();
+    const files: Record<string, unknown> = {
+      "/jazz.pls": { kind: "stations", entries: [{ url: "http://j/1", name: null }, { url: "http://j/2", name: null }] },
+      "C:\\r\\news.pls": { kind: "stations", entries: [{ url: "http://n/1", name: "News" }] },
+      "/songs.m3u": { kind: "playlist" },
+    };
+    invoke.mockImplementation(async (_cmd: string, args: { path: string }) => files[args.path]);
+    act(() => h.result.current.openFiles(Object.keys(files)));
+    await settle();
+    expect(h.askPlugin).toHaveBeenCalledExactlyOnceWith([
+      { url: "http://j/1", name: "jazz" }, { url: "http://j/2", name: "jazz" }, { url: "http://n/1", name: "News" },
+    ]);
+    expect(h.loadPlaylistFile).not.toHaveBeenCalled();
+    expect(h.notify.mock.calls[0][0]).toContain("1 playlist file was skipped");
+  });
+
+  it("a play the user starts meanwhile beats a slow station", async () => {
+    const h = setup();
+    let finish: (t: PluginTrack[]) => void = () => {};
+    h.askPlugin.mockImplementationOnce(() => new Promise((r) => { finish = r; }));
+    act(() => h.result.current.openAddress(at("http://slow/1")));
+    await settle();
+    h.userActMark.mockReturnValue(1);
+    finish([track("http://slow/1")]);
+    await settle();
+    expect(h.playStations).not.toHaveBeenCalled();
+    expect(h.notify).not.toHaveBeenCalled();
+  });
+
   it("a file naming no stream is an error", async () => {
     const h = setup();
     invoke.mockResolvedValue({ kind: "stations", entries: [] });
-    act(() => h.result.current.openFile("/a.pls"));
+    act(() => h.result.current.openFiles(["/a.pls"]));
     await settle();
     expect(h.notify.mock.calls[0][1].kind).toBe("error");
     expect(h.askPlugin).not.toHaveBeenCalled();
@@ -134,7 +173,7 @@ describe("useStationOpener", () => {
     invoke.mockImplementation(async (cmd: string) =>
       cmd === "take_pending_station_files" ? ["/a.pls"] : { kind: "stations", entries: [{ url: "http://a/1", name: null }] });
     act(() => nudge?.());
-    await settle();
+    await act(async () => { await vi.advanceTimersByTimeAsync(FILES_COALESCE_MS); });
     expect(invoke).toHaveBeenCalledWith("read_station_file", { path: "/a.pls" });
     expect(h.playStations).toHaveBeenCalledTimes(1);
   });

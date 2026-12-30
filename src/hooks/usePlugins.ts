@@ -606,6 +606,9 @@ export function usePlugins(
   // from "plugins haven't finished loading yet" — avoids pruning valid shelves
   // during the async load window.
   const [pluginsLoaded, setPluginsLoaded] = useState(false);
+  // Loads in progress. Each one switches every plugin off and on again, so
+  // "no handler" means nothing while this is above 0.
+  const pluginLoadsRunningRef = useRef(0);
 
   const playbackCallbacksRef = useRef(playbackCallbacks);
   useAssignRef(playbackCallbacksRef, playbackCallbacks);
@@ -3240,6 +3243,7 @@ export function usePlugins(
 
   // Load all plugins
   const loadPlugins = useCallback(async () => {
+    pluginLoadsRunningRef.current += 1;
     try {
       // Deactivate all previously loaded plugins to prevent handler accumulation
       for (const id of loadedPluginsRef.current.keys()) {
@@ -3754,6 +3758,7 @@ export function usePlugins(
     } catch (e) {
       console.error("Failed to load plugins:", e);
     } finally {
+      pluginLoadsRunningRef.current -= 1;
       setPluginsLoaded(true);
     }
   }, [activatePlugin, deactivatePlugin, debugMode, devPluginPath]);
@@ -5047,6 +5052,7 @@ export function usePlugins(
   // registered it answers. Null when there is none; rejects with the plugin's
   // own message when it fails.
   const openStation = useCallback(async (addresses: StationAddress[]): Promise<PluginTrack[] | null> => {
+    while (pluginLoadsRunningRef.current > 0) await new Promise((r) => setTimeout(r, 100));
     const lp = [...loadedPluginsRef.current.values()].find((p) => p.stationOpenHandler && p.manifest.contributes?.stationOpener);
     const handler = lp?.stationOpenHandler;
     if (!handler) return null;

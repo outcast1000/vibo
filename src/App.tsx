@@ -2720,6 +2720,7 @@ function App() {
     restoreAppliedRef,
     pluginsReady: plugins.pluginsLoaded,
     askPlugin: plugins.openStation,
+    userActMark: playback.userActMark,
     playStations: (stations) => {
       const [first, ...rest] = stations.map(pluginTrackToQueueTrack);
       queueOps.playNext(queueOpsDeps, first, rest);
@@ -2737,7 +2738,7 @@ function App() {
 
   // Drag files/folders from the OS file manager into the app to enqueue them.
   const { isDragging: fileDragOver } = useFileDrop({
-    openStationFile: stationOpener.openFile,
+    openStationFiles: stationOpener.openFiles,
     enqueue: queueHook.enqueueTracks,
     expandQueue: () => {
       if (queueCollapsed) setQueueCollapsed(false); // persistence: usePersistedSetting

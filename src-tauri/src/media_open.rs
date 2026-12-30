@@ -90,18 +90,18 @@ pub fn media_paths_from_argv(argv: &[String], cwd: Option<&Path>) -> Vec<String>
     paths_from_argv(argv, cwd, crate::scanner::is_media_file)
 }
 
-/// The `.pls` / `.m3u` paths in a launch argv, resolved the same way. An
-/// address (`https://…/listen.pls`) is not a file.
+/// The `.pls` / `.m3u` paths in a launch argv, resolved the same way.
 pub fn station_files_from_argv(argv: &[String], cwd: Option<&Path>) -> Vec<String> {
-    paths_from_argv(argv, cwd, |p| {
-        crate::station_file::is_station_file(p) && !p.to_string_lossy().contains("://")
-    })
+    paths_from_argv(argv, cwd, crate::station_file::is_station_file)
 }
 
+/// An address is not a file, whatever it ends in: a deep link arrives in the
+/// same argv (`viboplr://station?url=…/live.mp3`).
 fn paths_from_argv(argv: &[String], cwd: Option<&Path>, wanted: impl Fn(&Path) -> bool) -> Vec<String> {
     argv.iter()
         .skip(1)
         .filter(|a| !a.starts_with("--"))
+        .filter(|a| !a.contains("://"))
         .filter(|a| wanted(Path::new(a)))
         .map(|a| absolute_from(a, cwd))
         .collect()
@@ -177,7 +177,7 @@ mod tests {
     #[test]
     fn station_files_are_taken_apart_from_media() {
         let (pls, song) = (abs("listen.PLS"), abs("song.mp3"));
-        let args = argv(&["viboplr", &pls, &song, "radio.m3u", "list.m3u8", "https://a.example/listen.pls", "viboplr://station?url=http://a/b.m3u"]);
+        let args = argv(&["viboplr", &pls, &song, "radio.m3u", "list.m3u8", "https://a.example/listen.pls", "viboplr://station?url=http://a/b.m3u", "viboplr://station?url=https%3A%2F%2Fa%2Flive.mp3"]);
         assert_eq!(station_files_from_argv(&args, Some(Path::new(ABS_DIR))), vec![pls, abs("radio.m3u")]);
         assert_eq!(media_paths_from_argv(&args, None), vec![song]);
 

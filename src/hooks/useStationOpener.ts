@@ -13,7 +13,7 @@ type StationFile =
 
 type OpenRequest =
   | { from: "address"; address: StationAddress | null }
-  | { from: "file"; path: string };
+  | { from: "files"; paths: string[] };
 
 interface Deps {
   /** True once the saved queue is applied; before that the restore would
@@ -22,6 +22,9 @@ interface Deps {
   /** The first plugin load is done: only then is "no plugin opens stations"
    *  an answer. */
   pluginsReady: boolean;
+  /** Changes when the user starts a play or presses Stop
+   *  (`usePlayback.userActMark`): what was opened before that is dropped. */
+  userActMark: () => number;
   /** `usePlugins.openStation`: null when no active plugin opens stations. */
   askPlugin: (addresses: StationAddress[]) => Promise<PluginTrack[] | null>;
   /** Insert after the playing entry and start the first; the rest of the queue
@@ -35,46 +38,76 @@ interface Deps {
 
 /** A lookup longer than this says it is running. */
 export const OPENING_NOTICE_MS = 600;
+/** Explorer opens a selection as one launch per file: wait for the rest. */
+export const FILES_COALESCE_MS = 400;
 
 const NO_STREAM = "Couldn't find a radio stream in that file";
 
+/** "C:\\Radio\\Jazz FM.pls" → "Jazz FM". */
+function fileStem(path: string): string {
+  return (path.split(/[\\/]/).pop() ?? path).replace(/\.[^.]+$/, "");
+}
+
+/** What the files hold: every station in them, else the first playlist of songs. */
+async function readFiles(paths: string[]): Promise<{ addresses: StationAddress[]; playlist: string | null; skipped: number }> {
+  const files = await Promise.all(paths.map((path) => invoke<StationFile>("read_station_file", { path })));
+  const addresses = files.flatMap((file, i) => {
+    if (file.kind !== "stations") return [];
+    // The plugin takes unnamed entries for mirrors of one station, which holds
+    // within a file, not across several: there the file's name tells them apart.
+    const fallback = paths.length > 1 ? fileStem(paths[i]) : null;
+    return stationAddresses(file.entries.map((e) => ({ url: e.url, name: e.name || fallback })));
+  });
+  const playlists = paths.filter((_, i) => files[i].kind === "playlist");
+  if (addresses.length > 0) return { addresses, playlist: null, skipped: playlists.length };
+  return { addresses, playlist: playlists[0] ?? null, skipped: Math.max(0, playlists.length - 1) };
+}
+
 /**
  * Opens a radio station from outside the app — see utils/stationOpen.ts. What
- * arrives before the saved queue is applied and the plugins are loaded waits.
- * The newest open wins: one still being looked up is dropped when another is
- * asked for. A failure leaves the queue as it was.
+ * arrives before the saved queue is applied waits for it, and a station also
+ * for the plugins (a playlist of songs needs none). The newest open wins, and
+ * anything the user plays or stops meanwhile beats it. A failure leaves the
+ * queue as it was.
  */
 export function useStationOpener(deps: Deps) {
   const depsRef = useLatestRef(deps);
-  const waitingRef = useRef<OpenRequest[]>([]);
+  const waitingRef = useRef<{ request: OpenRequest; mark: number } | null>(null);
   const seqRef = useRef(0);
+  const pluginWaitersRef = useRef<Array<() => void>>([]);
 
-  const run = useCallback(async (request: OpenRequest) => {
-    const { askPlugin, playStations, loadPlaylistFile, onOpenExtensions, notify } = depsRef.current;
+  const run = useCallback(async (request: OpenRequest, mark: number) => {
+    const { askPlugin, playStations, loadPlaylistFile, onOpenExtensions, notify, userActMark } = depsRef.current;
     const seq = ++seqRef.current;
+    const superseded = () => seq !== seqRef.current || mark !== userActMark();
     let notice: ReturnType<typeof setTimeout> | undefined;
     try {
       let addresses: StationAddress[];
-      if (request.from === "file") {
-        const file = await invoke<StationFile>("read_station_file", { path: request.path });
-        if (seq !== seqRef.current) return;
-        if (file.kind === "playlist") {
-          if (await loadPlaylistFile(request.path) === 0) notify("That playlist is empty", { kind: "warning" });
+      if (request.from === "files") {
+        const read = await readFiles(request.paths);
+        if (superseded()) return;
+        if (read.skipped > 0) {
+          notify(`${read.skipped} playlist file${read.skipped > 1 ? "s were" : " was"} skipped: one playlist opens at a time, and not together with stations`, { kind: "warning" });
+        }
+        if (read.playlist) {
+          if (await loadPlaylistFile(read.playlist) === 0) notify("That playlist is empty", { kind: "warning" });
           return;
         }
-        addresses = stationAddresses(file.entries);
+        addresses = read.addresses;
       } else {
         addresses = request.address ? [request.address] : [];
       }
       if (addresses.length === 0) {
-        notify(request.from === "file" ? NO_STREAM : "That link has no valid station address", { kind: "error" });
+        notify(request.from === "files" ? NO_STREAM : "That link has no valid station address", { kind: "error" });
         return;
       }
       notice = setTimeout(() => {
-        if (seq === seqRef.current) notify("Opening the station…");
+        if (!superseded()) notify("Opening the station…");
       }, OPENING_NOTICE_MS);
+      if (!depsRef.current.pluginsReady) await new Promise<void>((r) => pluginWaitersRef.current.push(r));
+      if (superseded()) return;
       const stations = await askPlugin(addresses);
-      if (seq !== seqRef.current) return;
+      if (superseded()) return;
       if (stations === null) {
         notify("Playing radio stations needs the Live Radio plugin. Install it or turn it on in Extensions.", {
           kind: "warning",
@@ -87,54 +120,63 @@ export function useStationOpener(deps: Deps) {
       }
     } catch (e) {
       console.error("Failed to open a radio station:", e);
-      if (seq !== seqRef.current) return;
+      if (superseded()) return;
       const reason = e instanceof Error ? e.message : String(e);
-      notify(`Couldn't open the station${reason ? `: ${reason}` : ""}`, { kind: "error" });
+      const what = request.from === "files" ? "file" : "station";
+      notify(`Couldn't open the ${what}${reason ? `: ${reason}` : ""}`, { kind: "error" });
     } finally {
       clearTimeout(notice);
     }
   }, [depsRef]);
 
   const flush = useCallback(() => {
-    const { restoreAppliedRef, pluginsReady } = depsRef.current;
-    if (!restoreAppliedRef.current || !pluginsReady) return;
-    // The newest wins, so an older one waiting would be dropped anyway.
-    const latest = waitingRef.current.splice(0).pop();
-    if (latest) void run(latest);
+    if (!depsRef.current.restoreAppliedRef.current) return;
+    const waiting = waitingRef.current;
+    waitingRef.current = null;
+    if (waiting) void run(waiting.request, waiting.mark);
   }, [depsRef, run]);
 
   const open = useCallback((request: OpenRequest) => {
-    waitingRef.current.push(request);
+    waitingRef.current = { request, mark: depsRef.current.userActMark() };
     flush();
-  }, [flush]);
+  }, [depsRef, flush]);
 
   const openAddress = useCallback((address: StationAddress | null) => open({ from: "address", address }), [open]);
-  const openFile = useCallback((path: string) => open({ from: "file", path }), [open]);
+  const openFiles = useCallback((paths: string[]) => open({ from: "files", paths }), [open]);
 
   // Files from "Open with": the backend stash is the single consumption point,
   // the event a nudge (media_open.rs).
   const takeOpenedFiles = useCallback(async () => {
     try {
       const paths = await invoke<string[]>("take_pending_station_files");
-      if (paths?.length) openFile(paths[0]);
+      if (paths?.length) openFiles(paths);
     } catch (e) {
       console.error("Failed to take the opened station files:", e);
     }
-  }, [openFile]);
+  }, [openFiles]);
 
-  useEffect(() => subscribe("station-files-opened", () => {
-    if (depsRef.current.restoreAppliedRef.current) void takeOpenedFiles(); // else taken after restore
-  }), [depsRef, takeOpenedFiles]);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const unsubscribe = subscribe("station-files-opened", () => {
+      if (!depsRef.current.restoreAppliedRef.current) return; // taken after restore
+      clearTimeout(timer);
+      timer = setTimeout(() => void takeOpenedFiles(), FILES_COALESCE_MS);
+    });
+    return () => {
+      clearTimeout(timer);
+      unsubscribe();
+    };
+  }, [depsRef, takeOpenedFiles]);
 
   const { pluginsReady } = deps;
   useEffect(() => {
-    if (pluginsReady) flush();
-  }, [pluginsReady, flush]);
+    if (pluginsReady) pluginWaitersRef.current.splice(0).forEach((go) => go());
+  }, [pluginsReady]);
 
   const onRestoreApplied = useCallback(() => {
     flush();
     void takeOpenedFiles();
   }, [flush, takeOpenedFiles]);
 
-  return { openAddress, openFile, onRestoreApplied };
+  return { openAddress, openFiles, onRestoreApplied };
 }

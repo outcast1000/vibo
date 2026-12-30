@@ -44,9 +44,9 @@ pub fn is_station_file(path: &Path) -> bool {
         .is_some_and(|e| STATION_FILE_EXTENSIONS.contains(&e.to_lowercase().as_str()))
 }
 
-/// A playlist file's text. These formats name no encoding: UTF-8 (a BOM is
+/// A station file's text. These formats name no encoding: UTF-8 (a BOM is
 /// dropped, or the first line would read as an entry), else Latin-1.
-pub fn decode_text(bytes: &[u8]) -> String {
+fn decode_text(bytes: &[u8]) -> String {
     let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
     match std::str::from_utf8(bytes) {
         Ok(s) => s.to_string(),

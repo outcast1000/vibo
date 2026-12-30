@@ -216,6 +216,11 @@ export function usePlayback(
   const [rgPreampDb, setRgPreampDb] = useState<number>(0);
   const [rgPreventClip, setRgPreventClip] = useState<boolean>(true);
   const trackChangeSourceRef = useRef<"user" | "auto">("user");
+  // Bumped by every play the user starts and every Stop, never by the queue
+  // moving on: lets something slow (a station being looked up) see that the
+  // user has since chosen otherwise.
+  const userActsRef = useRef(0);
+  const userActMark = useCallback(() => userActsRef.current, []);
   // Whose track the current play attempt is FOR (user click vs queue advance) —
   // decides how a failure surfaces (error modal vs auto-skip). Maintained by
   // nextPlayIntent so the engine-error same-track replay (which comes through
@@ -1012,6 +1017,7 @@ export function usePlayback(
     // Only a reconnect's own replay keeps "Reconnecting…" up.
     if (source === "user" || liveReconnectRef.current?.key !== track.key) setLiveReconnecting(false);
     if (source === "user") {
+      userActsRef.current += 1;
       liveReconnectRef.current = null;
       clearNativeRetries(track.key);
       unarmableKeysRef.current.delete(track.key);
@@ -1375,6 +1381,7 @@ export function usePlayback(
   }
 
   function handleStop() {
+    userActsRef.current += 1;
     // A play still resolving would start the music after Stop once its
     // resolver answered, and the audio-output retry timer would reopen the
     // track it is waiting on: retire both. A resolving play's track becomes
@@ -1620,6 +1627,7 @@ export function usePlayback(
     currentTrack, setCurrentTrack,
     isEngineDecoding,
     trackChangeSourceRef,
+    userActMark,
     currentAssetUrl,
     playing, setPlaying, stopped, scrobbled, playStartedAt,
     durationSecs, setDurationSecs,
