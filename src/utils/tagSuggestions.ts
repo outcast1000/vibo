@@ -21,7 +21,7 @@ export interface CommunityTagLike {
  *
  * Used by every tag-editing surface that already has a ranked library pool of
  * strings (BulkEditModal, TagPopover) and wants to fold in
- * Last.fm community/artist tags fetched on demand.
+ * community track/artist tags looked up on demand (`useCommunityTags`).
  */
 export function appendCommunityTags(
   pool: string[],

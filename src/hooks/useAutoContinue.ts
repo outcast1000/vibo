@@ -41,8 +41,8 @@ const RECENT_LIMIT = 50;
  * Auto-continue: what plays when the queue runs out.
  *
  * The library answers first (`get_auto_continue_track`, by weighted strategy,
- * falling back to random). Plugins (`api.playback.onAutoContinue`, e.g.
- * Last.fm's similar songs) are asked on the picks Settings gives "Similar
+ * falling back to random). Plugins (`api.playback.onAutoContinue`: a
+ * plugin's similar songs) are asked on the picks Settings gives "Similar
  * (plugins)", and whenever the library has nothing to offer — no library, or
  * nothing of the right format — which is what keeps a no-library setup
  * playing. Whatever answers comes back as a QueueTrack.

@@ -2,7 +2,7 @@ import { useMemo, type ReactNode } from "react";
 import type { Track } from "../types";
 import { useDetailActions } from "../contexts/DetailViewContext";
 import { useEntityTags } from "../hooks/useEntityTags";
-import { useCommunityTagsForTracks } from "../hooks/useCommunityTags";
+import { COMMUNITY_TAGS_LABEL, NO_TAG_SOURCE_NOTE, useCommunityTagsForTracks } from "../hooks/useCommunityTags";
 import { appendCommunityTags } from "../utils/tagSuggestions";
 import TagEditor from "./TagEditor";
 import "./EntityTagPanel.css";
@@ -37,7 +37,7 @@ export function EntityTagPanel({ tracks, embedded, intro, addFirst, emptyText }:
 
   const { applied, partial, loading, pending, apply, fillToAll, remove } = useEntityTags(tracks);
 
-  const { tags: communityTags, loading: communityLoading } = useCommunityTagsForTracks({
+  const { tags: communityTags, loading: communityLoading, noProvider: noTagSource } = useCommunityTagsForTracks({
     tracks,
     invokeInfoFetch: actions.invokeInfoFetch,
     enabled: hasTracks,
@@ -72,8 +72,9 @@ export function EntityTagPanel({ tracks, embedded, intro, addFirst, emptyText }:
           disabled={pending}
           placeholder={placeholder}
           suggestedPills={communityTags.map((t) => t.name)}
-          suggestedPillsLabel="Last.fm"
+          suggestedPillsLabel={COMMUNITY_TAGS_LABEL}
           suggestedPillsLoading={communityLoading}
+          suggestedPillsNote={noTagSource ? NO_TAG_SOURCE_NOTE : undefined}
         />
       )}
     </div>

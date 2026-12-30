@@ -9,7 +9,7 @@ import {
   addToAll, EMPTY_TAG_SELECTION, hasTagChanges, removeFromAll, selectionFromCounts, tagDelta,
   type TagSelection,
 } from "../utils/bulkEditTags";
-import { useCommunityTagsForTracks, type InvokeInfoFetch } from "../hooks/useCommunityTags";
+import { COMMUNITY_TAGS_LABEL, NO_TAG_SOURCE_NOTE, useCommunityTagsForTracks, type InvokeInfoFetch } from "../hooks/useCommunityTags";
 import { appendCommunityTags } from "../utils/tagSuggestions";
 import { writeFileMetadata, type FileMetadataEdit } from "../utils/tagOps";
 import { useTagOpsDeps } from "../contexts/TagOpsContext";
@@ -45,7 +45,7 @@ interface BulkEditModalProps {
   artistOptions: string[];
   albumOptions: string[];
   tagOptions: string[];
-  /** Fetches Last.fm community tags (suggestions) and the song's lyrics. */
+  /** Looks up community tags (suggestions, any `track_tags` provider) and the song's lyrics. */
   invokeInfoFetch?: InvokeInfoFetch;
   /** Whether plugins finished loading — re-fetches community tags once ready. */
   pluginsLoaded?: boolean;
@@ -216,7 +216,7 @@ export default function BulkEditModal({
     [tagSel.partial],
   );
 
-  const { tags: communityTags, loading: communityLoading } = useCommunityTagsForTracks({ tracks, invokeInfoFetch, pluginsLoaded });
+  const { tags: communityTags, loading: communityLoading, noProvider: noTagSource } = useCommunityTagsForTracks({ tracks, invokeInfoFetch, pluginsLoaded });
   const tagSuggestions = useMemo(() => appendCommunityTags(tagOptions, communityTags), [tagOptions, communityTags]);
   const communityPills = useMemo(() => communityTags.map((t) => t.name), [communityTags]);
 
@@ -677,8 +677,9 @@ export default function BulkEditModal({
               disabled={tagsOriginal == null}
               emptyText="No tags yet"
               suggestedPills={communityPills}
-              suggestedPillsLabel="Last.fm"
+              suggestedPillsLabel={COMMUNITY_TAGS_LABEL}
               suggestedPillsLoading={communityLoading}
+              suggestedPillsNote={noTagSource ? NO_TAG_SOURCE_NOTE : undefined}
             />
           </fieldset>
 

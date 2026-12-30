@@ -28,15 +28,19 @@ export interface TagEditorProps {
    *  affect the stored tag name passed to onAdd/onRemove. */
   chipPrefix?: string;
   /** Optional curated tags rendered as one-click "add" pills below the input
-   *  (e.g. Last.fm community tags). Already-applied tags are filtered out and
+   *  (e.g. community tags). Already-applied tags are filtered out and
    *  the list is de-duplicated case-insensitively and capped. */
   suggestedPills?: string[];
   /** Label shown before the suggestion pills (default "Suggested"). */
   suggestedPillsLabel?: string;
   /** When true and no pills are available yet, show a loading indicator in the
    *  pills area instead of nothing — so users know suggestions are still being
-   *  fetched (e.g. Last.fm community tags) rather than absent. */
+   *  fetched (e.g. community tags) rather than absent. */
   suggestedPillsLoading?: boolean;
+  /** Shown muted in the pills area when there are no pills and none are
+   *  loading — e.g. that no plugin provides community tags, so the user knows
+   *  why only library tags are suggested. */
+  suggestedPillsNote?: string;
   /** Tags present on only SOME of the target tracks, rendered as muted chips
    *  with an `n / m` count and (when onFillToAll is set) a fill-to-all control.
    *  Providing this also disables Backspace-to-remove (ambiguous with partials). */
@@ -71,6 +75,7 @@ export default function TagEditor({
   suggestedPills,
   suggestedPillsLabel = "Suggested",
   suggestedPillsLoading,
+  suggestedPillsNote,
   partialTags,
   onFillToAll,
   onChipLabelClick,
@@ -159,6 +164,10 @@ export default function TagEditor({
       <span className="tag-editor-suggested-label">{suggestedPillsLabel}</span>
       <span className="ds-spinner ds-spinner--sm" aria-label={`Finding ${suggestedPillsLabel} tags`} />
       <span className="tag-editor-suggested-loading-text">finding tags…</span>
+    </div>
+  ) : (suggestedPillsNote && !disabled) ? (
+    <div className="tag-editor-suggested tag-editor-suggested--note">
+      <span className="tag-editor-suggested-note">{suggestedPillsNote}</span>
     </div>
   ) : null;
   const showAddArea = !disabled;

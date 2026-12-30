@@ -11,7 +11,7 @@ import type { BackfillOpts } from "../utils/queueOps";
 import { errorText } from "../utils/errorKind";
 import type { InvokeInfoFetch } from "../utils/infoFetchChain";
 import { withRadioPicks, type RadioPickKind } from "../utils/queuePick";
-import { gatherRadioHints, hasRadioHints } from "../utils/radioHints";
+import { gatherRadioHints, hasRadioHints, missingHintSources, partialStationNote, type RadioHints } from "../utils/radioHints";
 
 /** What `build_radio_station` / `build_radio_from_hints` answer: the tracks
  *  and, index by index, the pool each came from. */
@@ -400,7 +400,10 @@ export function usePlayActions({
     // Play whatever we found (even just the seed), but let the user know when
     // the station is small rather than silently playing one or two tracks.
     // A full station needs no toast — the music starting is the feedback.
-    const started = (count: number, coverSeed: Pick<Track, "album_title" | "album_artist_name" | "artist_name"> | undefined): number => {
+    // `note` is what a hints station was built without (`partialStationNote`):
+    // said on its own, or folded into the small-station toast so one start
+    // doesn't raise two.
+    const started = (count: number, coverSeed: Pick<Track, "album_title" | "album_artist_name" | "artist_name"> | undefined, note?: string | null): number => {
       // Anonymous: a station was started. Radio is always track-seeded here,
       // so there's no meaningful seed_kind to send.
       trackTelemetry("radio_started");
@@ -413,7 +416,10 @@ export function usePlayActions({
       // artist image — same chain Home uses.
       if (!seed.coverPath) void enrichRadioCover(coverSeed, contextName, setPlaylistContext);
       if (count < 10) {
-        notify(`Radio: only found ${count} ${count === 1 ? "track" : "tracks"} similar to "${seed.title}".`);
+        const small = `Radio: only found ${count} ${count === 1 ? "track" : "tracks"} similar to "${seed.title}".`;
+        notify(note ? `${small} ${note}` : small);
+      } else if (note) {
+        notify(note);
       }
       return count;
     };
@@ -435,18 +441,23 @@ export function usePlayActions({
       // play is still live, so a cancelled or replaced station says nothing
       // (cancelling is not a failure).
       let failed = false;
+      // What no installed plugin could be asked for (set inside resolveTail):
+      // the toasts name it instead of quietly building a smaller station.
+      let missing: RadioHints["missing"] = [];
       const landed = await playWithBackfill({
         head: [],
         context: { name: contextName, imagePath: seed.coverPath ?? null, source: "radio" },
         // An empty list is "nothing like it here" (a warning), not a load
         // error, so the wording is ours rather than tailErrorMessage's.
         onEmpty: () => {
+          const gap = missingHintSources(missing);
           if (failed) notify("Failed to start radio.", { kind: "error" });
-          else notify(`Couldn't start radio — nothing like "${seed.title}" is in your library.`, { kind: "warning" });
+          else notify(`Couldn't start radio — nothing like "${seed.title}" is in your library${gap ? ` (${gap})` : ""}.`, { kind: "warning" });
         },
         resolveTail: async () => {
           try {
             const hints = await gatherRadioHints({ title: seed.title, artistName: seed.artistName, invokeInfoFetch, pluginNames });
+            missing = hints.missing;
             const rest = hasRadioHints(hints)
               ? await invoke<RadioStationResult>("build_radio_from_hints", {
                 seedArtists: hints.seedArtists,
@@ -467,7 +478,7 @@ export function usePlayActions({
           }
         },
       });
-      return landed.length > 0 ? started(landed.length, externalSeed) : null;
+      return landed.length > 0 ? started(landed.length, externalSeed, partialStationNote(missing)) : null;
     };
 
     try {

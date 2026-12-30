@@ -169,6 +169,12 @@
   font-style: italic;
 }
 
+/* Why there are no suggestion pills (no tag source installed). */
+.tag-editor-suggested-note {
+  font-size: var(--fs-2xs);
+  color: var(--text-tertiary);
+}
+
 .tag-editor-suggested-pill {
   display: inline-flex;
   align-items: center;

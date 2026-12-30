@@ -3,7 +3,7 @@ import { useLatestRef } from "../hooks/useLatestRef";
 import { createPortal } from "react-dom";
 import TagEditor from "./TagEditor";
 import { useTagActions } from "../hooks/useTagActions";
-import { useCommunityTags, type InvokeInfoFetch } from "../hooks/useCommunityTags";
+import { COMMUNITY_TAGS_LABEL, NO_TAG_SOURCE_NOTE, useCommunityTags, type InvokeInfoFetch } from "../hooks/useCommunityTags";
 import { appendCommunityTags } from "../utils/tagSuggestions";
 import "./TagPopover.css";
 import { normalizeForMatch } from "../utils/normalize";
@@ -11,8 +11,8 @@ import { normalizeForMatch } from "../utils/normalize";
 interface TagPopoverProps {
   /** The library row being tagged. */
   trackId: number;
-  /** The song's names: the title heads the dialog, and title + artist fetch
-   *  the Last.fm suggestions. */
+  /** The song's names: the title heads the dialog, and title + artist look
+   *  up the community tag suggestions. */
   title: string;
   artistName?: string | null;
   /** The track's tags, owned by the host (`null` while it is still loading
@@ -25,8 +25,8 @@ interface TagPopoverProps {
   /** Extra class for the trigger button (placement in the host). */
   className?: string;
   suggestions: string[];
-  /** Fetches Last.fm community tags for the track so they can be suggested
-   *  alongside the library pool (only while the dialog is open). */
+  /** Looks up the track's community tags (any `track_tags` provider) so they
+   *  can be suggested alongside the library pool (only while the dialog is open). */
   invokeInfoFetch?: InvokeInfoFetch;
   /** Whether plugins finished loading — re-fetches community tags once ready. */
   pluginsLoaded?: boolean;
@@ -46,9 +46,9 @@ export default function TagPopover({ trackId, title, artistName, tags, onTagsCha
   // answers), never the one captured by the render that started them.
   const tagsRef = useLatestRef(tags);
 
-  // Fold Last.fm track + artist tags into the library pool while the dialog
-  // is open (cheap: only fetched on demand).
-  const { tags: communityTags, loading: communityLoading } = useCommunityTags({
+  // Fold community track + artist tags into the library pool while the
+  // dialog is open (cheap: only looked up on demand).
+  const { tags: communityTags, loading: communityLoading, noProvider: noTagSource } = useCommunityTags({
     title,
     artistName: artistName ?? null,
     invokeInfoFetch,
@@ -129,8 +129,9 @@ export default function TagPopover({ trackId, title, artistName, tags, onTagsCha
               chipPrefix="#"
               onChipLabelClick={onNavigateToTag ? (name) => { setOpen(false); onNavigateToTag(name); } : undefined}
               suggestedPills={communityPills}
-              suggestedPillsLabel="Last.fm"
+              suggestedPillsLabel={COMMUNITY_TAGS_LABEL}
               suggestedPillsLoading={communityLoading}
+              suggestedPillsNote={noTagSource ? NO_TAG_SOURCE_NOTE : undefined}
             />
             <div className="ds-modal-actions">
               <button className="ds-btn ds-btn--primary ds-btn--sm" onClick={() => setOpen(false)}>Done</button>
