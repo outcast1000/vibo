@@ -3370,13 +3370,11 @@ function App() {
       plan.startIndex,
       { name: continuityContextName(session), source: CONTINUITY_SOURCE, metadata },
       {
+        // Always plays: a paused session from where it paused, a playing one
+        // from the top of its entry (plan.seekSecs is 0 then).
         start: (track) => {
-          if (plan.paused) {
-            playback.loadPaused(track, plan.seekSecs);
-          } else {
-            playback.setPendingSeek(plan.seekSecs);
-            playback.handlePlay(track);
-          }
+          playback.setPendingSeek(plan.seekSecs);
+          playback.handlePlay(track);
         },
       },
     );

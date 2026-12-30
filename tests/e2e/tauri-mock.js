@@ -552,6 +552,14 @@ window.__TAURI_INTERNALS__.invoke = async function (cmd, args) {
       return window.__E2E_IMAGES__?.[args.kind] ?? null;
     case 'get_entity_image_by_name':
       return null;
+    case 'resolve_server_location': {
+      // A server track's stream URL (the backend signs one per play). Any
+      // `subsonic://` / `jellyfin://` location plays, so a server entry can
+      // reach the fake engine.
+      const m = /^(subsonic|jellyfin):\/\/([^/]+)\/(.+)$/.exec(String(args?.location ?? ''));
+      if (!m) throw new Error(`Not a server location: ${args?.location}`);
+      return `https://${m[2]}/rest/stream?id=${encodeURIComponent(m[3])}`;
+    }
     case 'find_track_by_metadata': {
       const delay = window.__TEST_FIND_TRACK_DELAY__ || 0;
       if (delay > 0) await new Promise(r => setTimeout(r, delay));

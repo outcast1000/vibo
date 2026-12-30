@@ -1,7 +1,7 @@
 // Home's "Continue from …" card: a worker plugin hands the host the session
 // another device left (`api.continuity.onFetch`); the card names it, a click
-// replaces the queue on the entry that device was on (cued, since it was
-// paused there), and × puts it away.
+// replaces the queue on the entry that device was on and plays it from where
+// that device paused, and × puts it away.
 import { test, expect } from '@playwright/test';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -43,6 +43,9 @@ async function setup(page) {
   await page.addInitScript({ path: tauriMockPath });
   await page.addInitScript((plugin) => {
     window.__E2E_VA__ = true; // adds a subsonic collection at music.example.com
+    // Long enough for the paused position (0:42) — the mock's 0.25s tracks
+    // would clamp the seek and end at once, moving on to the next entry.
+    window.__E2E_ENGINE_DURATION__ = 600;
     window.__E2E_PLUGINS__ = [plugin];
     window.__E2E_STORE_SEED__ = {
       enabledPlugins: [plugin.id],
@@ -53,7 +56,7 @@ async function setup(page) {
   await page.goto('/');
 }
 
-test('Continue from another device replaces the queue, cued where it paused', async ({ page }) => {
+test('Continue from another device replaces the queue and plays from where it paused', async ({ page }) => {
   await setup(page);
   const card = page.locator('.continue-card');
   await expect(card).toContainText('Continue from Pixel 8');
@@ -65,9 +68,9 @@ test('Continue from another device replaces the queue, cued where it paused', as
   await expect(page.locator('.queue-item')).toHaveCount(3);
   await expect(page.locator('.queue-context-name')).toContainText('Continued from Pixel 8');
   await expect(page.locator('footer.now-playing .now-title')).toContainText('Angel');
-  // Paused there: nothing was sent to the engine.
-  const plays = await page.evaluate(() => window.__TEST_ENGINE__.calls.filter((c) => c.cmd === 'engine_play').length);
-  expect(plays).toBe(0);
+  // Paused there on the other device: plays here from that position.
+  await expect.poll(() => page.evaluate(() => window.__TEST_ENGINE__.calls.filter((c) => c.cmd === 'engine_play').map((c) => c.args.seekSecs)))
+    .toEqual([42]);
 });
 
 test('× puts the card away', async ({ page }) => {
