@@ -150,7 +150,11 @@ export function PluginViewRenderer({
     }
   }
 
-  const seededIndex = searchSeed ? hoisted.findIndex((n) => n.type === "search-input") : -1;
+  // The first hoisted search-input is the view's search bar and takes the
+  // Cmd+K seed. It is always rendered as the same component, seed or not:
+  // switching component when the seed is used up would remount it and lose
+  // what it remembers (its text and applied query).
+  const searchBarIndex = hoisted.findIndex((n) => n.type === "search-input");
 
   // A chat that is the whole body takes the full height: its thread scrolls by
   // itself and its composer stays pinned under it, instead of scrolling away
@@ -178,7 +182,7 @@ export function PluginViewRenderer({
   return (
     <>
       {hoisted.map((node, i) => (
-        i === seededIndex && node.type === "search-input" ? (
+        i === searchBarIndex && node.type === "search-input" ? (
           <PluginSearchInput
             key={i}
             placeholder={node.placeholder}
@@ -187,6 +191,7 @@ export function PluginViewRenderer({
             submitOnly={node.submitOnly}
             buttonLabel={node.buttonLabel}
             pasteButton={node.pasteButton}
+            resetOnClear={node.resetOnClear}
             stateKey={node.stateKey}
             seed={searchSeed}
             onSeedConsumed={onSearchSeedConsumed}
@@ -358,6 +363,7 @@ function PluginViewNode(props: PluginViewNodeProps) {
           submitOnly={node.submitOnly}
           buttonLabel={node.buttonLabel}
           pasteButton={node.pasteButton}
+          resetOnClear={node.resetOnClear}
           stateKey={node.stateKey}
           onAction={onAction}
         />
