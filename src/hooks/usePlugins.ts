@@ -111,7 +111,7 @@ import type {
 import { fromRawSavedItem, groupSavedChanges, toRawSavedItem, type RawSyncedSavedItem } from "../utils/savedItems";
 import { sanitizePluginRms, type WaveformPluginBridge } from "../waveform/pluginProvider";
 import { openedStations, STATION_OPEN_TIMEOUT_MS } from "../utils/stationOpen";
-import { PLUGIN_AUTO_CONTINUE_TIMEOUT_MS, type AutoContinuePluginBridge } from "../utils/autoContinue";
+import { fallbacksLast, PLUGIN_AUTO_CONTINUE_TIMEOUT_MS, type AutoContinuePluginBridge } from "../utils/autoContinue";
 import { CONTINUITY_TIMEOUT_MS, pickContinuitySession, type ContinuitySession } from "../utils/continuity";
 import type { UiContext } from "../utils/uiContext";
 import type { InfoEntity, InfoFetchResult } from "../types/informationTypes";
@@ -260,6 +260,9 @@ export const DEFAULT_INFO_TYPE_PRIORITY: Record<string, Record<string, number>> 
   lyrics: { "core:local-lyrics": 50, "core:server-lyrics": 60, "lyrics/lrclib": 100, community: 150, genius: 200, "lyrics/lyrics-ovh": 300, google: 400 },
   artist_bio: { lastfm: 100, genius: 200 },
   album_wiki: { lastfm: 100, genius: 200 },
+  // The artist page uses the first answer only: Deezer lists up to 100 songs,
+  // Spotify about 10, too few to fill the popularity column.
+  artist_top_tracks: { deezer: 100, "spotify-browse": 200 },
 };
 
 // Internal priority for image providers (keyed by "<provider key>:entity")
@@ -5014,7 +5017,7 @@ export function usePlugins(
   // lead behind a slider that says no provider exists.
   const autoContinueBridge = useMemo<AutoContinuePluginBridge>(() => {
     const providers = () =>
-      [...loadedPluginsRef.current.values()].filter((lp) => lp.autoContinueHandler && lp.manifest.contributes?.autoContinue);
+      fallbacksLast([...loadedPluginsRef.current.values()].filter((lp) => lp.autoContinueHandler && lp.manifest.contributes?.autoContinue));
     return {
       hasProviders: () => providers().length > 0,
       async suggest(request, accept) {
@@ -5108,8 +5111,7 @@ export function usePlugins(
   // signal; the bridge above asks only these, once they have registered).
   const autoContinueProviders = useMemo(
     () =>
-      pluginStates
-        .filter((p) => p.enabled && p.status === "active" && p.manifest.contributes?.autoContinue)
+      fallbacksLast(pluginStates.filter((p) => p.enabled && p.status === "active" && p.manifest.contributes?.autoContinue))
         .map((p) => ({ pluginId: p.id, name: p.manifest.contributes?.autoContinue?.name || p.manifest.name })),
     [pluginStates],
   );

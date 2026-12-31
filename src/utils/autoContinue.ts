@@ -1,7 +1,7 @@
 // Auto-continue's pure decisions: the weighted strategy pick, the weight
 // sliders' redistribution, when to prefetch, and which plugin suggestion to
 // take. `useAutoContinue` owns the state and the I/O around them.
-import type { PluginAutoContinueRequest, PluginTrack } from "../types/plugin";
+import type { PluginAutoContinueRequest, PluginManifest, PluginTrack } from "../types/plugin";
 import { trackLikeId } from "./likeReconcile";
 
 /** Per-plugin budget for one suggestion (a Last.fm round trip is ~1s). */
@@ -9,7 +9,8 @@ export const PLUGIN_AUTO_CONTINUE_TIMEOUT_MS = 15_000;
 
 /** What `usePlugins` hands auto-continue. A provider is a plugin that both
  *  declares `contributes.autoContinue` and registered a handler — the same set
- *  Settings lists. `suggest` asks them in load order and hands each answer to
+ *  Settings lists. `suggest` asks them in load order, the ones that declare
+ *  themselves a fallback last (`fallbacksLast`), and hands each answer to
  *  `accept`, moving on to the next plugin while `accept` returns null (every
  *  suggestion recent, disliked or the wrong format), so one plugin's unusable
  *  answer can't stop the rest from being asked. */
@@ -21,6 +22,15 @@ export interface AutoContinuePluginBridge {
      *  "suggested by X" line. */
     accept: (pluginId: string, tracks: PluginTrack[], pluginName?: string) => Promise<T | null>,
   ): Promise<T | null>;
+}
+
+/** The order auto-continue plugins are asked in: as given (load order), with
+ *  the ones declaring `contributes.autoContinue.fallback` moved to the end. A
+ *  plugin that only knows songs like the ARTIST (Deezer) leaves the first
+ *  answer to one that knows songs like the song. */
+export function fallbacksLast<T extends { manifest: Pick<PluginManifest, "contributes"> }>(plugins: readonly T[]): T[] {
+  const isFallback = (p: T) => p.manifest.contributes?.autoContinue?.fallback === true;
+  return [...plugins.filter((p) => !isFallback(p)), ...plugins.filter(isFallback)];
 }
 
 export interface AutoContinueWeights {
