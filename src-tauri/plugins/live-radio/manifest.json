@@ -1,7 +1,7 @@
 {
   "id": "live-radio",
   "name": "Live Radio",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "author": "Vibo",
   "description": "Internet radio: tens of thousands of stations from the Radio Browser community directory, what each one is playing now, stations found by the song or artist they play, suggestions from your library's genres, your favorites, stations of your own, and a list of the songs you heard.",
   "minAppVersion": "1.0.128",
