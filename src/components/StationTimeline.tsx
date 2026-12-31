@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { StreamSong } from "../utils/liveStream";
-import { layoutTimeline, useStationTimeline, type StationTimeline as Timeline, type TimelineEntry } from "../utils/stationTimeline";
+import { heardSecs, isPast, layoutTimeline, shownEntries, useStationTimeline, type StationTimeline as Timeline, type TimelineEntry } from "../utils/stationTimeline";
 import { FALLBACK_BAR_PX, fitBlockMarks, type BlockMarks } from "../utils/stationBlockMarks";
 import { useSongInLibrary } from "../utils/stationLibrary";
 import { useTrackLike } from "../contexts/TrackLikeContext";
@@ -104,7 +104,8 @@ const CHIP_GAP_PX = 3;
  * song's menu — never plays by itself, so a stray click doesn't leave the
  * station — and carries a heart and an "in your library" badge. Anything else
  * the station says is a dim, hatched block marked "not a song", whose
- * right-click falls through to the bar's own menu.
+ * right-click falls through to the bar's own menu. What played before tuning in
+ * (a plugin's answer) is drawn fainter, left of a thin "tuned in" line.
  */
 export function StationTimeline({ timeline, onSongMenu, onSongLike, onHover, onPanelHold }: StationTimelineProps) {
   const [bar, setBar] = useState<HTMLDivElement | null>(null);
@@ -119,8 +120,7 @@ export function StationTimeline({ timeline, onSongMenu, onSongLike, onHover, onP
   }, []);
   const barPx = useWidth(bar) || FALLBACK_BAR_PX;
   const chipPx = (useWidth(chip) || FALLBACK_CHIP_PX) + CHIP_GAP_PX;
-  const { blocks, earlier, room } = layoutTimeline(timeline, barPx, chipPx);
-  const current = timeline.onAir ? timeline.entries[timeline.entries.length - 1] : undefined;
+  const { blocks, earlier, room, current, tunedIn } = layoutTimeline(timeline, barPx, chipPx);
   // Off every block, so nothing to describe.
   const offBlocks = (e: React.MouseEvent) => {
     if (e.target === e.currentTarget) onHover?.(null, 0);
@@ -180,12 +180,14 @@ export function StationTimeline({ timeline, onSongMenu, onSongLike, onHover, onP
             hidden,
             px: width - hidden,
             now: entry === current,
+            past: isPast(entry),
             onMouseMove: (e) => onHover?.(entry.id, e.clientX),
           };
           return entry.song && onSongMenu
             ? <SongBlock key={entry.id} entry={entry} song={entry.song} block={block} onSongMenu={onSongMenu} onSongLike={onSongLike} />
             : <OtherBlock key={entry.id} entry={entry} block={block} />;
         })}
+        {tunedIn !== null && <span className="station-tuned-in" style={{ right: tunedIn }} aria-hidden="true" />}
       </div>
     </div>
   );
@@ -293,12 +295,14 @@ function StationEarlierPanel({ entries, anchor, focusFirst, onSongMenu, onSongLi
   );
 }
 
-/** A row's start time and how long it was heard. */
+/** A row's start time and how long it was heard — or, from before tuning in,
+ *  how long it played. */
 function RowTimes({ entry }: { entry: TimelineEntry }) {
+  const past = isPast(entry);
   return (
     <>
       <span className="station-earlier-time">{clock(entry.startedAt)}</span>
-      <span className="station-earlier-heard" title="Heard for">{formatMinSec(entry.to - entry.from)}</span>
+      <span className="station-earlier-heard" title={past ? "Played for, before you tuned in" : "Heard for"}>{formatMinSec(past ? entry.to - entry.from : heardSecs(entry))}</span>
     </>
   );
 }
@@ -392,7 +396,13 @@ interface BlockPlacement {
   /** The block's width in sight, for what it has room for. */
   px: number;
   now: boolean;
+  /** Played before tuning in: fainter. */
+  past: boolean;
   onMouseMove: (e: React.MouseEvent) => void;
+}
+
+function blockState(block: BlockPlacement): string {
+  return block.now ? " station-block--now" : block.past ? " station-block--past" : "";
 }
 
 /** Text that isn't a song (an ad, a show's name, a jingle) — or a song with
@@ -402,7 +412,7 @@ function OtherBlock({ entry, block }: { entry: TimelineEntry; block: BlockPlacem
   const kind = entry.song ? "song-static" : "other";
   return (
     <div
-      className={`station-block station-block--${kind}${block.now ? " station-block--now" : ""}`}
+      className={`station-block station-block--${kind}${blockState(block)}`}
       style={block.style}
       onMouseMove={block.onMouseMove}
     >
@@ -451,7 +461,7 @@ function SongBlock({ entry, song, block, onSongMenu, onSongLike }: SongBlockProp
 
   return (
     <div
-      className={`station-block station-block--song${block.now ? " station-block--now" : ""}`}
+      className={`station-block station-block--song${blockState(block)}`}
       style={block.style}
       onMouseMove={block.onMouseMove}
     >
@@ -516,9 +526,10 @@ function clock(ms: number): string {
   return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-/** "From 21:14 · heard for 3:12" */
+/** "From 21:14 · heard for 3:12", "From 21:05 · before you tuned in" */
 export function describeHeard(entry: TimelineEntry): string {
-  return `From ${clock(entry.startedAt)} · heard for ${formatMinSec(entry.to - entry.from)}`;
+  const heard = isPast(entry) ? "before you tuned in" : `heard for ${formatMinSec(heardSecs(entry))}`;
+  return `From ${clock(entry.startedAt)} · ${heard}`;
 }
 
 /** "Not a song", "Liked · In your library", …; null for a song with nothing
@@ -534,7 +545,7 @@ export function describeStatus(song: StreamSong | null, liked: number, inLibrary
  *  it was heard. `className` is the host bar's scrub-bubble class. */
 export function StationTimelineBubble({ hover, className }: { hover: StationHover | null; className: string }) {
   const timeline = useStationTimeline();
-  const entry = hover ? timeline?.entries.find((e) => e.id === hover.id) : undefined;
+  const entry = hover && timeline ? shownEntries(timeline).find((e) => e.id === hover.id) : undefined;
   const song = entry?.song ?? null;
   const liked = useTrackLike(song ? { title: song.title, artist_name: song.artistName } : null, 0);
   const inLibrary = useSongInLibrary(song);

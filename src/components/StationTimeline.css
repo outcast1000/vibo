@@ -133,6 +133,30 @@ button.station-block-main {
   background-color: rgba(var(--accent-rgb), 0.1);
 }
 
+/* Played before tuning in: there, but not something you heard. */
+.station-block--past {
+  opacity: 0.55;
+}
+.station-block--past.station-block--song {
+  transition: background-color var(--dur-fast), opacity var(--dur-fast);
+}
+.station-block--past.station-block--song:hover {
+  opacity: 1;
+}
+
+/* Where you tuned in, between what played before and what you heard — or
+   across the song that was on. */
+.station-tuned-in {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  opacity: 0.7;
+  pointer-events: none;
+}
+
 .station-mark {
   flex: none;
   width: 13px;

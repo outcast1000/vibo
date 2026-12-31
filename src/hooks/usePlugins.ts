@@ -102,6 +102,7 @@ import type {
   PluginDownloadInit,
   PluginAutoContinueRequest,
   StationAddress,
+  StationPlay,
   PluginDependencyInstalled,
   SyncedLike,
   SavedItem,
@@ -165,6 +166,9 @@ const PLUGIN_SEARCH_TIMEOUT_MS = 60000;
  *  provider on a timeout, so a hung one shouldn't hold the caller for a minute. */
 const WEB_SEARCH_TIMEOUT_MS = 20000;
 
+type StationHistoryHandler = (station: { url: string; name: string }) => StationPlay[] | Promise<StationPlay[]>;
+/** The history is decoration: past this the timeline goes without it. */
+const STATION_HISTORY_TIMEOUT_MS = 15_000;
 type StationOpenHandler = (addresses: StationAddress[]) => PluginTrack[] | Promise<PluginTrack[]>;
 
 type PluginAutoContinueHandler = (request: PluginAutoContinueRequest) => PluginTrack[] | null | Promise<PluginTrack[] | null>;
@@ -326,6 +330,8 @@ interface LoadedPlugin {
   autoContinueHandler: PluginAutoContinueHandler | null;
   /** `api.playback.onOpenStation` — one per plugin, last wins. */
   stationOpenHandler: StationOpenHandler | null;
+  /** `api.playback.onStationHistory` — one per plugin, last wins. */
+  stationHistoryHandler: StationHistoryHandler | null;
   /** `api.continuity.onFetch` — one per plugin, last wins. */
   continuityHandler: (() => unknown) | null;
   schedulerHandlers: Map<string, () => void>;
@@ -1554,6 +1560,14 @@ export function usePlugins(
             loaded.autoContinueHandler = handler;
             const unsub = () => {
               if (loaded.autoContinueHandler === handler) loaded.autoContinueHandler = null;
+            };
+            trackUnsubscribe(unsub);
+            return unsub;
+          },
+          onStationHistory(handler) {
+            loaded.stationHistoryHandler = handler;
+            const unsub = () => {
+              if (loaded.stationHistoryHandler === handler) loaded.stationHistoryHandler = null;
             };
             trackUnsubscribe(unsub);
             return unsub;
@@ -3002,6 +3016,7 @@ export function usePlugins(
     loaded.waveformShareHandler = null;
     loaded.autoContinueHandler = null;
     loaded.stationOpenHandler = null;
+    loaded.stationHistoryHandler = null;
     if (loaded.continuityHandler) {
       loaded.continuityHandler = null;
       setContinuityVersion((v) => v + 1);
@@ -3089,6 +3104,7 @@ export function usePlugins(
         waveformShareHandler: null,
         autoContinueHandler: null,
         stationOpenHandler: null,
+        stationHistoryHandler: null,
         continuityHandler: null,
         schedulerHandlers: new Map(),
         visualizerFactories: new Map(),
@@ -5072,6 +5088,32 @@ export function usePlugins(
     }
   }, []);
 
+  // What a live station played before the user tuned in
+  // (`api.playback.onStationHistory`): the first plugin in load order with an
+  // answer. A failing one is logged and passed over; the bar just starts empty.
+  const stationHistory = useCallback(async (station: { url: string; name: string }): Promise<StationPlay[]> => {
+    while (pluginLoadsRunningRef.current > 0) await new Promise((r) => setTimeout(r, 100));
+    for (const lp of [...loadedPluginsRef.current.values()]) {
+      const handler = lp.stationHistoryHandler;
+      if (!handler) continue;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const plays = await Promise.race([
+          Promise.resolve().then(() => handler({ ...station })),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error("it took too long to answer")), STATION_HISTORY_TIMEOUT_MS);
+          }),
+        ]);
+        if (Array.isArray(plays) && plays.length > 0) return plays;
+      } catch (e) {
+        console.error(`Failed to get what a station played from ${lp.id}:`, e);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    return [];
+  }, []);
+
   // The declaration is the reactive signal, as for auto-continue below: it
   // decides whether Cmd/Ctrl+K offers to play a pasted address.
   const canOpenStations = useMemo(
@@ -5211,6 +5253,7 @@ export function usePlugins(
     autoContinueBridge,
     autoContinueProviders,
     openStation,
+    stationHistory,
     canOpenStations,
     fetchContinuitySession,
     continuityVersion,

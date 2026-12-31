@@ -51,7 +51,7 @@ import { getHeroEffectModeSnapshot, setHeroEffectMode } from "./heroEffectMode";
 import { type StreamResolver, createLibraryStreamResolver } from "./streamResolvers";
 import { isLiveTrack, liveNowPlayingDisplay, liveQueueLine, parseStreamSong, playingSong, rememberStreamTitle, stationSongTrack, type RememberedStreamTitle, type StreamSong } from "./utils/liveStream";
 import { followLiveWaveform, setLiveWaveformStation } from "./waveform/liveWaveform";
-import { followStation, setStationTitle } from "./utils/stationTimeline";
+import { followStation, setStationTitle, stationHistoryReceiver } from "./utils/stationTimeline";
 import { forgetStationLibrary } from "./utils/stationLibrary";
 import { useStreamVerdicts } from "./utils/streamVerdicts";
 import type { MenuAnchor } from "./components/StationTimeline";
@@ -1037,8 +1037,10 @@ function App() {
   // timeline and leaving the station clears it.
   const liveKey = livePlaying ? playback.currentTrack?.key ?? null : null;
   const liveName = livePlaying ? playback.currentTrack?.title ?? null : null;
+  const historyAskedRef = useRef(false);
   useEffect(() => {
     if (!liveKey) return;
+    historyAskedRef.current = false;
     return followStation();
   }, [liveKey]);
   // The engine's own title, not the remembered `streamTitle`: a station that
@@ -1047,6 +1049,19 @@ function App() {
   useEffect(() => {
     if (liveKey) setStationTitle(playback.icyTitle, liveName);
   }, [liveKey, liveName, playback.icyTitle]);
+  // What it played before tuning in, from a plugin that knows. Asked once per
+  // tune-in, with the first title: until then the timeline isn't on screen.
+  const liveUrl = livePlaying ? playback.currentTrack?.path ?? null : null;
+  const liveNamed = !!playback.icyTitle;
+  const askStationHistory = plugins.stationHistory;
+  useEffect(() => {
+    if (!liveKey || !liveUrl || !liveNamed || historyAskedRef.current) return;
+    historyAskedRef.current = true;
+    const receive = stationHistoryReceiver();
+    askStationHistory({ url: liveUrl, name: liveName ?? "" })
+      .then(receive)
+      .catch((e) => console.error("Failed to get what the station played before:", e));
+  }, [liveKey, liveUrl, liveName, liveNamed, askStationHistory]);
   // Until the station names one, it shows the last two minutes heard, read from the
   // engine's capture once a second while it plays (waveform/liveWaveform.ts).
   // Held in its own store, so a new second re-renders the bars, not the app;

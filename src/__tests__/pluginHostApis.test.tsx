@@ -341,6 +341,11 @@ describe("permissions", () => {
     expect(describePermission("playback:markers").label).toBe("Mark moments on the seek bar");
   });
 
+  it("gate a station's history behind seeing what plays", () => {
+    expect(() => checkPermission("p", [], "playback.onStationHistory", [() => []])).toThrow(/playback:read/);
+    expect(() => checkPermission("p", ["playback:read"], "playback.onStationHistory", [() => []])).not.toThrow();
+  });
+
   it("gate a stream-title verdict behind playback:control", () => {
     expect(() => checkPermission("p", ["playback:read"], "playback.setStreamSong", [{}])).toThrow(/playback:control/);
     expect(() => checkPermission("p", ["playback:control"], "playback.setStreamSong", [{}])).not.toThrow();

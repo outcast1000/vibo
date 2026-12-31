@@ -9,13 +9,20 @@
 //
 // Held in an external store, like the playback position, and published once a
 // second, so a new second re-renders the two seek bars and not the whole app —
-// a discrete update, not an animation. Never persisted: each tune-in starts an
-// empty timeline (owner decision, 2026-12-28).
+// a discrete update, not an animation. Never persisted: each tune-in starts a
+// new timeline.
+//
+// What the station played *before* tuning in comes from a plugin that knows
+// (`api.playback.onStationHistory`; owner decision, 2026-12-31 — the bar was
+// all but empty for its first minutes). It sits left of second 0 on the same
+// axis, placed by the clock, and is never counted as heard.
 
 import { useSyncExternalStore } from "react";
 import { getPlaybackPosition, subscribePlaybackPosition } from "../playback/positionStore";
+import { foldKeySegment, trackLikeKey } from "../likeKeys";
+import type { StationPlay } from "../types/plugin";
 import { streamSong, type StreamSong } from "./liveStream";
-import { subscribeStreamVerdicts } from "./streamVerdicts";
+import { coerceStreamVerdict, streamVerdictFor, subscribeStreamVerdicts, type StreamVerdict } from "./streamVerdicts";
 
 /** The bar's scale: a block is as wide as the time it was heard, at this many
  *  pixels a second, in every bar — so a wider bar shows more of the past, not
@@ -42,6 +49,25 @@ const MAX_POSITION_STEP_SECS = 60;
 /** A title replaced this soon was a flicker between two songs, not an entry. */
 const MIN_ENTRY_SECS = 1;
 
+/** How far before tuning in the timeline reaches: more than the widest bar
+ *  shows, the rest behind the "earlier" chip. */
+export const PAST_SECS = 60 * 60;
+
+/** The longest a title from before tuning in is drawn. Its end is only known
+ *  from the next one's start, so a hole in the history (a break the station
+ *  didn't name, a missed check) must not become a 40-minute song. */
+export const PAST_ENTRY_MAX_SECS = 10 * 60;
+
+/** How long ago the song that was on when tuning in may have started: longer
+ *  than a title is drawn, since a symphony or a DJ set with nothing after it is
+ *  still on. Older than this it is an earlier play of the same song. */
+export const JOIN_MAX_SECS = 30 * 60;
+
+/** How far a listener's stream runs behind the station (server and player
+ *  buffers): a title that started this shortly before tuning in may not have
+ *  reached them yet. */
+export const STREAM_LAG_SECS = 30;
+
 /** One title the station sent, on the heard-seconds axis. */
 export interface TimelineEntry {
   id: number;
@@ -51,12 +77,23 @@ export interface TimelineEntry {
   song: StreamSong | null;
   /** When it started, wall clock (ms). */
   startedAt: number;
-  /** Heard seconds since tuning in. The entry on the air ends at "now". */
+  /** Heard seconds since tuning in; below 0, clock seconds before it. The
+   *  entry on the air ends at "now". */
   from: number;
   to: number;
 }
 
+/** A title from before tuning in, as a plugin gave it. */
+export interface PastPlay {
+  id: number;
+  text: string;
+  song: StreamSong | null;
+  startedAt: number;
+}
+
 export interface StationTimeline {
+  /** What played before tuning in, oldest first. Placed by `shownEntries`. */
+  past: readonly PastPlay[];
   /** Seconds heard since tuning in: the bar's right edge. */
   heard: number;
   entries: readonly TimelineEntry[];
@@ -71,7 +108,7 @@ export interface StationTimeline {
 /** Ids count up from the tune-in time, so a block hovered on one station can
  *  never be mistaken for one of the next station's. */
 export function openTimeline(now: number): StationTimeline {
-  return { heard: 0, entries: [], onAir: false, heardSince: null, nextId: now };
+  return { past: [], heard: 0, entries: [], onAir: false, heardSince: null, nextId: now };
 }
 
 /** `secs` more heard: the entry on the air grows, and what is older than
@@ -121,16 +158,107 @@ export function hearTitle(t: StationTimeline, text: string, stationName: string 
 
 /** Each entry's song read again: a plugin answered for a title after it
  *  arrived ("not a song", say). The same object when nothing changed. */
-export function rereadSongs(t: StationTimeline, songOf: (text: string) => StreamSong | null): StationTimeline {
+export function rereadSongs(t: StationTimeline, songOf: (text: string) => StreamSong | null, verdictOf: VerdictOf = noVerdict): StationTimeline {
   let changed = false;
-  const entries = t.entries.map((e) => {
-    const song = songOf(e.text);
+  const reread = <T extends Named>(e: T, song: StreamSong | null): T => {
     const same = song === e.song || (song && e.song && song.artistName === e.song.artistName && song.title === e.song.title);
     if (same) return e;
     changed = true;
     return { ...e, song };
+  };
+  const entries = t.entries.map((e) => reread(e, songOf(e.text)));
+  // The past came with the plugin's own reading: only a verdict replaces it,
+  // never the host's guess.
+  const past = t.past.map((p) => {
+    const verdict = verdictOf(p.text);
+    return verdict === undefined ? p : reread(p, verdict);
   });
-  return changed ? { ...t, entries } : t;
+  return changed ? { ...t, entries, past } : t;
+}
+
+/** A plugin's answer for a title, undefined when none gave one. */
+type VerdictOf = (text: string) => StreamVerdict | undefined;
+const noVerdict: VerdictOf = () => undefined;
+
+/** What a plugin says the station played, cleaned: in time order, one entry per
+ *  title in a row (a song again much later is another play), malformed ones
+ *  dropped. */
+export function takeHistory(t: StationTimeline, plays: unknown, verdictOf: VerdictOf = noVerdict): StationTimeline {
+  if (!Array.isArray(plays)) return t;
+  const clean: Omit<PastPlay, "id">[] = [];
+  for (const play of plays as Array<Partial<StationPlay> | null>) {
+    const song = coerceStreamVerdict(play?.song ?? null);
+    const startedAt = play?.startedAt;
+    if (song === undefined || typeof startedAt !== "number" || !Number.isFinite(startedAt)) continue;
+    const given = typeof play?.text === "string" ? play.text.replace(/\s+/g, " ").trim().slice(0, 300) : "";
+    const text = given || (song ? `${song.artistName} - ${song.title}` : "");
+    const verdict = verdictOf(text);
+    if (text) clean.push({ text, song: verdict === undefined ? song : verdict, startedAt });
+  }
+  clean.sort((a, b) => a.startedAt - b.startedAt);
+  const past = clean
+    .filter((p, i) => {
+      const before = clean[i - 1];
+      return !before || !sameTitle(before, p) || (!!p.song && p.startedAt - before.startedAt > PAST_ENTRY_MAX_SECS * 1000);
+    })
+    .slice(-KEEP_ENTRIES)
+    .map((p, i) => ({ ...p, id: t.nextId + i }));
+  return { ...t, past, nextId: t.nextId + past.length };
+}
+
+type Named = Pick<TimelineEntry, "text" | "song">;
+
+function sameTitle(a: Named, b: Named): boolean {
+  if (a.song && b.song && trackLikeKey(a.song.title, a.song.artistName) === trackLikeKey(b.song.title, b.song.artistName)) return true;
+  return foldKeySegment(a.text) === foldKeySegment(b.text);
+}
+
+/**
+ * Every entry to draw: what played before tuning in, then what was heard. The
+ * title that was on when tuning in is one block, reaching back to where it
+ * started. Nothing from before shows until the first sound, which is what
+ * places it.
+ */
+export function shownEntries(t: StationTimeline): readonly TimelineEntry[] {
+  const { heardSince } = t;
+  if (t.past.length === 0 || heardSince === null) return t.entries;
+  const at = (p: PastPlay) => (p.startedAt - heardSince) / 1000;
+  const plays = t.past.filter((p) => at(p) < 0);
+  let heard = t.entries;
+  let end = 0;
+  const first = heard[0];
+  // A show's name can be on for hours; a "song" that long is an old play of it.
+  const wasOn = (p: PastPlay | undefined) =>
+    !!p && first?.from === 0 && sameTitle(first, p) && (!first.song || at(p) >= -JOIN_MAX_SECS);
+  // The listener is still hearing the title before the newest one, which gets
+  // its own block when it reaches them.
+  const newest = plays[plays.length - 1];
+  if (newest && !wasOn(newest) && at(newest) >= -STREAM_LAG_SECS && wasOn(plays[plays.length - 2])) plays.pop();
+  const latest = plays[plays.length - 1];
+  if (latest && wasOn(latest)) {
+    plays.pop();
+    end = Math.max(at(latest), -PAST_SECS);
+    heard = [{ ...first, from: end, startedAt: latest.startedAt }, ...heard.slice(1)];
+  }
+  const before: TimelineEntry[] = [];
+  for (let i = plays.length - 1; i >= 0; i--) {
+    const from = at(plays[i]);
+    const to = Math.min(end, from + PAST_ENTRY_MAX_SECS);
+    end = Math.min(end, from);
+    if (from < -PAST_SECS || to <= t.heard - KEEP_SECS) break;
+    if (to > from) before.unshift({ ...plays[i], from, to });
+  }
+  return [...before, ...heard].slice(-KEEP_ENTRIES);
+}
+
+/** Over before tuning in. One that just started at tune-in (0 to 0) isn't. */
+export function isPast(entry: TimelineEntry): boolean {
+  return entry.from < 0 && entry.to <= 0;
+}
+
+/** How long an entry was listened to: 0 for one from before tuning in. */
+export function heardSecs(entry: TimelineEntry): number {
+  return Math.max(0, entry.to - Math.max(0, entry.from));
 }
 
 /** Seconds listened between two position reports of the same station. A new
@@ -166,6 +294,11 @@ export interface TimelineLayout {
   earlier: TimelineEntry[];
   /** The width the blocks have: the bar's, less the chip's when it shows. */
   room: number;
+  /** The entry on the air. */
+  current: TimelineEntry | undefined;
+  /** Where tuning in is, in px from the right edge; null when nothing from
+   *  before it shows, or it has left the bar. */
+  tunedIn: number | null;
 }
 
 /**
@@ -176,8 +309,9 @@ export interface TimelineLayout {
  * never leaves.
  */
 export function layoutTimeline(t: StationTimeline, barPx: number, chipPx: number): TimelineLayout {
-  const current = t.onAir ? t.entries[t.entries.length - 1] : undefined;
-  const spans = t.entries.map((entry) => ({ entry, ...entrySpan(entry, t.heard) }));
+  const entries = shownEntries(t);
+  const current = t.onAir ? entries[entries.length - 1] : undefined;
+  const spans = entries.map((entry) => ({ entry, ...entrySpan(entry, t.heard) }));
   const gone = (room: number) => spans.filter((s) => s.entry !== current && s.right >= room);
   const room = gone(barPx).length > 0 ? Math.max(0, barPx - chipPx) : barPx;
   const blocks: PlacedEntry[] = [];
@@ -186,7 +320,9 @@ export function layoutTimeline(t: StationTimeline, barPx: number, chipPx: number
     if (s.entry !== current && s.right >= room) earlier.unshift(s.entry);
     else blocks.push({ ...s, hidden: Math.min(s.width, Math.max(0, s.right + s.width - room)) });
   }
-  return { blocks, earlier, room };
+  const line = t.heard * TIMELINE_PX_PER_SEC;
+  const tunedIn = line < room && blocks.some((b) => b.entry.from < 0) ? line : null;
+  return { blocks, earlier, room, current, tunedIn };
 }
 
 // --- the store ---------------------------------------------------------------
@@ -216,7 +352,19 @@ export function useStationTimeline(): StationTimeline | null {
   return useSyncExternalStore(subscribe, getPublished);
 }
 
-/** Tune in: an empty timeline that grows while the station is heard. Returns
+/** A place to put what the station played before tuning in, once a plugin has
+ *  answered: bound to this tune-in, so a late answer never lands on the next
+ *  station. */
+export function stationHistoryReceiver(): (plays: unknown) => void {
+  const mine = live;
+  return (plays) => {
+    if (!mine || live !== mine) return;
+    mine.timeline = takeHistory(mine.timeline, plays, (text) => streamVerdictFor(mine.stationName, text));
+    publish();
+  };
+}
+
+/** Tune in: a new timeline that grows while the station is heard. Returns
  *  the stop, which clears it — a pause doesn't stop it, another entry does. */
 export function followStation(): () => void {
   const mine: { timeline: StationTimeline; stationName: string | null } = { timeline: openTimeline(Date.now()), stationName: null };
@@ -237,7 +385,7 @@ export function followStation(): () => void {
   // the title did: its blocks turn into songs, or stop being songs.
   const unsubscribeVerdicts = subscribeStreamVerdicts(() => {
     if (live !== mine) return;
-    mine.timeline = rereadSongs(mine.timeline, (text) => streamSong(text, mine.stationName));
+    mine.timeline = rereadSongs(mine.timeline, (text) => streamSong(text, mine.stationName), (text) => streamVerdictFor(mine.stationName, text));
     publish();
   });
   return () => {

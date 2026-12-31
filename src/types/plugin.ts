@@ -368,6 +368,17 @@ export interface PluginManifestContributes {
   account?: PluginManifestAccount;
 }
 
+/** One title of a station's past, `api.playback.onStationHistory`'s answer. */
+export interface StationPlay {
+  /** When it started, wall clock (ms since 1970). */
+  startedAt: number;
+  /** The song, or null for something else (an ad, a show's name). */
+  song: { artistName: string; title: string } | null;
+  /** The title as the station sent it. Needed when `song` is null; otherwise
+   *  "Artist - Title" is used without it. */
+  text?: string;
+}
+
 /** What `api.playback.onOpenStation` is asked about. */
 export interface StationAddress {
   url: string;
@@ -1518,6 +1529,17 @@ export interface PluginPlaybackAPI {
    *  Permission `playback:control` (what it returns is played). Feature-detect. */
   onAutoContinue?(
     handler: (request: PluginAutoContinueRequest) => PluginTrack[] | null | Promise<PluginTrack[] | null>,
+  ): () => void;
+  /** Say what a live station played before the user tuned in, so its timeline
+   *  in the seek bar doesn't start empty. Asked once per tune-in, when the
+   *  station first names a title: `url` is the stream's address, `name` the
+   *  queue entry's. Return its last hour or so in any order, `[]` when you
+   *  don't know the station; the title on the air may be included (its block
+   *  then reaches back to its start). Shown only, never counted as heard. 15s;
+   *  a failure is logged, not shown. Plugins are asked in load order until one
+   *  has plays. Permission `playback:read`. Feature-detect. */
+  onStationHistory?(
+    handler: (station: { url: string; name: string }) => StationPlay[] | Promise<StationPlay[]>,
   ): () => void;
   /** Turn radio stream addresses from outside Vibo into stations: a
    *  `viboplr://station` link, a `.pls` / `.m3u` file (every entry, in file

@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-li
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 import {
-  KEEP_ENTRIES, KEEP_SECS, TIMELINE_PX_PER_SEC, TITLE_GRACE_SECS, entrySpan, followStation, layoutTimeline, hearSeconds as hearSecondsAt, hearTitle, heardBetween,
+  KEEP_ENTRIES, KEEP_SECS, PAST_ENTRY_MAX_SECS, PAST_SECS, TIMELINE_PX_PER_SEC, heardSecs, shownEntries, stationHistoryReceiver, takeHistory, TITLE_GRACE_SECS, entrySpan, followStation, layoutTimeline, hearSeconds as hearSecondsAt, hearTitle, heardBetween,
   openTimeline, setStationTitle, useStationTimeline, withdrawTitle, type StationTimeline as Timeline,
 } from "../utils/stationTimeline";
 import { StationTimeline, StationTimelineBubble, describeHeard } from "../components/StationTimeline";
@@ -156,6 +156,123 @@ describe("the timeline", () => {
     expect(heardBetween(10, 10.25)).toBe(0.25);
     expect(heardBetween(300, 0)).toBe(0);
     expect(heardBetween(0, 90_000)).toBe(0);
+  });
+});
+
+describe("what played before tuning in", () => {
+  // Tuned in at T0: `mins` before it.
+  const play = (artistName: string, name: string, mins: number) => ({ song: { artistName, title: name }, startedAt: T0 - mins * 60_000 });
+  const tunedIn = (text = "Moby - Two", secs = 30) =>
+    hearSeconds(title(openTimeline(T0), text), secs, T0 + secs * 1000);
+  const spans = (t: Timeline) => shownEntries(t).map((e) => [e.text, e.from, e.to]);
+
+  it("lies left of tuning in, each title up to the next one's start", () => {
+    const t = takeHistory(tunedIn(), [play("Air", "One", 4), play("Low", "Zero", 7)]);
+    expect(spans(t)).toEqual([["Low - Zero", -420, -240], ["Air - One", -240, 0], ["Moby - Two", 0, 30]]);
+    expect(shownEntries(t).map(heardSecs)).toEqual([0, 0, 30]);
+    // The heard timeline itself is untouched.
+    expect(texts(t)).toEqual(["Moby - Two"]);
+  });
+
+  it("makes the song that was on one block, back to its start", () => {
+    const t = takeHistory(tunedIn(), [play("Air", "One", 5), play("MOBY", "Two", 2)]);
+    expect(spans(t)).toEqual([["Air - One", -300, -120], ["Moby - Two", -120, 30]]);
+    const now = shownEntries(t)[1];
+    expect(now.startedAt).toBe(T0 - 120_000);
+    expect(describeHeard(now)).toContain("heard for 0:30");
+    expect(describeHeard(shownEntries(t)[0])).toContain("before you tuned in");
+  });
+
+  it("doesn't take an old play of the song for the one that was on, but does for a show", () => {
+    expect(spans(takeHistory(tunedIn(), [play("Moby", "Two", 40)]))).toEqual([
+      ["Moby - Two", -2400, -2400 + PAST_ENTRY_MAX_SECS], ["Moby - Two", 0, 30],
+    ]);
+    const show = { song: null, text: "The Morning Show", startedAt: T0 - 90 * 60_000 };
+    expect(spans(takeHistory(tunedIn("The Morning Show"), [show]))).toEqual([["The Morning Show", -PAST_SECS, 30]]);
+  });
+
+  it("keeps a later play of the same song after a hole", () => {
+    const t = takeHistory(tunedIn(), [play("Moby", "Two", 50), play("Moby", "Two", 2)]);
+    expect(spans(t)).toEqual([["Moby - Two", -3000, -3000 + PAST_ENTRY_MAX_SECS], ["Moby - Two", -120, 30]]);
+  });
+
+  it("joins a long piece that is still on", () => {
+    expect(spans(takeHistory(tunedIn(), [play("Moby", "Two", 14)]))).toEqual([["Moby - Two", -840, 30]]);
+  });
+
+  it("joins the song still heard when the station has just moved on", () => {
+    const t = takeHistory(tunedIn(), [play("Moby", "Two", 3), play("Air", "One", 5 / 60)]);
+    expect(spans(t)).toEqual([["Moby - Two", -180, 30]]);
+    // Moved on longer ago than a buffer holds: the song came back.
+    expect(spans(takeHistory(tunedIn(), [play("Moby", "Two", 3), play("Air", "One", 1)]))).toHaveLength(3);
+  });
+
+  it("follows a plugin's verdict, given before the history or after", () => {
+    setPlaybackPosition(0);
+    const { result } = renderHook(() => useStationTimeline());
+    let stop = () => {};
+    act(() => {
+      stop = followStation();
+      setStationTitle("Moby - Two", STATION);
+      setStreamVerdict(STATION, "Show - with Anna", null);
+      stationHistoryReceiver()([play("Show", "with Anna", 4), play("Ad", "Buy Now", 6), play("Air", "One", 8)]);
+    });
+    const songs = () => result.current?.past.map((p) => !!p.song);
+    expect(songs()).toEqual([true, true, false]);
+    act(() => { setStreamVerdict(STATION, "Ad - Buy Now", null); });
+    expect(songs()).toEqual([true, false, false]);
+    act(() => stop());
+    resetStreamVerdicts();
+  });
+
+  it("leaves a hole blank, and drops what is too old, later than tuning in, or malformed", () => {
+    const t = takeHistory(tunedIn(), [
+      play("Old", "Song", 61), play("Air", "One", 30), play("Air", "One", 29), play("Late", "Song", -1),
+      { song: null, startedAt: T0 - 60_000 }, { song: { title: "x" }, startedAt: T0 - 60_000 }, { song: null, text: "x", startedAt: "soon" }, null,
+    ]);
+    expect(spans(t)).toEqual([["Air - One", -1800, -1800 + PAST_ENTRY_MAX_SECS], ["Moby - Two", 0, 30]]);
+    expect(takeHistory(t, "nonsense")).toBe(t);
+  });
+
+  it("waits for the first sound, which is what places it", () => {
+    const t = takeHistory(title(openTimeline(T0), "Moby - Two"), [play("Air", "One", 4)]);
+    expect(texts(t)).toEqual(["Moby - Two"]);
+    expect(shownEntries(t)).toEqual(t.entries);
+  });
+
+  it("fills the bar, with the line where tuning in is until it slides off", () => {
+    let t = takeHistory(tunedIn(), [play("Air", "One", 4), play("Low", "Zero", 20)]);
+    const layout = layoutTimeline(t, 600, 76);
+    expect(layout.blocks.map((b) => b.entry.text)).toEqual(["Air - One", "Moby - Two"]);
+    expect(layout.earlier.map((e) => e.text)).toEqual(["Low - Zero"]);
+    expect(layout.current?.text).toBe("Moby - Two");
+    expect(layout.tunedIn).toBeCloseTo(40);
+    t = hearSeconds(t, 600);
+    expect(layoutTimeline(t, 600, 76).tunedIn).toBeNull();
+    expect(layoutTimeline(tunedIn(), 600, 76).tunedIn).toBeNull();
+  });
+
+  it("draws it fainter, with the same song menu", () => {
+    const onSong = vi.fn();
+    const t = takeHistory(tunedIn(), [play("Air", "One", 4)]);
+    const { container } = render(<StationTimeline timeline={t} onSongMenu={onSong} />);
+    expect(container.querySelectorAll(".station-block--past")).toHaveLength(1);
+    expect(container.querySelectorAll(".station-tuned-in")).toHaveLength(1);
+    fireEvent.click(screen.getByLabelText("Air - One: song menu"));
+    expect(onSong).toHaveBeenCalledWith({ artistName: "Air", title: "One" }, expect.anything());
+  });
+
+  it("drops an answer that arrives after leaving the station", () => {
+    setPlaybackPosition(0);
+    const { result } = renderHook(() => useStationTimeline());
+    let stop = () => {};
+    act(() => { stop = followStation(); });
+    const receive = stationHistoryReceiver();
+    act(() => { stop(); stop = followStation(); receive([play("Air", "One", 4)]); });
+    expect(result.current?.past).toEqual([]);
+    act(() => stationHistoryReceiver()([play("Air", "One", 4)]));
+    expect(result.current?.past).toHaveLength(1);
+    act(() => stop());
   });
 });
 
