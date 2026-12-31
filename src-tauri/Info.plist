@@ -12,5 +12,26 @@
     <string>Vibo needs access to your Music folder to scan for music files and manage your library.</string>
     <key>NSRemovableVolumesUsageDescription</key>
     <string>Vibo needs access to removable volumes to scan for music files.</string>
+    <!-- macOS has no type for .mkv; tauri.macos.conf.json claims this one (see media_open.rs). -->
+    <key>UTImportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>org.matroska.mkv</string>
+            <key>UTTypeDescription</key>
+            <string>Matroska video</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.movie</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>mkv</string>
+                </array>
+            </dict>
+        </dict>
+    </array>
 </dict>
 </plist>

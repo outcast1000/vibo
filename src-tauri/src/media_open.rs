@@ -13,7 +13,11 @@
 //! `tauri.macos.conf.json` (`fileAssociations`, rank Alternate) and
 //! `windows/media-associations.nsh` (an installer hook — Tauri's own Windows
 //! association would overwrite each extension's default handler, which is a
-//! takeover nobody asked for). Both extension lists are pinned to
+//! takeover nobody asked for). On macOS a group's extensions count only when the
+//! bundle gives it no `LSItemContentTypes`, and Tauri adds that list as soon as
+//! it knows a type for *one* of them: so the extensions it knows and the ones it
+//! doesn't live in separate groups, and `.mkv` (which it takes for an mp4) names
+//! its own type, declared in `Info.plist`. Both extension lists are pinned to
 //! `scanner::AUDIO_EXTENSIONS` / `VIDEO_EXTENSIONS` by the tests below, and the
 //! radio station files (`.pls` / `.m3u`) to
 //! `station_file::STATION_FILE_EXTENSIONS`; those have a stash of their own.
@@ -210,12 +214,18 @@ mod tests {
         let raw = include_str!("../tauri.macos.conf.json");
         let conf: serde_json::Value = serde_json::from_str(raw).unwrap();
         let assoc = conf["bundle"]["fileAssociations"].as_array().unwrap();
+        // A kind is its own group plus any `<name>.<something>` one.
         let exts_of = |name: &str| -> Vec<String> {
-            let entry = assoc.iter().find(|a| a["name"] == name).unwrap_or_else(|| panic!("no {name} entry"));
-            assert_eq!(entry["rank"], "Alternate", "{name} must not claim to be the default");
-            assert_eq!(entry["role"], "Viewer");
-            let mut v: Vec<String> =
-                entry["ext"].as_array().unwrap().iter().map(|e| e.as_str().unwrap().to_string()).collect();
+            let mut v: Vec<String> = Vec::new();
+            for entry in assoc {
+                let group = entry["name"].as_str().unwrap_or_default();
+                if group != name && !group.starts_with(&format!("{name}.")) {
+                    continue;
+                }
+                assert_eq!(entry["rank"], "Alternate", "{group} must not claim to be the default");
+                assert_eq!(entry["role"], "Viewer");
+                v.extend(entry["ext"].as_array().unwrap().iter().map(|e| e.as_str().unwrap().to_string()));
+            }
             v.sort();
             v
         };
@@ -225,6 +235,32 @@ mod tests {
         // The macOS file replaces the base list wholesale (JSON merge patch),
         // so it must carry the mixtape association too.
         assert!(assoc.iter().any(|a| a["ext"].as_array().unwrap().iter().any(|e| e == "mixtape")));
+    }
+
+    /// macOS ignores a group's extensions once the bundle gives it content
+    /// types, and Tauri does that when it knows a type for any one of them
+    /// (`extension_to_uti` in tauri-utils). Mixing the two kinds left `.mkv`,
+    /// `.flac` and most others registered on paper only.
+    #[test]
+    fn macos_association_groups_do_not_hide_extensions() {
+        // Tauri's audio/video table. `mkv` is in it too, wrongly, as an mp4.
+        const TYPED_BY_TAURI: &[&str] = &["mp3", "wav", "aac", "m4a", "mp4", "mov", "avi"];
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.macos.conf.json")).unwrap();
+        let mut saw_mkv = false;
+        for entry in conf["bundle"]["fileAssociations"].as_array().unwrap() {
+            let exts: Vec<&str> = entry["ext"].as_array().unwrap().iter().map(|e| e.as_str().unwrap()).collect();
+            if exts.contains(&"mkv") {
+                saw_mkv = true;
+                assert_eq!(exts, ["mkv"], "mkv needs a group of its own");
+                assert_eq!(entry["contentTypes"], serde_json::json!(["org.matroska.mkv"]));
+                assert!(include_str!("../Info.plist").contains("<string>org.matroska.mkv</string>"));
+                continue;
+            }
+            let typed = exts.iter().filter(|e| TYPED_BY_TAURI.contains(e)).count();
+            assert!(typed == 0 || typed == exts.len(), "{exts:?} mixes extensions Tauri has a type for with ones it hasn't");
+            assert!(entry["contentTypes"].is_null(), "{exts:?}: content types would hide the extensions");
+        }
+        assert!(saw_mkv);
     }
 
     /// The Windows installer hook registers exactly the extensions the app plays.

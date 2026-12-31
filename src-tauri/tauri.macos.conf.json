@@ -18,10 +18,18 @@
         "name": "Viboplr.Audio",
         "ext": [
           "mp3",
-          "flac",
           "aac",
           "m4a",
-          "wav",
+          "wav"
+        ],
+        "description": "Audio file",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "name": "Viboplr.Audio.Other",
+        "ext": [
+          "flac",
           "opus",
           "alac",
           "wma",
@@ -48,12 +56,31 @@
         "name": "Viboplr.Video",
         "ext": [
           "mp4",
-          "m4v",
           "mov",
+          "avi"
+        ],
+        "description": "Video file",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "name": "Viboplr.Video.Other",
+        "ext": [
+          "m4v",
           "webm",
-          "mkv",
-          "avi",
           "wmv"
+        ],
+        "description": "Video file",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "name": "Viboplr.Video.Matroska",
+        "ext": [
+          "mkv"
+        ],
+        "contentTypes": [
+          "org.matroska.mkv"
         ],
         "description": "Video file",
         "role": "Viewer",
