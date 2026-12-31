@@ -355,8 +355,10 @@ export interface PluginManifestContributes {
   waveformProvider?: { name: string };
   /** Declares that the plugin answers `api.playback.onAutoContinue`; `name`
    *  is what Settings → Playback → Auto-continue calls it. The host acts on
-   *  the registration, not this. */
-  autoContinue?: { name: string };
+   *  the registration, not this. `fallback: true` asks this plugin after every
+   *  one without it, for a plugin whose suggestions are a looser match (songs
+   *  like the artist rather than the song). Older hosts ignore it. */
+  autoContinue?: { name: string; fallback?: boolean };
   /** Declares that the plugin answers `api.playback.onOpenStation`. Needed as
    *  well as the handler: it is what offers "Play this station" in Cmd/Ctrl+K. */
   stationOpener?: { name: string };

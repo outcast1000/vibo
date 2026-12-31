@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   coerceWeights,
   DEFAULT_AUTO_CONTINUE_WEIGHTS,
+  fallbacksLast,
   LIBRARY_PREFETCH_LEAD_SECS,
   pickPluginCandidate,
   pickStrategy,
@@ -18,6 +19,23 @@ const w = (over: Partial<AutoContinueWeights>): AutoContinueWeights => ({
   random: 0, sameArtist: 0, sameTag: 0, mostPlayed: 0, liked: 0, similar: 0, ...over,
 });
 const sum = (x: AutoContinueWeights) => STRATEGY_KEYS.reduce((s, k) => s + x[k], 0);
+
+describe("fallbacksLast (who is asked first)", () => {
+  const plugin = (id: string, fallback?: boolean) => ({
+    id,
+    manifest: { contributes: { autoContinue: { name: id, ...(fallback === undefined ? {} : { fallback }) } } },
+  });
+  const order = (...plugins: ReturnType<typeof plugin>[]) => fallbacksLast(plugins).map((p) => p.id);
+
+  it("asks a declared fallback after the rest, whatever the load order", () => {
+    expect(order(plugin("deezer", true), plugin("metabrainz"), plugin("other", false))).toEqual(["metabrainz", "other", "deezer"]);
+  });
+
+  it("keeps load order otherwise, among fallbacks too", () => {
+    expect(order(plugin("b"), plugin("a"))).toEqual(["b", "a"]);
+    expect(order(plugin("z", true), plugin("b"), plugin("a", true))).toEqual(["b", "z", "a"]);
+  });
+});
 
 describe("pickStrategy (weighted random)", () => {
   const weights = DEFAULT_AUTO_CONTINUE_WEIGHTS;
