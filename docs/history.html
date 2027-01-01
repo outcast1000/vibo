@@ -46,6 +46,137 @@
       <div class="timeline" id="timeline">
         <div class="timeline-entry reveal">
         <div class="timeline-header">
+          <span class="timeline-version">Viboplr v1.0.128</span>
+          <span class="timeline-date">January 1, 2027</span>
+        </div>
+        <div class="timeline-body">
+          <h4>Features</h4>
+          <ul>
+          <li><strong>plugins</strong>: let yt-dlp run with a site sign-in the host keeps</li>
+          <li><strong>radio</strong>: show what a station played before you tuned in</li>
+          <li><strong>plugins</strong>: auto-continue fallbacks, and Deezer first for Top Songs</li>
+          <li><strong>radio</strong>: open web radio links, files and addresses in Vibo (#193)</li>
+          <li><strong>live-radio</strong>: draw the station timeline at 80 px a minute</li>
+          <li><strong>tags,radio</strong>: say where no plugin provides tags or similar songs; free sources for what Last.fm no longer answers (#189)</li>
+          <li><strong>control-api</strong>: let an assistant import likes and play history (#190)</li>
+          <li><strong>plugins</strong>: api.playback.playNext plays a track without replacing the queue (#183)</li>
+          <li><strong>live-radio</strong>: open a station's website from the player, the queue and the failure dialogs (#181)</li>
+          <li><strong>plugins</strong>: programs.start can create the folders a program needs</li>
+          <li><strong>player</strong>: station timeline blocks sized by time, slide off the left, and an &quot;earlier&quot; panel (#177)</li>
+          <li><strong>playback</strong>: explain why a remote stream failed (#176)</li>
+          <li><strong>live-radio</strong>: one rule for station / song info on every surface (#171)</li>
+          <li><strong>live-radio</strong>: song vs. not, liked and in-library on each timeline block (#170)</li>
+          <li><strong>now-playing</strong>: move the download into the bar's right-click menu (#165)</li>
+          <li><strong>live-radio</strong>: let a plugin say what a stream title is</li>
+          <li><strong>control-api</strong>: edit_playlist saves songs that aren't in the library (#160)</li>
+          <li><strong>player</strong>: show a live station's songs as a timeline in the seek bar (#153)</li>
+          <li><strong>collections</strong>: auto-update every 3, 7 or 30 days (#152)</li>
+          <li><strong>now-playing</strong>: never enlarge an image more than 4x (#151)</li>
+          <li><strong>plugins</strong>: an account contract (contributes.account + api.account.set) and Settings → Accounts (#148)</li>
+          <li><strong>onboarding</strong>: drop the Connect Spotify step</li>
+          <li><strong>home</strong>: plugin shelves can start off and carry a description</li>
+          <li><strong>control-api</strong>: assistants can remove plays from the history</li>
+          <li><strong>control-api</strong>: image queries list what shows first; filter by surface, state, visibility</li>
+          <li><strong>control-api</strong>: ui.query reports images and whether they loaded</li>
+          <li><strong>home</strong>: &quot;Continue from …&quot; card — the desktop serves api.continuity</li>
+          <li><strong>plugins</strong>: api.saved — saved items that follow the user to other devices</li>
+          <li><strong>plugins</strong>: bundle Live Radio and switch it on by default</li>
+          <li><strong>now-playing</strong>: right-click menu on the full and fullscreen bars</li>
+          <li><strong>plugins</strong>: station context-menu target for live radio</li>
+          <li><strong>plugins</strong>: build in a Genius API token, readable through api.env</li>
+          <li><strong>plugins</strong>: dialog view node — a modal around plugin nodes</li>
+          <li><strong>open-with</strong>: open audio and video files from Finder / Explorer</li>
+          <li><strong>history</strong>: delete plays from the Plays tab</li>
+          <li><strong>release</strong>: bump --watch follows the release run to the end</li>
+          <li><strong>playback</strong>: a live station's seek bar shows the last two minutes heard</li>
+          <li><strong>playback</strong>: a live station shows the song on the air, not the station</li>
+          <li><strong>playback</strong>: live streams — internet radio stations in the queue</li>
+          <li><strong>queue</strong>: say why radio and auto-continue picked each track</li>
+          <li><strong>plugins</strong>: api.library.listLikes / applyLikes — the same likes on every device</li>
+          <li><strong>plugins</strong>: api.continuity.onFetch — hand the host a session to continue</li>
+          </ul>
+          <h4>Bug Fixes</h4>
+          <ul>
+          <li><strong>open-with</strong>: offer Vibo on macOS for every format it plays</li>
+          <li><strong>live-radio</strong>: decode HTML character codes in stream titles</li>
+          <li><strong>home</strong>: Continue from another device plays on click, also for a paused session (#186)</li>
+          <li><strong>live-radio</strong>: the source panel reports a station website it couldn't open</li>
+          <li><strong>plugins</strong>: clearing a submit-only search box can reset the results (#180)</li>
+          <li><strong>eq</strong>: Escape closes the equalizer before it leaves fullscreen</li>
+          <li><strong>collections</strong>: a sync cut short by quitting is not a sync error (#168)</li>
+          <li><strong>ci</strong>: bundle-update PRs read a beta main as older than minAppVersion</li>
+          <li><strong>collections</strong>: resync shows from the click; the old error steps aside (#169)</li>
+          <li><strong>plugin-views</strong>: keep the scroll position when a row list passes 100 rows</li>
+          <li><strong>queue</strong>: don't replay failed tracks, and steady two flaky E2E tests (#154)</li>
+          <li><strong>ui</strong>: keep the placeholder when a row's image fails to load</li>
+          <li><strong>radio</strong>: repair codepage-encoded ICY stream titles</li>
+          <li><strong>settings</strong>: line the tab bar up with the centered content column</li>
+          <li><strong>queue</strong>: keep SVG queue covers and thumbs as SVG files (#146)</li>
+          <li><strong>ui</strong>: narrow-window overlaps, Duration alignment, readable detail tabs</li>
+          <li><strong>collections</strong>: a failed sync reads as failed, and its error shows once</li>
+          <li><strong>control-api</strong>: an aria-hidden picture that shows counts as visible</li>
+          <li><strong>queue</strong>: banner cover falls back instead of going blank; no stale cover</li>
+          <li><strong>bump</strong>: refuse a version that is already tagged</li>
+          <li><strong>bump</strong>: replace execSync with execFileSync for improved command execution</li>
+          <li><strong>queue</strong>: a live station with no artist reads &quot;Live radio&quot;</li>
+          <li><strong>.gitignore</strong>: ensure vendored libmpv artifacts are ignored correctly</li>
+          <li><strong>open-with</strong>: keep every file of a multi-file open; resolve relative paths</li>
+          <li><strong>collections</strong>: never prune an unreachable folder; name and reconnect a missing drive</li>
+          <li><strong>collections</strong>: a macFUSE disk is not a network share</li>
+          <li><strong>collections</strong>: a folder on a network share reads Network, not Local</li>
+          <li><strong>release</strong>: the release watcher survives outages and can be resumed</li>
+          <li><strong>onboarding</strong>: the setup wizard leaves out plugins this app is too old for</li>
+          <li><strong>plugins</strong>: recordHistoryPlaysBatch runs off the main thread</li>
+          </ul>
+          <h4>Documentation</h4>
+          <ul>
+          <li><strong>plugins</strong>: Wikipedia album text shipped in Commons v0.4.0</li>
+          <li>move internal notes out of the published site folder</li>
+          <li><strong>claude</strong>: issue workflow section for the /issue skill</li>
+          </ul>
+          <h4>Tests</h4>
+          <ul>
+          <li><strong>plugins</strong>: require a -text line for every bundled plugin (#162)</li>
+          <li><strong>e2e</strong>: fix the 13 E2E failures on main</li>
+          <li>make four Rust tests pass on Windows</li>
+          </ul>
+          <h4>Chores</h4>
+          <ul>
+          <li><strong>plugins</strong>: bundle Live Radio 0.15.0</li>
+          <li><strong>plugins</strong>: bundle Last.fm 2.0.0, scrobbling only</li>
+          <li><strong>plugins</strong>: bundle Live Radio 0.13.0</li>
+          <li><strong>libmpv</strong>: adopt vibo-git-bb4823e5f0-fe63954e</li>
+          <li><strong>plugins</strong>: bundle Live Radio 0.12.0</li>
+          <li><strong>plugins</strong>: bundle Live Radio 0.11.1</li>
+          <li><strong>plugins</strong>: bundle Live Radio 0.11.0</li>
+          <li><strong>plugins</strong>: bundle Live Radio v0.9.0</li>
+          <li><strong>plugins</strong>: bundle Live Radio 0.8.0 (On air: now and earlier in one list)</li>
+          <li><strong>plugins</strong>: bundle Live Radio 0.7.0 (On air tab, station playlists)</li>
+          <li><strong>plugins</strong>: bundle Live Radio 0.4.0 (assistant tools, favorites as saved items)</li>
+          <li><strong>deps</strong>: update vite, cross-spawn and minimatch for security advisories</li>
+          </ul>
+          <h4>CI</h4>
+          <ul>
+          <li>move from Node 22 to 26</li>
+          </ul>
+          <h4>Build</h4>
+          <ul>
+          <li><strong>plugins</strong>: bundle lastfm 1.12.1</li>
+          </ul>
+          <h4>Other</h4>
+          <ul>
+          <li>Umami: move the database to Postgres 19</li>
+          <li>Bump live-radio plugin version to 0.10.0 and update instructions</li>
+          </ul>
+        </div>
+        <div class="timeline-assets">
+            <a href="https://github.com/outcast1000/vibo/releases/download/v1.0.128/Viboplr_1.0.128_aarch64.dmg" class="timeline-asset-link"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> Viboplr_1.0.128_aarch64.dmg</a>
+            <a href="https://github.com/outcast1000/vibo/releases/download/v1.0.128/Viboplr_1.0.128_x64-setup.exe" class="timeline-asset-link"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> Viboplr_1.0.128_x64-setup.exe</a>
+        </div>
+      </div>
+      
+        <div class="timeline-entry reveal">
+        <div class="timeline-header">
           <span class="timeline-version">Viboplr v1.0.127</span>
           <span class="timeline-date">December 11, 2026</span>
         </div>
