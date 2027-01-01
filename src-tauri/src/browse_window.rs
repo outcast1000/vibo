@@ -28,7 +28,7 @@ struct BrowseWindowClosed {
 /// for subframe navigations too, not just the main frame) and none of them can
 /// reach another application. Everything else is denied — the page stays where
 /// it is and the scrape carries on, which is what a background window should do.
-fn is_navigable(url: &str) -> bool {
+pub(crate) fn is_navigable(url: &str) -> bool {
     let trimmed = url.trim();
     let scheme = match trimmed.find(':') {
         Some(i) => trimmed[..i].to_ascii_lowercase(),
@@ -62,14 +62,14 @@ fn is_navigable(url: &str) -> bool {
 /// bridge and the autoplay gate's non-native `play`/`resume`. No UA string
 /// touches any of that.
 #[cfg(target_os = "macos")]
-fn browse_user_agent() -> Option<&'static str> {
+pub(crate) fn browse_user_agent() -> Option<&'static str> {
     Some(
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
     )
 }
 
 #[cfg(not(target_os = "macos"))]
-fn browse_user_agent() -> Option<&'static str> {
+pub(crate) fn browse_user_agent() -> Option<&'static str> {
     None
 }
 
@@ -106,7 +106,7 @@ fn browse_user_agent() -> Option<&'static str> {
 ///
 /// Failures are logged and swallowed: an unmuted window is the previous
 /// behaviour, not a reason to refuse the scrape.
-fn mute_webview(window: &tauri::WebviewWindow) {
+pub(crate) fn mute_webview(window: &tauri::WebviewWindow) {
     let label = window.label().to_string();
     #[cfg(target_os = "macos")]
     {

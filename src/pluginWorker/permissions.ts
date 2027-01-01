@@ -6,6 +6,8 @@
 //   network:<host>     api.network.fetch / storage.cacheFile / storage.files.download
 //   browse:<host>      api.network.openBrowseWindow
 //   exec:<binary>      api.system.exec
+//   signin:<site>      api.system.siteSignIn.open, and system.exec's `signIn`:
+//                      running a tool as the account the user signed in with
 //   library:read       reading tracks / albums / tags / history / likes / playlists
 //   library:write      tags, likes, history import, file metadata, playlists, resync
 //   files:read         reading embedded tags off local files
@@ -284,7 +286,15 @@ export const PERMISSION_TABLE: Record<string, PermissionCheck | null> = {
   "scheduler.complete": OWN,
   "scheduler.onDue": OWN,
 
-  "system.exec": (args) => `exec:${String(args[0])}`,
+  "system.exec": (args) => {
+    const exec = `exec:${String(args[0])}`;
+    const site = (args[2] as { signIn?: unknown } | null | undefined)?.signIn;
+    return site == null ? exec : [exec, `signin:${String(site)}`];
+  },
+  "system.siteSignIn.open": (args) => `signin:${String(args[0])}`,
+  // Like its programs' status: a plugin reads it on its own, so it never prompts.
+  "system.siteSignIn.status": OWN,
+  "system.siteSignIn.signOut": OWN,
   "system.getDependency": OWN,
   // Told when one of its own declared tools lands; says nothing about the user.
   "system.onDependencyInstalled": OWN,
@@ -365,6 +375,15 @@ export function describePermission(perm: string): PermissionDescription {
       };
     case "exec":
       return { label: `Run ${arg}`, detail: "Start this program on your computer.", sensitive: true };
+    case "signin":
+      if (arg) {
+        return {
+          label: `Use your ${arg} sign-in`,
+          detail: "You sign in once in a Vibo window; the plugin's requests there can then act as that account.",
+          sensitive: true,
+        };
+      }
+      break;
     case "env":
       if (arg) {
         return { label: `Read the ${arg} environment variable`, detail: "Environment variables can hold secrets such as API keys.", sensitive: true };

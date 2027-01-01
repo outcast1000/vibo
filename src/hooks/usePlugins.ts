@@ -1141,6 +1141,12 @@ export function usePlugins(
       // Shadow the module `invoke` so all of this plugin's API IPC is routed
       // through the tap and attributed to it during its activate() window.
       const invoke = tapInvoke;
+      // A site sign-in rests on the permission gate, which only workers have.
+      const siteSignInWorkerOnly = () => {
+        if (loaded.manifest.runtime !== "worker") {
+          throw new Error("api.system.siteSignIn is available to worker-runtime plugins only");
+        }
+      };
       // A worker-runtime plugin's network grant, sent with every command that
       // fetches a plugin-supplied URL so Rust holds redirects to it too
       // (plugin_worker.rs → NetworkScope). null = main-realm plugin, unscoped.
@@ -2691,8 +2697,10 @@ export function usePlugins(
           async exec(
             program: string,
             args?: string[],
-            opts?: { cwd?: string; onOutput?: ExecOutputHandler; onStart?: (handle: PluginExecHandle) => void },
+            opts?: { cwd?: string; onOutput?: ExecOutputHandler; onStart?: (handle: PluginExecHandle) => void; signIn?: string },
           ) {
+            if (opts?.signIn != null) siteSignInWorkerOnly();
+            const signIn = opts?.signIn != null ? { pluginId, site: opts.signIn } : null;
             const logFailedExec = (result: ExecResult): ExecResult => {
               if (result.exitCode !== 0) {
                 const detail = result.stderr.trim() || result.stdout.trim() || "no output";
@@ -2716,7 +2724,7 @@ export function usePlugins(
             // can use it — a plain version probe keeps the original path.
             if (!scope && !onOutput && !onStart) {
               return invoke<ExecResult>("plugin_exec", {
-                program, args: args ?? [], cwd: opts?.cwd ?? null,
+                program, args: args ?? [], cwd: opts?.cwd ?? null, signIn,
               }).then(logFailedExec);
             }
             const execId = `${pluginId}:${++execSeqRef.current}`;
@@ -2741,6 +2749,7 @@ export function usePlugins(
                 cwd: opts?.cwd ?? null,
                 execId,
                 streamOutput: !!onOutput,
+                signIn,
               });
               return logFailedExec(result);
             } finally {
@@ -2810,6 +2819,18 @@ export function usePlugins(
               read(audioDir, "music"),
             ]);
             return { home, downloads, music };
+          },
+          siteSignIn: {
+            async open(site: string) {
+              siteSignInWorkerOnly();
+              return invoke<boolean>("site_sign_in_open", { pluginId, siteId: site });
+            },
+            async status(site: string) {
+              return invoke<boolean>("site_sign_in_status", { pluginId, siteId: site });
+            },
+            async signOut(site: string) {
+              await invoke("site_sign_out", { pluginId, siteId: site });
+            },
           },
           // Programs run outside the worker sandbox, so they are a worker-only
           // surface: the permission gate (programs:run, network for downloads)
@@ -4065,6 +4086,9 @@ export function usePlugins(
       await store.set(PERMISSION_GRANTS_KEY, rest);
       await dropProgramConsent(pluginId);
       deactivatePlugin(pluginId);
+      // Its site sign-ins were given under these permissions.
+      await invoke("site_sign_out", { pluginId, siteId: null })
+        .catch((e) => console.error(`Failed to delete ${pluginId}'s site sign-ins:`, e));
       await loadPlugins();
     },
     [deactivatePlugin, dropProgramConsent, loadPlugins],

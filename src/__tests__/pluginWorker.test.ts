@@ -252,7 +252,7 @@ describe("consent", () => {
     const vocab = [
       "network:lrclib.net", "browse:accounts.spotify.com", "exec:yt-dlp", "library:read", "library:write",
       "files:read", "files:trash", "playback:read", "playback:control", "system:open", "env:LASTFM_API_KEY", "plugins:call",
-      "ui:read", "programs:run",
+      "ui:read", "programs:run", "signin:youtube.com",
     ];
     for (const perm of vocab) {
       const d = describePermission(perm);
@@ -262,7 +262,7 @@ describe("consent", () => {
   });
 
   it("marks the permissions that reach outside the app or change data as sensitive", () => {
-    for (const perm of ["exec:yt-dlp", "library:write", "files:trash", "env:API_KEY", "browse:x.com", "network:*", "programs:run"]) {
+    for (const perm of ["exec:yt-dlp", "library:write", "files:trash", "env:API_KEY", "browse:x.com", "network:*", "programs:run", "signin:youtube.com"]) {
       expect(describePermission(perm).sensitive, perm).toBe(true);
     }
     for (const perm of ["network:lrclib.net", "library:read", "playback:read", "plugins:call"]) {
@@ -278,6 +278,27 @@ describe("consent", () => {
 
   it("says plainly when it doesn't recognise a permission", () => {
     expect(describePermission("teleport:mars").detail).toMatch(/not recognised/i);
+  });
+});
+
+describe("signin:<site>", () => {
+  const both = ["exec:yt-dlp", "signin:youtube.com"];
+
+  it("is needed on top of exec to run a tool signed in, and only then", () => {
+    const signed = ["yt-dlp", [], { signIn: "youtube.com" }];
+    expect(() => checkPermission("p", ["exec:yt-dlp"], "system.exec", signed)).toThrow(/signin:youtube\.com/);
+    expect(() => checkPermission("p", ["signin:youtube.com"], "system.exec", signed)).toThrow(/exec:yt-dlp/);
+    expect(() => checkPermission("p", both, "system.exec", signed)).not.toThrow();
+    expect(() => checkPermission("p", both, "system.exec", ["yt-dlp", [], { signIn: "example.com" }])).toThrow(/signin:example\.com/);
+    expect(() => checkPermission("p", ["exec:yt-dlp"], "system.exec", ["yt-dlp", [], { cwd: null }])).not.toThrow();
+  });
+
+  it("is asked when the window opens; reading the state or signing out never prompts", () => {
+    expect(unmetPermissions("system.siteSignIn.open", ["youtube.com"], [], ["signin:youtube.com"]))
+      .toEqual({ missing: [], askable: ["signin:youtube.com"] });
+    for (const m of ["status", "signOut"]) {
+      expect(unmetPermissions(`system.siteSignIn.${m}`, ["youtube.com"], [], ["signin:youtube.com"]), m).toEqual({ missing: [], askable: [] });
+    }
   });
 });
 
