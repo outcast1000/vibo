@@ -2921,6 +2921,12 @@ export interface PluginSystemAPI {
       cwd?: string;
       onOutput?: (line: string, stream: "stdout" | "stderr") => void;
       onStart?: (handle: PluginExecHandle) => void;
+      /** Run the tool signed in to this site (`"youtube.com"`), with the session
+       *  `siteSignIn.open` stored. yt-dlp only, and only to read one link of
+       *  that site: any other argument or URL rejects, as does not being signed
+       *  in. Needs `signin:<site>`. An older host ignores it and runs the tool
+       *  signed out — feature-detect `api.system.siteSignIn`. */
+      signIn?: string;
     },
   ): Promise<ExecResult>;
   /** Read the host's cached status for a registered dependency. Cache-only:
@@ -2969,6 +2975,23 @@ export interface PluginSystemAPI {
    *  `PluginProgramsAPI`. Needs the `programs:run` permission. Absent on older
    *  hosts: feature-detect with `typeof api.system.programs?.start === "function"`. */
   programs?: PluginProgramsAPI;
+  /** The user's sign-in to a website, kept by the host for this plugin and lent
+   *  to a tool through `exec`'s `signIn` — the plugin is never given the
+   *  cookies. Sites Vibo knows only (`"youtube.com"`). Worker plugins only.
+   *  Absent on older hosts: feature-detect. */
+  siteSignIn?: PluginSiteSignInAPI;
+}
+
+export interface PluginSiteSignInAPI {
+  /** Open the host's sign-in window and wait. Resolves true once signed in,
+   *  false when the user closed the window (or left it for 15 minutes). Call it
+   *  from a click. Needs `signin:<site>`. */
+  open(site: string): Promise<boolean>;
+  /** Whether a session is stored. The site may have ended it since. No permission. */
+  status(site: string): Promise<boolean>;
+  /** Delete the stored session. The account's own device list may still show
+   *  it. No permission. */
+  signOut(site: string): Promise<void>;
 }
 
 /** A program the plugin started, as the host sees it now. */

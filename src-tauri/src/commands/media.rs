@@ -139,6 +139,14 @@ fn pump_lines<R: std::io::Read>(reader: R, mut sink: impl FnMut(String)) -> Stri
     String::from_utf8_lossy(&all).to_string()
 }
 
+/// A site session to run the tool with (`site_sign_in.rs`).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExecSignIn {
+    plugin_id: String,
+    site: String,
+}
+
 #[tauri::command]
 pub async fn plugin_exec(
     app: AppHandle,
@@ -148,6 +156,7 @@ pub async fn plugin_exec(
     cwd: Option<String>,
     exec_id: Option<String>,
     stream_output: Option<bool>,
+    sign_in: Option<ExecSignIn>,
 ) -> Result<ExecResult, String> {
     let allowed = dependencies::allowed_names();
     if !allowed.contains(&program.as_str()) {
@@ -156,6 +165,10 @@ pub async fn plugin_exec(
 
     let app_dir = state.app_dir.clone();
     let registry = Arc::clone(&state.plugin_execs);
+    let signed = sign_in
+        .map(|s| crate::site_sign_in::SignedRun::begin(&app_dir, &s.plugin_id, &s.site, &program, &args))
+        .transpose()?;
+    let args = signed.as_ref().map_or_else(|| args.clone(), |s| s.args(&args));
 
     // No exec id → the original fire-and-wait path, byte for byte. Most plugin
     // execs are short probes that need neither cancellation nor a line stream,
@@ -168,6 +181,9 @@ pub async fn plugin_exec(
             let mut cmd = build_plugin_command(&program, &args, cwd, &app_dir);
             let output = cmd.output()
                 .map_err(|e| format!("Failed to run {}: {}", program, e))?;
+            if let Some(signed) = signed {
+                signed.finish();
+            }
             let stderr = String::from_utf8_lossy(&output.stderr).to_string();
             crate::dependencies::note_tls_failure(&program, &stderr);
             Ok(ExecResult {
@@ -242,6 +258,10 @@ pub async fn plugin_exec(
             return Err(EXEC_CANCELLED.to_string());
         }
         let status = status.map_err(|e| format!("Failed to wait for {}: {}", program, e))?;
+        // After the cancel check: a killed run may have left half a file.
+        if let Some(signed) = signed {
+            signed.finish();
+        }
         crate::dependencies::note_tls_failure(&program, &err_text);
         Ok(ExecResult {
             exit_code: status.code().unwrap_or(-1),

@@ -891,6 +891,9 @@ pub fn delete_user_plugin(state: State<'_, AppState>, plugin_id: String) -> Resu
     // Its programs would otherwise keep running with
     // no UI left to stop them.
     crate::plugin_programs::remove_all(&state.app_dir, &plugin_id);
+    if let Err(e) = crate::site_sign_in::remove_all(&state.app_dir, &plugin_id) {
+        log::warn!("Uninstalling {plugin_id}: {e}");
+    }
     crate::plugins::delete_plugin(&state.app_dir, &plugin_id)?;
     // A later plugin under the same id must be asked again; this also
     // rebuilds, so the tools it defined stop being in force.

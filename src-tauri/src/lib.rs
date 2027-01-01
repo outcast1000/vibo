@@ -2,6 +2,7 @@ mod assistant_activity;
 mod assistant_describe;
 mod assistant_write;
 mod browse_window;
+mod site_sign_in;
 mod commands;
 mod control_api;
 mod control_jobs;
@@ -404,6 +405,9 @@ macro_rules! invoke_handler {
             browse_window::browse_window_eval,
             browse_window::close_browse_window,
             browse_window::browse_window_set_visible,
+            site_sign_in::site_sign_in_open,
+            site_sign_in::site_sign_in_status,
+            site_sign_in::site_sign_out,
             commands::engine_capabilities,
             commands::engine_component_status,
             commands::engine_component_install,
